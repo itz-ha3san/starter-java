@@ -66,8 +66,28 @@ public class S5SettlementResultService {
         if (transfer.isInternal()) {
             throw new IllegalArgumentException("S5 settlement result cannot target an internal transfer");
         }
-        if (!commands.operationId("s5-external-transfer", transferId).equals(envelope.getOperationId())) {
-            throw new IllegalArgumentException("S5 result operation_id does not match the persisted external-transfer step");
+        if (!java.util.Objects.equals(transfer.correlationId(), envelope.getCorrelationId())) {
+            throw new IllegalArgumentException("S5 result correlation_id does not match the transfer");
+        }
+        if (!commands.operationId("s5-external-transfer", transferId).equals(envelope.getOperationId())
+                || !commands.messageId("s5-external-transfer", transferId).equals(envelope.getCausationId())) {
+            throw new IllegalArgumentException("S5 result operation_id/causation_id does not match the persisted external-transfer step");
+        }
+
+        String outcome = envelope.getOutcome();
+        boolean hasData = envelope.getData() != null;
+        boolean hasError = envelope.getError() != null;
+        if ("APPLIED".equals(outcome) && (!hasData || hasError)) {
+            throw new IllegalArgumentException("S5 APPLIED result requires data and must not contain error");
+        }
+        if (("REJECTED".equals(outcome) || "UNKNOWN".equals(outcome)) && (!hasError || hasData)) {
+            throw new IllegalArgumentException("S5 REJECTED/UNKNOWN result requires error and must not contain data");
+        }
+        if ("PENDING".equals(outcome) && (hasData || hasError)) {
+            throw new IllegalArgumentException("S5 PENDING result must not contain data or error");
+        }
+        if (!java.util.Set.of("APPLIED", "REJECTED", "UNKNOWN", "PENDING").contains(outcome)) {
+            throw new IllegalArgumentException("Unsupported S5 result outcome: " + outcome);
         }
 
         String payloadHash = payloadHash(envelope);
@@ -85,16 +105,12 @@ public class S5SettlementResultService {
             return Outcome.IGNORED;
         }
 
-        String outcome = envelope.getOutcome();
         if ("UNKNOWN".equals(outcome) || "PENDING".equals(outcome)) {
             audit(transferId, TransferEventType.S5_RESULT_RECEIVED, eventId, envelope,
                     Map.of("result", outcome, "action", "keep_non_terminal_state"));
             return Outcome.APPLIED;
         }
         if ("REJECTED".equals(outcome)) {
-            if (envelope.getError() == null) {
-                throw new IllegalArgumentException("S5 REJECTED outcome requires error details");
-            }
             beginRelease(transfer, eventId, envelope,
                     Map.of("reason", "S5 rejected the external settlement command",
                             "error", envelope.getError()));
@@ -230,7 +246,8 @@ public class S5SettlementResultService {
     private void validateEnvelope(UUID eventId, MessageEnvelope envelope) {
         if (eventId == null || envelope == null || envelope.getMessageId() == null
                 || envelope.getTransactionId() == null || envelope.getOperationId() == null
-                || envelope.getCorrelationId() == null || envelope.getMessageType() == null
+                || envelope.getCorrelationId() == null || envelope.getCausationId() == null
+                || envelope.getMessageType() == null
                 || envelope.getProducer() == null || envelope.getOutcome() == null) {
             throw new IllegalArgumentException("S5 Webhook envelope and X-LabBank-Event-Id are required");
         }
