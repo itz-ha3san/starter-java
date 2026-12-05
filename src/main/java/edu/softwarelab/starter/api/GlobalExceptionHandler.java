@@ -20,44 +20,23 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 
+import edu.softwarelab.starter.integration.s1.S1AccountClient;
+import edu.softwarelab.starter.integration.s1.S1TransferAccountCheckService;
 import edu.softwarelab.starter.service.TransferService.IdempotencyKeyReusedException;
 
-/**
- * Maps service-layer exceptions to RFC 9457 Problem Details responses with
- * content type {@code application/problem+json}.
- *
- * <p>Each ProblemDetail carries the standard fields (type, title, status,
- * detail) plus two custom properties required by the OpenAPI contract:
- * <ul>
- *   <li>{@code code} — stable machine-readable code from the enum in
- *       {@code openapi/Payment.yaml} (VALIDATION_ERROR, NOT_FOUND, CONFLICT,
- *       SERVICE_UNAVAILABLE, UPSTREAM_TIMEOUT).</li>
- *   <li>{@code correlation_id} — UUID propagated from the MDC (set by
- *       {@link CorrelationIdFilter}) so every log line and every error
- *       response share the same id.</li>
- * </ul>
- */
+/** Maps application and upstream exceptions to the public Problem Details contract. */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
-
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
-
     private static final String PROBLEM_TYPE_BASE = "https://errors.labbank.example/problem";
-
-    /** Content type per RFC 9457. */
-    private static final MediaType PROBLEM_JSON = MediaType.parseMediaType("application/problem+json");
-
-    /* ----------------------------------------------------------------- */
+    private static final MediaType PROBLEM_JSON =
+            MediaType.parseMediaType("application/problem+json");
 
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ProblemDetail> handleIllegalArgument(IllegalArgumentException ex) {
-        return problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Invalid request", ex.getMessage());
-    }
-
-    @ExceptionHandler(IdempotencyKeyReusedException.class)
-    public ResponseEntity<ProblemDetail> handleIdempotencyKeyReused(IdempotencyKeyReusedException ex) {
-        return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED",
-                "Idempotency key reused", ex.getMessage());
+        log.debug("Rejected invalid request: {}", ex.getMessage());
+        return problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR",
+                "Invalid request", "Request contains invalid or incomplete fields");
     }
 
     @ExceptionHandler(MissingRequestHeaderException.class)
@@ -75,14 +54,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ProblemDetail> handleValidation(MethodArgumentNotValidException ex) {
         List<Map<String, String>> errors = ex.getBindingResult().getFieldErrors().stream()
-                .map(error -> Map.of(
-                        "field", error.getField(),
+                .map(error -> Map.of("field", error.getField(),
                         "message", error.getDefaultMessage() == null
-                                ? "Invalid value"
-                                : error.getDefaultMessage()))
+                                ? "Invalid value" : error.getDefaultMessage()))
                 .toList();
-        String detail = errors.stream()
-                .findFirst()
+        String detail = errors.stream().findFirst()
                 .map(error -> error.get("field") + ": " + error.get("message"))
                 .orElse("Validation failed");
         ResponseEntity<ProblemDetail> response = problem(
@@ -91,43 +67,83 @@ public class GlobalExceptionHandler {
         return response;
     }
 
+    @ExceptionHandler(S1TransferAccountCheckService.TransferNotAllowedException.class)
+    public ResponseEntity<ProblemDetail> handleTransferNotAllowed(
+            S1TransferAccountCheckService.TransferNotAllowedException ex) {
+        log.info("Transfer rejected by account eligibility rules: {}", ex.getMessage());
+        return problem(HttpStatus.FORBIDDEN, "FORBIDDEN", "Transfer not allowed",
+                "The transfer is not allowed for the supplied accounts or amount");
+    }
+
+    @ExceptionHandler(S1AccountClient.S1AuthenticationException.class)
+    public ResponseEntity<ProblemDetail> handleS1Authentication(
+            S1AccountClient.S1AuthenticationException ex) {
+        log.warn("S1 rejected the customer authentication token", ex);
+        return problem(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Authentication failed",
+                "The customer authentication token was rejected");
+    }
+
+    @ExceptionHandler(S1AccountClient.S1SourceAccountNotFoundException.class)
+    public ResponseEntity<ProblemDetail> handleS1SourceNotFound(
+            S1AccountClient.S1SourceAccountNotFoundException ex) {
+        return problem(HttpStatus.NOT_FOUND, "NOT_FOUND", "Source account not found",
+                "The source account was not found");
+    }
+
+    @ExceptionHandler(S1AccountClient.S1RequestRejectedException.class)
+    public ResponseEntity<ProblemDetail> handleS1RequestRejected(
+            S1AccountClient.S1RequestRejectedException ex) {
+        log.error("S1 rejected the transfer-check request", ex);
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
+                "Upstream service unavailable",
+                "A required service could not process the request");
+    }
+
+    @ExceptionHandler(S1AccountClient.S1UnavailableException.class)
+    public ResponseEntity<ProblemDetail> handleS1Unavailable(
+            S1AccountClient.S1UnavailableException ex) {
+        log.error("S1 transfer-check dependency is unavailable", ex);
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
+                "Upstream service unavailable",
+                "A required service is temporarily unavailable");
+    }
+
+    @ExceptionHandler(IdempotencyKeyReusedException.class)
+    public ResponseEntity<ProblemDetail> handleIdempotencyKeyReused(
+            IdempotencyKeyReusedException ex) {
+        return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED",
+                "Idempotency key reused",
+                "The idempotency key was already used for a different request");
+    }
+
     @ExceptionHandler(NoSuchElementException.class)
     public ResponseEntity<ProblemDetail> handleNotFound(NoSuchElementException ex) {
-        return problem(HttpStatus.NOT_FOUND, "NOT_FOUND", "Resource not found", ex.getMessage());
+        return problem(HttpStatus.NOT_FOUND, "NOT_FOUND",
+                "Resource not found", "The requested resource was not found");
     }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ProblemDetail> handleGeneric(Exception ex, WebRequest req) {
         log.error("Unhandled exception on {}", req.getDescription(false), ex);
-        return problem(HttpStatus.INTERNAL_SERVER_ERROR,
-                "SERVICE_UNAVAILABLE",
-                "Internal server error",
-                "An unexpected error occurred");
+        return problem(HttpStatus.INTERNAL_SERVER_ERROR, "SERVICE_UNAVAILABLE",
+                "Internal server error", "An unexpected error occurred");
     }
 
-    /* ----------------------------------------------------------------- */
-
-    private ResponseEntity<ProblemDetail> problem(HttpStatus status,
-                                                  String code,
-                                                  String title,
-                                                  String detail) {
+    private ResponseEntity<ProblemDetail> problem(HttpStatus status, String code,
+                                                  String title, String detail) {
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(status, detail);
         pd.setType(URI.create(PROBLEM_TYPE_BASE + "/" + code.toLowerCase()));
         pd.setTitle(title);
         pd.setProperty("code", code);
         pd.setProperty("correlation_id", currentCorrelationId());
-
-        log.warn("problem status={} code={} detail='{}' correlation_id={}",
-                status.value(), code, detail, pd.getProperties().get("correlation_id"));
-
+        log.warn("problem status={} code={} correlation_id={}",
+                status.value(), code, pd.getProperties().get("correlation_id"));
         return ResponseEntity.status(status).contentType(PROBLEM_JSON).body(pd);
     }
 
     private static String currentCorrelationId() {
         String fromMdc = MDC.get("correlation_id");
-        if (fromMdc != null && !fromMdc.isBlank()) {
-            return fromMdc;
-        }
-        return UUID.randomUUID().toString();
+        return fromMdc != null && !fromMdc.isBlank()
+                ? fromMdc : UUID.randomUUID().toString();
     }
 }
