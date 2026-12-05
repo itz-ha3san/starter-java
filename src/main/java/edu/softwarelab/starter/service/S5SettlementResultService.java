@@ -115,7 +115,7 @@ public class S5SettlementResultService {
         audit(transferId, TransferEventType.S5_RESULT_RECEIVED, eventId, envelope, details);
 
         switch (data.status() == null ? "" : data.status()) {
-            case "ACCEPTED", "PROCESSING" -> markClearing(transfer, eventId, envelope, data.status());
+            case "ACCEPTED", "PROCESSING" -> markClearing(transfer, eventId, envelope, data);
             case "SETTLED" -> queueCapture(transfer, eventId, envelope, data);
             case "FAILED" -> beginRelease(transfer, eventId, envelope,
                     Map.of("reason", "S5 reported a definitive settlement failure",
@@ -128,34 +128,44 @@ public class S5SettlementResultService {
     }
 
     private void markClearing(Transfer transfer, UUID eventId,
-                              MessageEnvelope envelope, String s5Status) {
+                              MessageEnvelope envelope, ExternalTransferResultData data) {
+        TransferStatus acceptedStatus;
         if (transfer.status() == TransferStatus.FUNDS_RESERVED) {
-            if (!transfers.updateStatus(transfer.id(), TransferStatus.CLEARING, transfer.version())) {
-                throw new IllegalStateException("Could not move transfer into CLEARING");
-            }
-        } else if (transfer.status() != TransferStatus.CLEARING
-                && transfer.status() != TransferStatus.EXECUTING) {
+            acceptedStatus = TransferStatus.CLEARING;
+        } else if (transfer.status() == TransferStatus.CLEARING
+                || transfer.status() == TransferStatus.EXECUTING) {
+            acceptedStatus = transfer.status();
+        } else {
             audit(transfer.id(), TransferEventType.S5_RESULT_IGNORED, eventId, envelope,
                     Map.of("reason", "S5 acceptance arrived outside an executable state",
                             "current_status", transfer.status().name()));
             return;
         }
-        log.info("External transfer remains in CLEARING transfer={} s5_status={} event_id={} correlation_id={}",
-                transfer.id(), s5Status, eventId, envelope.getCorrelationId());
+        if (!transfers.updateExternalReferenceAndStatus(
+                transfer.id(), data.externalReference(), acceptedStatus, transfer.version())) {
+            throw new IllegalStateException("Could not persist S5 external reference/CLEARING state");
+        }
+        log.info("External transfer remains non-terminal transfer={} s5_status={} external_reference={} event_id={} correlation_id={}",
+                transfer.id(), data.status(), data.externalReference(), eventId, envelope.getCorrelationId());
     }
 
     private void queueCapture(Transfer transfer, UUID eventId,
                               MessageEnvelope envelope, ExternalTransferResultData data) {
+        TransferStatus acceptedStatus;
         if (transfer.status() == TransferStatus.FUNDS_RESERVED) {
-            if (!transfers.updateStatus(transfer.id(), TransferStatus.CLEARING, transfer.version())) {
-                throw new IllegalStateException("Could not persist S5 settlement before capture");
-            }
-        } else if (transfer.status() != TransferStatus.CLEARING
-                && transfer.status() != TransferStatus.EXECUTING) {
+            acceptedStatus = TransferStatus.CLEARING;
+        } else if (transfer.status() == TransferStatus.CLEARING
+                || transfer.status() == TransferStatus.EXECUTING) {
+            acceptedStatus = transfer.status();
+        } else {
             audit(transfer.id(), TransferEventType.S5_RESULT_IGNORED, eventId, envelope,
                     Map.of("reason", "S5 SETTLED arrived outside CLEARING",
                             "current_status", transfer.status().name()));
             return;
+        }
+        if (!transfers.updateExternalReferenceAndStatus(
+                transfer.id(), data.externalReference(), acceptedStatus, transfer.version())) {
+            throw new IllegalStateException("Could not persist S5 settlement reference before capture");
         }
 
         UUID commandId = commands.enqueueCaptureFunds(transfer);
