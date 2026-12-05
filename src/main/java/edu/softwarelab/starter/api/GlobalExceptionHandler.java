@@ -24,6 +24,7 @@ import edu.softwarelab.starter.integration.s1.S1AccountClient;
 import edu.softwarelab.starter.integration.s1.S1TransferAccountCheckService;
 import edu.softwarelab.starter.service.TransferService.IdempotencyKeyReusedException;
 import edu.softwarelab.starter.service.S4ManualRiskDecisionService;
+import edu.softwarelab.starter.api.TransferController.CustomerAuthenticationRequiredException;
 
 /** Maps application and upstream exceptions to the public Problem Details contract. */
 @RestControllerAdvice
@@ -74,6 +75,13 @@ public class GlobalExceptionHandler {
         log.info("Transfer rejected by account eligibility rules: {}", ex.getMessage());
         return problem(HttpStatus.FORBIDDEN, "FORBIDDEN", "Transfer not allowed",
                 "The transfer is not allowed for the supplied accounts or amount");
+    }
+
+    @ExceptionHandler(CustomerAuthenticationRequiredException.class)
+    public ResponseEntity<ProblemDetail> handleMissingCustomerToken(
+            CustomerAuthenticationRequiredException ex) {
+        return problem(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Authentication required",
+                "A valid S1 customer Bearer token is required");
     }
 
     @ExceptionHandler(S1AccountClient.S1AuthenticationException.class)
