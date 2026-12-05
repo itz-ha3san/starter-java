@@ -34,6 +34,7 @@ public class OutboxDispatcher {
     private final S4RiskAssessmentClient s4RiskAssessmentClient;
     private final S4RiskAssessmentService s4RiskAssessmentService;
     private final int batchSize;
+    private final int kafkaSendTimeoutMs;
 
     public OutboxDispatcher(
             OutboxRepository outboxRepository,
@@ -41,13 +42,18 @@ public class OutboxDispatcher {
             ObjectMapper objectMapper,
             S4RiskAssessmentClient s4RiskAssessmentClient,
             S4RiskAssessmentService s4RiskAssessmentService,
-            @Value("${s3.outbox.batch-size:25}") int batchSize) {
+            @Value("${s3.outbox.batch-size:25}") int batchSize,
+            @Value("${s3.outbox.kafka-send-timeout-ms:12000}") int kafkaSendTimeoutMs) {
         this.outboxRepository = outboxRepository;
         this.kafkaTemplate = kafkaTemplate;
         this.objectMapper = objectMapper;
         this.s4RiskAssessmentClient = s4RiskAssessmentClient;
         this.s4RiskAssessmentService = s4RiskAssessmentService;
         this.batchSize = Math.max(1, Math.min(batchSize, 200));
+        if (kafkaSendTimeoutMs < 1) {
+            throw new IllegalArgumentException("Kafka outbox send timeout must be positive");
+        }
+        this.kafkaSendTimeoutMs = kafkaSendTimeoutMs;
     }
 
     @Scheduled(fixedDelayString = "${s3.outbox.poll-interval-ms:500}")
@@ -56,6 +62,8 @@ public class OutboxDispatcher {
         for (OutboxMessage item : batch) {
             try {
                 if (S4RiskAssessmentClient.OUTBOX_TOPIC.equals(item.topic())) {
+                    log.info("outbox_dispatch target=S4-REST attempt={} message_id={} correlation_id={}",
+                            item.attempts(), item.id(), item.messageKey());
                     S4RiskAssessmentClient.RiskAssessmentRequest request =
                             objectMapper.readValue(item.payload(),
                                     S4RiskAssessmentClient.RiskAssessmentRequest.class);
@@ -73,22 +81,26 @@ public class OutboxDispatcher {
                 } else {
                     MessageEnvelope envelope =
                             objectMapper.readValue(item.payload(), MessageEnvelope.class);
+                    String correlationId = envelope.getCorrelationId() == null
+                            ? "-" : envelope.getCorrelationId().toString();
+                    log.info("outbox_dispatch target=KAFKA:{} attempt={} message_id={} correlation_id={}",
+                            item.topic(), item.attempts(), item.id(), correlationId);
                     kafkaTemplate.send(item.topic(), item.messageKey(), envelope)
-                            .get(15, TimeUnit.SECONDS);
+                            .get(kafkaSendTimeoutMs, TimeUnit.MILLISECONDS);
                 }
                 outboxRepository.markPublished(item.id());
-                log.info("Outbox message published messageId={} topic={} attempt={}",
+                log.info("outbox_dispatch result=published message_id={} target={} attempt={}",
                         item.id(), item.topic(), item.attempts());
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
                 outboxRepository.markFailed(item.id(), ex.toString());
-                log.error("Outbox publish interrupted messageId={} topic={} attempt={}",
-                        item.id(), item.topic(), item.attempts(), ex);
+                log.error("outbox_dispatch result=interrupted message_id={} target={} attempt={} correlation_id={}",
+                        item.id(), item.topic(), item.attempts(), item.messageKey(), ex);
                 return;
             } catch (Exception ex) {
                 outboxRepository.markFailed(item.id(), ex.toString());
-                log.error("Outbox publish failed messageId={} topic={} attempt={}",
-                        item.id(), item.topic(), item.attempts(), ex);
+                log.error("outbox_dispatch result=failed message_id={} target={} attempt={} correlation_id={}",
+                        item.id(), item.topic(), item.attempts(), item.messageKey(), ex);
             }
         }
     }
