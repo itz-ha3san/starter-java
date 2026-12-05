@@ -62,14 +62,14 @@ docker compose --env-file env.example logs -f app
 
 ```json
 {
-  "message_id": "d2d548c2-68de-5c0c-9e43-a9be3f0053d1",
+  "message_id": "810e79bb-5651-3a10-9df5-708ea0f0776d",
   "schema_version": "3.0",
   "transaction_id": "0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8b",
   "correlation_id": "f18c2e22-80c8-4e1f-bc73-1ccfc21d1c9f",
   "occurred_at": "2026-12-05T13:00:00Z",
   "producer": "S3-PAY",
   "message_type": "ExecuteExternalTransfer.v3",
-  "operation_id": "2e8e06f1-d7dc-5bd5-b741-3ce8f6ea7c11",
+  "operation_id": "14f6d8b4-63b0-3db3-b7c0-d2423ae0f290",
   "data": {
     "dest_iban": "IR430120000000000000000001",
     "amount": 2500000,
@@ -95,11 +95,11 @@ docker compose --env-file env.example logs -f app
   "schema_version": "3.0",
   "transaction_id": "0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8b",
   "correlation_id": "f18c2e22-80c8-4e1f-bc73-1ccfc21d1c9f",
-  "causation_id": "d2d548c2-68de-5c0c-9e43-a9be3f0053d1",
+  "causation_id": "810e79bb-5651-3a10-9df5-708ea0f0776d",
   "occurred_at": "2026-12-05T13:10:00Z",
   "producer": "S5-STL",
   "message_type": "ExecuteExternalTransferResult.v3",
-  "operation_id": "2e8e06f1-d7dc-5bd5-b741-3ce8f6ea7c11",
+  "operation_id": "14f6d8b4-63b0-3db3-b7c0-d2423ae0f290",
   "outcome": "APPLIED",
   "data": {
     "dest_iban": "IR430120000000000000000001",
