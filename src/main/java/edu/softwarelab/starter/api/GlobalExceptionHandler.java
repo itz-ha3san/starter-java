@@ -108,6 +108,21 @@ public class GlobalExceptionHandler {
                 "A required service could not process the request");
     }
 
+    @ExceptionHandler(S1AccountClient.S1TimeoutException.class)
+    public ResponseEntity<ProblemDetail> handleS1Timeout(S1AccountClient.S1TimeoutException ex) {
+        log.warn("S1 transfer-check exceeded the configured timeout", ex);
+        return problem(HttpStatus.GATEWAY_TIMEOUT, "UPSTREAM_TIMEOUT",
+                "Upstream timeout", "The account-check dependency did not respond before the deadline");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4TimeoutException.class)
+    public ResponseEntity<ProblemDetail> handleS4Timeout(
+            edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4TimeoutException ex) {
+        log.warn("S4 risk assessment exceeded the configured timeout", ex);
+        return problem(HttpStatus.GATEWAY_TIMEOUT, "UPSTREAM_TIMEOUT",
+                "Upstream timeout", "The risk dependency did not respond before the deadline");
+    }
+
     @ExceptionHandler(S1AccountClient.S1UnavailableException.class)
     public ResponseEntity<ProblemDetail> handleS1Unavailable(
             S1AccountClient.S1UnavailableException ex) {
