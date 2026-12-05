@@ -53,6 +53,27 @@ public record Transfer(
         String externalReference,
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt,
-        long version
+        long version,
+        UUID ownerId,
+        UUID riskDecisionId,
+        String reviewReason,
+        OffsetDateTime reviewDeadlineAt,
+        String failureReason
 ) {
+    /**
+     * Backward-compatible constructor retained for existing tests, seed fixtures
+     * and modules that have not yet adopted owner/review metadata.
+     */
+    public Transfer(
+            UUID id, String sourceAccountNumber, String destAccountNumber, String destIban,
+            UUID sourceAccountId, UUID destAccountId, long amount, String currency,
+            TransferStatus status, boolean isInternal, String description, String idempotencyKey,
+            UUID correlationId, String requestHash, String riskDecision, Integer riskScore,
+            String externalReference, OffsetDateTime createdAt, OffsetDateTime updatedAt,
+            long version) {
+        this(id, sourceAccountNumber, destAccountNumber, destIban, sourceAccountId, destAccountId,
+                amount, currency, status, isInternal, description, idempotencyKey, correlationId,
+                requestHash, riskDecision, riskScore, externalReference, createdAt, updatedAt,
+                version, null, null, null, null, null);
+    }
 }
