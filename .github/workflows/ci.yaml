@@ -119,8 +119,13 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Lint OpenAPI spec (Payment.yaml)
-        run: npx --yes @redocly/cli lint openapi/Payment.yaml
+      - name: Lint Payment and neighbor OpenAPI contracts
+        run: |
+          npx --yes @redocly/cli lint openapi/Payment.yaml
+          for spec in openapi/neighbors/*.yaml; do
+            echo "Validating $spec..."
+            npx --yes @redocly/cli lint "$spec"
+          done
 
       - name: Validate AsyncAPI specs
         run: |
