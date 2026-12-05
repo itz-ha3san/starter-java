@@ -27,8 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>One delivery is applied at most once. The initial automated REVIEW and
  * final human decision are stored separately; this service never overwrites
  * the immutable initial risk decision. An APPROVE only moves the transfer to
- * HOLDING so the Saga may start a hold later; this method itself never moves
- * money or sends a financial command.
+ * RISK_APPROVED; the Saga can later send the S2 hold and transition to HOLDING.
+ * This method itself never moves money or sends a financial command.
  */
 @Service
 public class S4ManualRiskDecisionService {
