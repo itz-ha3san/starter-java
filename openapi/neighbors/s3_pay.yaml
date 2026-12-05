@@ -1,0 +1,195 @@
+openapi: 3.1.0
+info:
+  title: S3-PAY S4-RSK Manual Risk Decision Callback
+  version: 1.0.0
+  description: |
+    Consumer-side contract implemented by S3-PAY for S4-RSK US-07.
+
+    S4-RSK calls this endpoint only after an operator finalizes a manual review
+    that originated from an initial REVIEW assessment. APPROVE and REJECT initial
+    assessments are final and do not produce a callback.
+
+    The body intentionally reuses the S4 RiskAssessment response shape. In this
+    callback, decision_id identifies the original S4 assessment (not a new ID),
+    transaction_id identifies the original S3 transfer, evaluated_at is the
+    operator decision time, and reasons contains the operator's final reason.
+
+    Authentication profile note: S4's provider OpenAPI specifies Bearer JWT but
+    does not define the S4-to-S3 JWT algorithm, audience, key distribution or
+    rotation. The current S3 implementation supports a fail-closed HS256 profile
+    (issuer labbank-s4-rsk, audience s3-payment-service, >=32-byte shared secret)
+    as a proposal only. S4 must explicitly confirm these values or provide an
+    alternative verifiable key/JWKS profile before production enablement.
+servers:
+  - url: http://localhost:8083
+    description: Local S3 development
+  - url: http://payment:8083
+    description: Internal Docker staging network (labbank-platform)
+security:
+  - bearerAuth: []
+tags:
+  - name: S4 Risk Callbacks
+    description: Asynchronous final manual-review decisions delivered by S4-RSK.
+paths:
+  /api/v1/transfers/{transaction_id}/risk-decision:
+    post:
+      tags: [S4 Risk Callbacks]
+      operationId: receiveManualRiskDecision
+      summary: Receive an S4 operator's final decision for an initially REVIEW transfer
+      description: |
+        S4 calls this after its review queue item is decided. S3 verifies the
+        service JWT, checks the transfer and original decision IDs, records the
+        delivery and appends an immutable audit event in one database
+        transaction. APPROVE moves the transfer to HOLDING; REJECT moves it to
+        RISK_REJECTED. This endpoint does not itself execute a hold, capture,
+        transfer, release or settlement command.
+
+        Delivery is at-least-once. S4 MUST reuse the same delivery_id as
+        Idempotency-Key for every retry of the same delivery. A repeated key and
+        identical payload returns 200 without applying the decision again.
+        A callback received before S3 has committed the initial S4 result gets
+        503 and MUST be retried. A late or contradictory decision gets 409 and
+        is retained for audit without changing the transfer.
+      parameters:
+        - name: transaction_id
+          in: path
+          required: true
+          description: The S3 transfer UUID supplied as transaction_id in the original S4 assessment.
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: S4 delivery_id (UUIDv7), stable across retries of this delivery.
+          schema:
+            type: string
+            format: uuid
+        - name: X-Correlation-ID
+          in: header
+          required: true
+          description: Correlation ID propagated from S4's original assessment.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinalManualRiskDecision'
+            example:
+              decision_id: 0192f5a0-8a11-7b6c-8e4d-1a2b3c4d5e6f
+              transaction_id: 0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8b
+              decision: APPROVE
+              evaluated_at: '2026-12-05T10:15:00Z'
+              reasons:
+                - code: MANUAL_APPROVE
+                  message: Operator approved the transfer after manual review
+      responses:
+        '200':
+          description: Decision accepted, or an identical delivery was already processed.
+        '400':
+          description: Invalid callback payload, UUID or required header.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Missing, invalid, expired or untrusted S4 callback JWT.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: The S3 transfer does not exist.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Late decision, conflicting decision or Idempotency-Key reused with another payload.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Callback JWT profile is not configured, or the initial S4 result has not yet been committed locally; retry delivery.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: S4 service-to-service callback token; exact JWT profile requires explicit S4 confirmation.
+  schemas:
+    Decision:
+      type: string
+      enum: [APPROVE, REJECT]
+    DecisionReason:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 100
+        message:
+          type: string
+          minLength: 1
+          maxLength: 1000
+        rule_id:
+          type: [string, 'null']
+          format: uuid
+        rule_revision:
+          type: [integer, 'null']
+          minimum: 1
+    FinalManualRiskDecision:
+      type: object
+      additionalProperties: false
+      required: [decision_id, transaction_id, decision, evaluated_at, reasons]
+      properties:
+        decision_id:
+          type: string
+          format: uuid
+          description: Original immutable S4 risk-assessment decision_id.
+        transaction_id:
+          type: string
+          format: uuid
+          description: Original S3 transfer UUID; must match the path parameter.
+        decision:
+          $ref: '#/components/schemas/Decision'
+        evaluated_at:
+          type: string
+          format: date-time
+          description: Timestamp when the S4 operator made the final decision.
+        reasons:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/DecisionReason'
+    Problem:
+      type: object
+      required: [type, title, status, code, detail, correlation_id]
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        code:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+        detail:
+          type: string
+        correlation_id:
+          type: string
