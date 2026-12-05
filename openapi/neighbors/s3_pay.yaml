@@ -149,6 +149,9 @@ components:
         rule_revision:
           type: [integer, 'null']
           minimum: 1
+        rule_snapshot:
+          type: [object, 'null']
+          additionalProperties: true
     FinalManualRiskDecision:
       type: object
       additionalProperties: false
