@@ -19,14 +19,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TransferStatusTest {
 
     /**
-     * The S3 saga defines exactly 12 lifecycle states. Adding or removing a
+     * The S3 saga defines exactly 14 lifecycle states, including the confirmed reserved-funds and clearing stages. Adding or removing a
      * state is a contract change — fail loudly here if the count drifts.
      */
     @Test
-    void transferStatusHasExactlyTwelveValues() {
+    void transferStatusHasExactlyFourteenValues() {
         TransferStatus[] values = TransferStatus.values();
-        assertEquals(12, values.length,
-                "TransferStatus must define exactly 12 lifecycle states");
+        assertEquals(14, values.length,
+                "TransferStatus must define exactly 14 lifecycle states");
     }
 
     /**
@@ -44,6 +44,8 @@ class TransferStatusTest {
                 TransferStatus.RISK_MANUAL_REVIEW,
                 TransferStatus.HOLDING,
                 TransferStatus.HOLD_FAILED,
+                TransferStatus.FUNDS_RESERVED,
+                TransferStatus.CLEARING,
                 TransferStatus.EXECUTING,
                 TransferStatus.COMPENSATING,
                 TransferStatus.SETTLED,
@@ -86,14 +88,14 @@ class TransferStatusTest {
     }
 
     /**
-     * The {@code transfer_events} append-only log discriminates on 15 event
-     * types. Drift here would break the event-sourcing replay contract.
+     * The transfer_events append-only log discriminates on 22 event types, including
+     * explicit hold, capture, release, uncertainty and webhook audit points. Drift here would break the event-sourcing replay contract.
      */
     @Test
-    void transferEventTypeHasExactlyFifteenValues() {
+    void transferEventTypeHasExactlyTwentyTwoValues() {
         TransferEventType[] values = TransferEventType.values();
-        assertEquals(15, values.length,
-                "TransferEventType must define exactly 15 event types");
+        assertEquals(22, values.length,
+                "TransferEventType must define exactly 22 event types");
     }
 
     @Test
@@ -107,9 +109,16 @@ class TransferStatusTest {
                 TransferEventType.RISK_REVIEW_DECISION_LATE,
                 TransferEventType.RISK_REVIEW_DECISION_CONFLICT,
                 TransferEventType.COMPENSATION_STUCK,
+                TransferEventType.FUNDS_HOLD_REQUESTED,
                 TransferEventType.FUNDS_HELD,
+                TransferEventType.FUNDS_CAPTURE_REQUESTED,
                 TransferEventType.FUNDS_CAPTURED,
+                TransferEventType.FUNDS_RELEASE_REQUESTED,
                 TransferEventType.FUNDS_RELEASED,
+                TransferEventType.S2_RESULT_UNKNOWN,
+                TransferEventType.S5_RESULT_RECEIVED,
+                TransferEventType.S5_RESULT_IGNORED,
+                TransferEventType.TRANSFER_EXECUTION_REQUESTED,
                 TransferEventType.TRANSFER_EXECUTED,
                 TransferEventType.TRANSFER_SETTLED,
                 TransferEventType.TRANSFER_FAILED,
