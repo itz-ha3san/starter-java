@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -48,7 +48,7 @@ describe('Create Transfer component — Session 09', () => {
     expect(options.headers.Authorization).toBe('Bearer s1-test-access-token')
   })
 
-  it('retries 504 with the exact same key, correlation ID and request body', async () => {
+  it.each([503, 504])('retries HTTP %i with the exact same key, correlation ID and request body', async (status) => {
     const user = userEvent.setup()
     const transfer = {
       id: '1f28e913-df36-4102-af49-f76d6141b707',
@@ -61,7 +61,7 @@ describe('Create Transfer component — Session 09', () => {
     }
     mock.post.mockResolvedValueOnce({
       data: undefined,
-      error: { status: 504, code: 'UPSTREAM_TIMEOUT', title: 'Upstream timeout', detail: 'deadline exceeded' },
+      error: { status, code: 'UPSTREAM_TIMEOUT', title: 'Upstream timeout', detail: 'deadline exceeded' },
     }).mockResolvedValueOnce({ data: transfer, error: undefined })
     render(<App />)
 
