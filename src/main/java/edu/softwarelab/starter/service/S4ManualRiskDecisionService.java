@@ -70,13 +70,25 @@ public class S4ManualRiskDecisionService {
         var existingDecision = transferRepository.findReviewDecisionByDecisionId(request.decisionId());
         if (existingDecision.isPresent()) {
             ReviewDecisionRecord existing = existingDecision.get();
-            if (existing.transactionId().equals(transactionId)
-                    && existing.payloadHash().equals(payloadHash)
-                    && "APPLIED".equals(existing.applicationStatus())) {
+            boolean sameDecision = existing.transactionId().equals(transactionId)
+                    && existing.payloadHash().equals(payloadHash);
+            if (sameDecision && "APPLIED".equals(existing.applicationStatus())) {
                 // A redelivery with a different delivery_id but the same
                 // stable decision_id is still the same logical decision.
                 return Outcome.DUPLICATE;
             }
+            if (sameDecision && "LATE".equals(existing.applicationStatus())) {
+                // Preserve the receipt for a distinct delivery ID while
+                // keeping the expired decision audit-only.
+                transferRepository.saveReviewDecision(record(
+                        transactionId, deliveryId, request, payloadHash, "LATE"));
+                return Outcome.LATE;
+            }
+
+            // The schema intentionally allows several non-APPLIED receipts
+            // for the same decision_id so a contradictory retry is retained.
+            transferRepository.saveReviewDecision(record(
+                    transactionId, deliveryId, request, payloadHash, "CONFLICT"));
             appendEvent(transfer, TransferEventType.RISK_REVIEW_DECISION_CONFLICT,
                     eventPayload(deliveryId, request, "DECISION_ID_REUSED", correlationId));
             return Outcome.CONFLICT;
