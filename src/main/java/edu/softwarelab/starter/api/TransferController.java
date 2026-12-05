@@ -259,6 +259,11 @@ public class TransferController {
 
     /* ----------------------------------------------------------------- */
 
+    /** Raised when a transfer creation request omits the S1-issued customer token. */
+    public static final class CustomerAuthenticationRequiredException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+    }
+
     private static UUID parseCorrelationId(String header) {
         if (header == null || header.isBlank()) {
             return UUID.randomUUID();
