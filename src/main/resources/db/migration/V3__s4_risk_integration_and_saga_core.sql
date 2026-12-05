@@ -150,7 +150,7 @@ $$;
 -- Extend the status constraint and transition graph for compensating workflow.
 ALTER TABLE transfers DROP CONSTRAINT IF EXISTS ck_transfers_status;
 ALTER TABLE transfers ADD CONSTRAINT ck_transfers_status CHECK (status IN (
-    'PENDING','RISK_CHECKING','RISK_REJECTED','RISK_MANUAL_REVIEW',
+    'PENDING','RISK_CHECKING','RISK_APPROVED','RISK_REJECTED','RISK_MANUAL_REVIEW',
     'HOLDING','HOLD_FAILED','EXECUTING','COMPENSATING',
     'SETTLED','FAILED','REVERSED'
 ));
@@ -164,8 +164,9 @@ BEGIN
     IF NOT (
         (OLD.status = 'PENDING' AND NEW.status IN ('RISK_CHECKING','FAILED'))
         OR (OLD.status = 'RISK_CHECKING' AND NEW.status IN
-            ('HOLDING','RISK_REJECTED','RISK_MANUAL_REVIEW','FAILED'))
-        OR (OLD.status = 'RISK_MANUAL_REVIEW' AND NEW.status IN ('HOLDING','RISK_REJECTED','FAILED'))
+            ('RISK_APPROVED','RISK_REJECTED','RISK_MANUAL_REVIEW','FAILED'))
+        OR (OLD.status = 'RISK_MANUAL_REVIEW' AND NEW.status IN ('RISK_APPROVED','RISK_REJECTED','FAILED'))
+        OR (OLD.status = 'RISK_APPROVED' AND NEW.status IN ('HOLDING','FAILED'))
         OR (OLD.status = 'HOLDING' AND NEW.status IN ('HOLD_FAILED','EXECUTING','SETTLED','FAILED','COMPENSATING'))
         OR (OLD.status = 'HOLD_FAILED' AND NEW.status IN ('HOLDING','FAILED'))
         OR (OLD.status = 'EXECUTING' AND NEW.status IN ('SETTLED','FAILED','COMPENSATING'))
