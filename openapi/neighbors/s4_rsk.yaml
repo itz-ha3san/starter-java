@@ -18,7 +18,9 @@ servers:
     description: Local development
 tags:
   - name: Authentication
+    description: S3 service-account JWT obtain and refresh operations.
   - name: Risk Assessments
+    description: Initial automated risk assessment operations called by S3.
 security:
   - bearerAuth: []
 paths:
