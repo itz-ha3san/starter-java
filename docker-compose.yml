@@ -74,6 +74,8 @@ services:
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s5.s3.event.operation-result.v3 --partitions 3 --replication-factor 1
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s4.command.risk.assess.v1 --partitions 3 --replication-factor 1
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s4.s3.event.operation-result.v1 --partitions 3 --replication-factor 1
+        # PROPOSAL ONLY: pre-create the proposed human-review topic locally; this does not mean S4 has approved its contract.
+        kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s4.s3.event.review-decision.v1 --partitions 3 --replication-factor 1
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s1.command.authorization.check.v2 --partitions 3 --replication-factor 1
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s1.s3.event.operation-result.v2 --partitions 3 --replication-factor 1
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.funds.hold.v3 --partitions 3 --replication-factor 1
@@ -100,12 +102,21 @@ services:
         condition: service_completed_successfully
     environment:
       DB_HOST: db
-      # Container-to-container traffic uses PostgreSQL's internal port.
+      # DB_PORT in .env controls the host-published port only. Inside the Compose network,
+      # the app must always connect to PostgreSQL's internal port 5432.
       DB_PORT: 5432
       DB_NAME: ${DB_NAME:-paymentdb}
       DB_USER: ${DB_USER:-postgres}
       DB_PASSWORD: ${DB_PASSWORD:-postgres}
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      # Customer JWT auth stays disabled until S1 confirms algorithm, issuer, key and owner claim.
+      S3_AUTH_ENABLED: ${S3_AUTH_ENABLED:-false}
+      S3_JWT_SECRET: ${S3_JWT_SECRET:-xx}
+      S3_OWNER_CLAIM: ${S3_OWNER_CLAIM:-xx}
+      # Human-review values are placeholders until S4 approves KAN-25.
+      S4_REVIEW_SHARED_SECRET: ${S4_REVIEW_SHARED_SECRET:-xx}
+      S3_REVIEW_TIMEOUT_HOURS: ${S3_REVIEW_TIMEOUT_HOURS:-xx}
+      S3_RISK_ASSESSMENT_TIMEOUT_SECONDS: ${S3_RISK_ASSESSMENT_TIMEOUT_SECONDS:-xx}
     ports:
       - "${APP_PORT:-8083}:8083"
 
