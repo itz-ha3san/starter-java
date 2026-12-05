@@ -1,0 +1,271 @@
+openapi: 3.1.0
+info:
+  title: S3-PAY consumer view of S4-RSK Risk Assessment API
+  version: 1.1.0
+  description: |
+    Consumer-side contract extracted from the S4-RSK First-Contract OpenAPI
+    1.1.0 (provided by the S4 team). The full S4 provider contract remains the
+    source of truth in the S4 repository. This file records only operations
+    called by S3-PAY and must be reconciled whenever the provider version changes.
+
+    S3 authenticates as an active S4 service account in the payment_service
+    group. This service identity is distinct from the customer's S1 access token
+    and from the S3 owner JWT.
+servers:
+  - url: http://risk:8084/api/v1
+    description: Internal staging network (labbank-platform)
+  - url: http://localhost:8084/api/v1
+    description: Local development
+tags:
+  - name: Authentication
+  - name: Risk Assessments
+security:
+  - bearerAuth: []
+paths:
+  /auth/token/:
+    post:
+      tags: [Authentication]
+      operationId: obtainS4ServiceToken
+      security: []
+      summary: Obtain S4 access and refresh tokens using the S3 service account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, password]
+              properties:
+                username: {type: string}
+                password: {type: string, format: password}
+      responses:
+        '200':
+          description: Access token and rotatable refresh token. Access lifetime is five minutes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+  /auth/token/refresh/:
+    post:
+      tags: [Authentication]
+      operationId: refreshS4ServiceToken
+      security: []
+      summary: Rotate an S4 refresh token
+      description: S4 blacklists the submitted refresh token after successful rotation; always persist the returned refresh token atomically.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [refresh]
+              properties:
+                refresh: {type: string}
+      responses:
+        '200':
+          description: New access and refresh token pair.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+  /risk-assessments:
+    post:
+      tags: [Risk Assessments]
+      operationId: createS4RiskAssessment
+      summary: Assess a persisted S3 transfer before any money movement
+      description: |
+        Requires a Bearer JWT for an active S4 user in payment_service.
+        Idempotency-Key is a UUID: same key, same caller and same body replays
+        the initial 201 response; different body/caller returns 409
+        IDEMPOTENCY_KEY_REUSED. X-Correlation-ID is propagated across services.
+
+        Initial decision values are APPROVE, REVIEW or REJECT. REVIEW creates
+        an S4 manual-review queue item. S4 keeps this initial decision immutable
+        and notifies S3 asynchronously through the callback contract in
+        openapi/neighbors/s3_pay.yaml after the operator chooses APPROVE/REJECT.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RiskAssessmentRequest'
+      responses:
+        '201':
+          description: Initial risk assessment was persisted (or replayed for the same Idempotency-Key).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiskAssessment'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /risk-assessments/{decision_id}:
+    get:
+      tags: [Risk Assessments]
+      operationId: getS4InitialRiskAssessment
+      summary: Read the immutable initial risk decision
+      parameters:
+        - name: decision_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Original initial assessment with transaction context.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiskAssessmentDetail'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CorrelationId:
+      name: X-Correlation-ID
+      in: header
+      required: false
+      schema:
+        type: string
+        maxLength: 64
+  schemas:
+    TokenPair:
+      type: object
+      required: [access, refresh]
+      properties:
+        access: {type: string}
+        refresh: {type: string}
+    TransferType:
+      type: string
+      enum: [INTERNAL, EXTERNAL]
+    Decision:
+      type: string
+      enum: [APPROVE, REVIEW, REJECT]
+    Iban:
+      type: string
+      pattern: '^IR[0-9]{24}$'
+      minLength: 26
+      maxLength: 26
+    RiskAssessmentRequest:
+      type: object
+      required: [transaction_id, transfer_type, source_account_id, amount, currency, occurred_at]
+      properties:
+        transaction_id:
+          type: string
+          format: uuid
+          description: S3 transfer UUID.
+        transfer_type:
+          $ref: '#/components/schemas/TransferType'
+        source_account_id:
+          type: string
+          format: uuid
+          description: Actual ledger account UUID returned by S1; never synthesize this value.
+        destination_account_id:
+          type: [string, 'null']
+          format: uuid
+          description: Required for INTERNAL, null or omitted for EXTERNAL.
+        destination_iban:
+          oneOf:
+            - $ref: '#/components/schemas/Iban'
+            - type: 'null'
+          description: Required for EXTERNAL, null or omitted for INTERNAL.
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          type: string
+          enum: [IRR]
+        occurred_at:
+          type: string
+          format: date-time
+    DecisionReason:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string}
+        message: {type: string}
+        rule_id: {type: [string, 'null'], format: uuid}
+        rule_revision: {type: [integer, 'null'], minimum: 1}
+    RiskAssessment:
+      type: object
+      required: [decision_id, transaction_id, decision, evaluated_at, reasons]
+      properties:
+        decision_id: {type: string, format: uuid}
+        transaction_id: {type: string, format: uuid}
+        decision: {$ref: '#/components/schemas/Decision'}
+        evaluated_at: {type: string, format: date-time}
+        reasons:
+          type: array
+          items: {$ref: '#/components/schemas/DecisionReason'}
+    RiskAssessmentDetail:
+      allOf:
+        - $ref: '#/components/schemas/RiskAssessment'
+        - type: object
+          required: [transfer_type, source_account_id, destination_account_id, destination_iban, amount, currency, occurred_at]
+          properties:
+            transfer_type: {$ref: '#/components/schemas/TransferType'}
+            source_account_id: {type: string, format: uuid}
+            destination_account_id: {type: [string, 'null'], format: uuid}
+            destination_iban:
+              oneOf:
+                - $ref: '#/components/schemas/Iban'
+                - type: 'null'
+            amount: {type: integer, format: int64}
+            currency: {type: string, enum: [IRR]}
+            occurred_at: {type: string, format: date-time}
+    Problem:
+      type: object
+      required: [type, title, status, code, detail, correlation_id]
+      properties:
+        type: {type: string, format: uri}
+        title: {type: string}
+        status: {type: integer, minimum: 400, maximum: 599}
+        code: {type: string}
+        detail: {type: string}
+        correlation_id: {type: string}
+  responses:
+    Problem:
+      description: RFC 9457 application/problem+json response.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
