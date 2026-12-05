@@ -63,7 +63,8 @@ public class S4ResultConsumer {
     @KafkaListener(
             topics = TOPIC,
             groupId = GROUP_ID,
-            containerFactory = "kafkaListenerContainerFactory"
+            containerFactory = "kafkaListenerContainerFactory",
+            autoStartup = "${s4.kafka-legacy.enabled:false}"
     )
     @Transactional
     public void onAssessmentResult(MessageEnvelope envelope, Acknowledgment ack) {
