@@ -54,11 +54,14 @@ class TransferControllerMvcTest {
         mockMvc.perform(post("/api/v1/transfers")
                         .header("Idempotency-Key", "idem-001")
                         .header("X-Correlation-ID", CORRELATION_ID.toString())
+                        .header("Authorization", "Bearer customer-token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
                                   "source_account_number": "1234567890",
                                   "dest_account_number": "0987654321",
+                                  "source_sheba": "IR120990000000000000000001",
+                                  "destination_sheba": "IR330990000000000000000002",
                                   "amount": 250000,
                                   "currency": "IRR",
                                   "description": "test transfer"
@@ -76,9 +79,11 @@ class TransferControllerMvcTest {
 
         verify(transferService).createTransfer(
                 new TransferService.CreateTransferRequest(
-                        "1234567890", "0987654321", null, 250000L, "IRR", "test transfer"),
+                        "1234567890", "0987654321", null, 250000L, "IRR", "test transfer",
+                        "IR120990000000000000000001", "IR330990000000000000000002"),
                 "idem-001",
-                CORRELATION_ID);
+                CORRELATION_ID,
+                "customer-token");
     }
 
     @Test
