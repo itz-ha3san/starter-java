@@ -110,12 +110,25 @@ public class S5SettlementResultService {
                     Map.of("result", outcome, "action", "keep_non_terminal_state"));
             return Outcome.APPLIED;
         }
+
         if ("REJECTED".equals(outcome)) {
+            if (!awaitingS5FinalDecision(transfer.status())) {
+                audit(transferId, TransferEventType.S5_RESULT_IGNORED, eventId, envelope,
+                        Map.of("reason", "S5 rejection arrived outside the external-settlement decision window",
+                                "current_status", transfer.status().name()));
+                return Outcome.IGNORED;
+            }
+            audit(transferId, TransferEventType.S5_RESULT_RECEIVED, eventId, envelope,
+                    Map.of("result", "REJECTED", "error", envelope.getError()));
+            if (!claimFinalDecision(transfer, "FAILED", eventId, payloadHash, envelope)) {
+                return Outcome.IGNORED;
+            }
             beginRelease(transfer, eventId, envelope,
                     Map.of("reason", "S5 rejected the external settlement command",
                             "error", envelope.getError()));
             return Outcome.APPLIED;
         }
+
         if (!"APPLIED".equals(outcome)) {
             throw new IllegalArgumentException("Unsupported S5 result outcome: " + outcome);
         }
@@ -132,15 +145,61 @@ public class S5SettlementResultService {
 
         switch (data.status() == null ? "" : data.status()) {
             case "ACCEPTED", "PROCESSING" -> markClearing(transfer, eventId, envelope, data);
-            case "SETTLED" -> queueCapture(transfer, eventId, envelope, data);
-            case "FAILED" -> beginRelease(transfer, eventId, envelope,
-                    Map.of("reason", "S5 reported a definitive settlement failure",
-                            "external_reference", data.externalReference() == null ? "" : data.externalReference()));
+            case "SETTLED" -> {
+                if (!awaitingS5FinalDecision(transfer.status())) {
+                    audit(transferId, TransferEventType.S5_RESULT_IGNORED, eventId, envelope,
+                            Map.of("reason", "S5 settlement arrived outside the external-settlement decision window",
+                                    "current_status", transfer.status().name()));
+                    return Outcome.IGNORED;
+                }
+                if (!claimFinalDecision(transfer, "SETTLED", eventId, payloadHash, envelope)) {
+                    return Outcome.IGNORED;
+                }
+                queueCapture(transfer, eventId, envelope, data);
+            }
+            case "FAILED" -> {
+                if (!awaitingS5FinalDecision(transfer.status())) {
+                    audit(transferId, TransferEventType.S5_RESULT_IGNORED, eventId, envelope,
+                            Map.of("reason", "S5 failure arrived outside the external-settlement decision window",
+                                    "current_status", transfer.status().name()));
+                    return Outcome.IGNORED;
+                }
+                if (!claimFinalDecision(transfer, "FAILED", eventId, payloadHash, envelope)) {
+                    return Outcome.IGNORED;
+                }
+                beginRelease(transfer, eventId, envelope,
+                        Map.of("reason", "S5 reported a definitive settlement failure",
+                                "external_reference", data.externalReference() == null ? "" : data.externalReference()));
+            }
             case "UNKNOWN" -> log.warn("S5 status UNKNOWN; keeping transfer non-terminal transfer={} event_id={}",
                     transferId, eventId);
             default -> throw new IllegalArgumentException("Unsupported S5 external transfer status: " + data.status());
         }
         return Outcome.APPLIED;
+    }
+
+    private static boolean awaitingS5FinalDecision(TransferStatus status) {
+        return status == TransferStatus.FUNDS_RESERVED
+                || status == TransferStatus.CLEARING
+                || status == TransferStatus.EXECUTING;
+    }
+
+    private boolean claimFinalDecision(Transfer transfer, String decision, UUID eventId,
+                                       String payloadHash, MessageEnvelope envelope) {
+        TransferRepository.S5FinalDecisionRegistration registration =
+                transfers.registerS5FinalDecision(transfer.id(), decision, eventId, payloadHash);
+        if (registration == TransferRepository.S5FinalDecisionRegistration.RECORDED) {
+            return true;
+        }
+
+        String reason = registration == TransferRepository.S5FinalDecisionRegistration.ALREADY_RECORDED
+                ? "an S5 final decision was already recorded for this transfer"
+                : "a conflicting S5 final decision was already recorded; first decision remains authoritative";
+        audit(transfer.id(), TransferEventType.S5_RESULT_IGNORED, eventId, envelope,
+                Map.of("reason", reason, "incoming_decision", decision));
+        log.warn("S5 final decision ignored transfer={} incoming={} registration={} event_id={} correlation_id={}",
+                transfer.id(), decision, registration, eventId, envelope.getCorrelationId());
+        return false;
     }
 
     private void markClearing(Transfer transfer, UUID eventId,
@@ -195,8 +254,7 @@ public class S5SettlementResultService {
                               MessageEnvelope envelope, Object reason) {
         if (transfer.status() == TransferStatus.FUNDS_RESERVED
                 || transfer.status() == TransferStatus.CLEARING
-                || transfer.status() == TransferStatus.EXECUTING
-                || transfer.status() == TransferStatus.HOLDING) {
+                || transfer.status() == TransferStatus.EXECUTING) {
             UUID commandId = commands.enqueueReleaseFunds(transfer);
             if (!transfers.updateStatus(transfer.id(), TransferStatus.COMPENSATING, transfer.version())) {
                 throw new IllegalStateException("Could not enter COMPENSATING before S2 release");
@@ -205,13 +263,6 @@ public class S5SettlementResultService {
                     Map.of("command_message_id", commandId,
                             "operation_id", commands.operationId("s2-release", transfer.id()),
                             "reason", reason));
-            return;
-        }
-        if (transfer.status() == TransferStatus.COMPENSATING) {
-            // Stable outbox ID makes a re-enqueued release the same logical step.
-            UUID commandId = commands.enqueueReleaseFunds(transfer);
-            audit(transfer.id(), TransferEventType.FUNDS_RELEASE_REQUESTED, eventId, envelope,
-                    Map.of("command_message_id", commandId, "reason", reason));
             return;
         }
         audit(transfer.id(), TransferEventType.S5_RESULT_IGNORED, eventId, envelope,
