@@ -61,6 +61,12 @@ public class KafkaConfig {
     @Value("${spring.kafka.bootstrap-servers:localhost:9092}")
     private String bootstrapServers;
 
+    @Value("${s3.kafka.request-timeout-ms:5000}")
+    private int requestTimeoutMs;
+
+    @Value("${s3.kafka.delivery-timeout-ms:10000}")
+    private int deliveryTimeoutMs;
+
     /* -----------------------------------------------------------------
      * Dedicated ObjectMapper for Kafka serializer/deserializer.
      * ----------------------------------------------------------------- */
@@ -95,6 +101,9 @@ public class KafkaConfig {
         configs.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, JsonSerializer.class);
         configs.put(ProducerConfig.ACKS_CONFIG, "all");
         configs.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
+        configs.put(ProducerConfig.RETRIES_CONFIG, 2);
+        configs.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, requestTimeoutMs);
+        configs.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, deliveryTimeoutMs);
         configs.put(ProducerConfig.LINGER_MS_CONFIG, 10);
         configs.put(ProducerConfig.MAX_IN_FLIGHT_REQUESTS_PER_CONNECTION, 5);
 
