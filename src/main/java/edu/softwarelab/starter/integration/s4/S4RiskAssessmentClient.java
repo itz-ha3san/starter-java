@@ -123,7 +123,7 @@ public class S4RiskAssessmentClient {
             throw new IllegalArgumentException("decision_id is required");
         }
         for (int authAttempt = 0; authAttempt < 2; authAttempt++) {
-            String token = accessToken();
+            String token = accessToken(correlationId);
             try {
                 return OutboundHttpRetry.execute("S4 GET " + ASSESS_PATH + "/{decisionId}",
                         correlationId, maxAttempts, () -> restClient.get()
@@ -135,7 +135,7 @@ public class S4RiskAssessmentClient {
                                 .body(RiskAssessment.class));
             } catch (RestClientResponseException ex) {
                 if (ex.getStatusCode().value() == 401 && authAttempt == 0) {
-                    refreshAfterUnauthorized(token);
+                    refreshAfterUnauthorized(token, correlationId);
                     continue;
                 }
                 throw mapFailure(ex);
@@ -177,7 +177,7 @@ public class S4RiskAssessmentClient {
         }
         if (refreshToken != null) {
             try {
-                rotateRefreshToken();
+                rotateRefreshToken(correlationId);
                 return;
             } catch (RestClientException ex) {
                 if (!(ex instanceof RestClientResponseException response)
@@ -187,7 +187,7 @@ public class S4RiskAssessmentClient {
                 clearTokens();
             }
         }
-        obtainToken();
+        obtainToken(correlationId);
     }
 
     private void obtainToken(String correlationId) {
