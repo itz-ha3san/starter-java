@@ -112,7 +112,11 @@ class S2SettlementResultServiceTest {
                 .correlationId(CORRELATION_ID).causationId(UUID.randomUUID())
                 .occurredAt(OffsetDateTime.now(ZoneOffset.UTC)).producer("S2-LDG")
                 .messageType(messageType).operationId(commands.operationId(step, TRANSFER_ID))
-                .data(data).outcome(outcome).build();
+                .causationId(commands.messageId(step, TRANSFER_ID))
+                .data(data).outcome(outcome)
+                .error(("REJECTED".equals(outcome) || "UNKNOWN".equals(outcome))
+                        ? Map.of("code", "LEDGER_UNCERTAIN", "message", "ledger result is not definitive") : null)
+                .build();
     }
 
     private static Transfer transfer(TransferStatus status, boolean internal) {
