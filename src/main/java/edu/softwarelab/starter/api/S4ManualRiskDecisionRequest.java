@@ -3,6 +3,7 @@ package edu.softwarelab.starter.api;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
+import com.fasterxml.jackson.databind.JsonNode;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.Valid;
@@ -24,6 +25,10 @@ public record S4ManualRiskDecisionRequest(
             @JsonProperty("code") @NotBlank @Size(max = 100) String code,
             @JsonProperty("message") @NotBlank @Size(max = 1000) String message,
             @JsonProperty("rule_id") UUID ruleId,
-            @JsonProperty("rule_revision") Integer ruleRevision) {
+            @JsonProperty("rule_revision") Integer ruleRevision,
+            @JsonProperty("rule_snapshot") JsonNode ruleSnapshot) {
+        public DecisionReason(String code, String message, UUID ruleId, Integer ruleRevision) {
+            this(code, message, ruleId, ruleRevision, null);
+        }
     }
 }
