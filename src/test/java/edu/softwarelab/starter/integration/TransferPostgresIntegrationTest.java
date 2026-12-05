@@ -213,7 +213,7 @@ class TransferPostgresIntegrationTest {
         assertEquals(S4ManualRiskDecisionService.Outcome.DUPLICATE, retry);
         assertEquals(1, count("review_decisions"));
         assertEquals(3, count("transfer_events"));
-        assertEquals("HOLDING", jdbc.queryForObject(
+        assertEquals("RISK_APPROVED", jdbc.queryForObject(
                 "SELECT status FROM transfers WHERE id = ?", String.class, created.id()));
         assertEquals("REVIEW", jdbc.queryForObject(
                 "SELECT risk_decision FROM transfers WHERE id = ?", String.class, created.id()));
