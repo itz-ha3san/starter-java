@@ -1,8 +1,6 @@
 package edu.softwarelab.starter.domain;
 
-/**
- * Event types recorded in the append-only transfer audit log.
- */
+/** Append-only audit event types for transfer and saga progress. */
 public enum TransferEventType {
     CREATED,
     RISK_ASSESSMENT_REQUESTED,
@@ -12,9 +10,16 @@ public enum TransferEventType {
     RISK_REVIEW_DECISION_LATE,
     RISK_REVIEW_DECISION_CONFLICT,
     COMPENSATION_STUCK,
+    FUNDS_HOLD_REQUESTED,
     FUNDS_HELD,
+    FUNDS_CAPTURE_REQUESTED,
     FUNDS_CAPTURED,
+    FUNDS_RELEASE_REQUESTED,
     FUNDS_RELEASED,
+    S2_RESULT_UNKNOWN,
+    S5_RESULT_RECEIVED,
+    S5_RESULT_IGNORED,
+    TRANSFER_EXECUTION_REQUESTED,
     TRANSFER_EXECUTED,
     TRANSFER_SETTLED,
     TRANSFER_FAILED,
