@@ -48,7 +48,7 @@ class TransferControllerMvcTest {
     @Test
     void createTransferReturns201LocationAndSnakeCaseBody() throws Exception {
         Transfer transfer = sampleTransfer();
-        when(transferService.createTransfer(any(), eq("idem-001"), eq(CORRELATION_ID)))
+        when(transferService.createTransfer(any(), eq("idem-001"), eq(CORRELATION_ID), eq("customer-token")))
                 .thenReturn(transfer);
 
         mockMvc.perform(post("/api/v1/transfers")
@@ -236,7 +236,7 @@ class TransferControllerMvcTest {
         }
 
         // Invalid HTTP requests must never enter orchestration, reservation, or persistence.
-        verify(transferService, never()).createTransfer(any(), anyString(), any());
+        verify(transferService, never()).createTransfer(any(), anyString(), any(), anyString());
     }
 
     private static String validInternalTransferJson() {
@@ -244,6 +244,8 @@ class TransferControllerMvcTest {
                 {
                   "source_account_number": "1234567890",
                   "dest_account_number": "0987654321",
+                  "source_sheba": "IR120990000000000000000001",
+                  "destination_sheba": "IR330990000000000000000002",
                   "amount": 250000,
                   "currency": "IRR"
                 }
