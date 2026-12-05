@@ -403,6 +403,7 @@ components:
       enum:
         - PENDING
         - RISK_CHECKING
+        - RISK_APPROVED
         - RISK_REJECTED
         - RISK_MANUAL_REVIEW
         - HOLDING
@@ -413,9 +414,10 @@ components:
         - FAILED
         - REVERSED
       description: >-
-        PENDING: just created. RISK_CHECKING: AssessRisk sent to S4.
-        RISK_REJECTED: S4 said REJECTED. RISK_MANUAL_REVIEW: S4 said
-        MANUAL_REVIEW or timed out. HOLDING: HoldFunds sent to S2. HOLD_FAILED:
+        PENDING: just created. RISK_CHECKING: S4 REST assessment pending.
+        RISK_APPROVED: S4 approved; waiting for the Saga's S2 HoldFunds step.
+        RISK_REJECTED: S4 said REJECT. RISK_MANUAL_REVIEW: S4 said REVIEW.
+        HOLDING: HoldFunds has been sent to S2. HOLD_FAILED:
         S2 hold failed. EXECUTING: command sent to S2 (internal) or S5
         (external). SETTLED: success. FAILED: terminal failure. REVERSED:
         compensating reversal applied.
