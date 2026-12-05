@@ -6,6 +6,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import edu.softwarelab.starter.integration.s1.S1AccountClient;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.transaction.TransactionSystemException;
 import edu.softwarelab.starter.integration.s1.S1TransferAccountCheckService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -61,6 +63,18 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void mapsDatabaseUnavailableToRetryable503ForWebhookDelivery() throws Exception {
+        expectProblem("/test/database-unavailable", 503, "SERVICE_UNAVAILABLE",
+                "The event could not be durably committed; retry the identical event");
+    }
+
+    @Test
+    void mapsUnknownTransactionCommitOutcomeToRetryable503() throws Exception {
+        expectProblem("/test/transaction-outcome-unknown", 503, "SERVICE_UNAVAILABLE",
+                "The event outcome could not be confirmed; retry the identical event");
+    }
+
+    @Test
     void mapsUnexpectedExceptionToSafeGenericProblem() throws Exception {
         expectProblem("/test/unexpected", 500, "SERVICE_UNAVAILABLE",
                 "An unexpected error occurred");
@@ -112,6 +126,16 @@ class GlobalExceptionHandlerTest {
         void s1Unavailable() {
             throw new S1AccountClient.S1UnavailableException("PRIVATE host and port",
                     new IllegalStateException("PRIVATE network detail"));
+        }
+
+        @GetMapping("/test/database-unavailable")
+        void databaseUnavailable() {
+            throw new DataAccessResourceFailureException("PRIVATE database connection detail");
+        }
+
+        @GetMapping("/test/transaction-outcome-unknown")
+        void transactionOutcomeUnknown() {
+            throw new TransactionSystemException("PRIVATE commit detail");
         }
 
         @GetMapping("/test/unexpected")

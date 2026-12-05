@@ -7,8 +7,11 @@ info:
     frontend. S1 account ownership/eligibility and S4 risk assessment plus the
     S4-to-S3 human-review callback use the HTTP contracts in
     openapi/neighbors/ (ADR-0003 records the S4 First-Contract exception).
-    S2 and S5 command/result workflows continue to use Kafka as documented in
-    asyncapi/*.yaml and ADR-0001.
+    S2 commands/results continue to use Kafka as documented in asyncapi/asyncS2.yaml.
+    S5 external settlement commands/results retain the current Kafka compatibility
+    channel while Session 09 adds the required S5-to-S3 HTTP Webhook receiver.
+    The proposed S5 callback contract is in openapi/neighbors/s5_stl.yaml and
+    remains pending provider confirmation of callback URL, authentication and retry policy.
   contact:
     name: LabBank S3 Team
 servers:
@@ -47,6 +50,79 @@ paths:
                 $ref: '#/components/schemas/Health'
         '429':
           description: Too many health-check requests
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /webhooks/s5/settlement:
+    post:
+      operationId: receiveS5SettlementWebhook
+      summary: Receive an S5 external-transfer settlement event
+      description: >-
+        Consumer-side contract for Session 09. S5 delivers ExecuteExternalTransferResult.v3
+        at least once. X-LabBank-Event-Id equals envelope.message_id and remains stable
+        across retries; S3 commits the event inbox and lifecycle effects before returning
+        2xx. Exact provider callback URL, authentication and retry policy require S5
+        team confirmation. Until then this route must remain behind the internal service
+        network/API gateway and is not an externally published callback address.
+      tags: [webhooks]
+      parameters:
+        - name: X-LabBank-Event-Id
+          in: header
+          required: true
+          description: Stable S5 event UUID; must equal body.message_id on every retry.
+          schema:
+            type: string
+            format: uuid
+        - name: X-Correlation-ID
+          in: header
+          required: false
+          description: Must equal body.correlation_id when supplied.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/S5SettlementResultEnvelope'
+            examples:
+              settled:
+                summary: S5 definitively reports settlement
+                value:
+                  message_id: 21d29d58-73ba-4fbe-bb6d-17ed19565c71
+                  schema_version: '3.0'
+                  transaction_id: 0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8b
+                  correlation_id: 28759054-eb04-42c9-84ba-1d9d78872837
+                  causation_id: 810e79bb-5651-3a10-9df5-708ea0f0776d
+                  occurred_at: '2026-12-05T13:00:00Z'
+                  producer: S5-STL
+                  message_type: ExecuteExternalTransferResult.v3
+                  operation_id: 14f6d8b4-63b0-3db3-b7c0-d2423ae0f290
+                  outcome: APPLIED
+                  data:
+                    dest_iban: IR430120000000000000000001
+                    amount: 2500000
+                    currency: IRR
+                    external_reference: S5-DEMO-REFERENCE-001
+                    status: SETTLED
+                    updated_at: '2026-12-05T13:00:00Z'
+      responses:
+        '200':
+          description: Event durably received, duplicate, or safely ignored as stale
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/S5WebhookReceipt'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Event ID was reused with a different payload or transfer
           content:
             application/problem+json:
               schema:
@@ -410,6 +486,8 @@ components:
         - HOLD_FAILED
         - EXECUTING
         - COMPENSATING
+        - FUNDS_RESERVED
+        - CLEARING
         - SETTLED
         - FAILED
         - REVERSED
@@ -417,9 +495,13 @@ components:
         PENDING: just created. RISK_CHECKING: S4 REST assessment pending.
         RISK_APPROVED: S4 approved; waiting for the Saga's S2 HoldFunds step.
         RISK_REJECTED: S4 said REJECT. RISK_MANUAL_REVIEW: S4 said REVIEW.
-        HOLDING: HoldFunds has been sent to S2. HOLD_FAILED:
-        S2 hold failed. EXECUTING: command sent to S2 (internal) or S5
-        (external). SETTLED: success. FAILED: terminal failure. REVERSED:
+        HOLDING: HoldFunds command is durably queued to S2. HOLD_FAILED: S2
+        definitively rejected the hold. FUNDS_RESERVED: S2 has confirmed HELD.
+        CLEARING: S5 accepted the external settlement instruction and the result
+        is pending. EXECUTING: compatibility state for internal execution.
+        COMPENSATING: S3 is awaiting S2 ReleaseFunds confirmation. SETTLED:
+        S2 confirmed capture or internal ledger completion. FAILED: terminal
+        failure after any required compensation was confirmed. REVERSED:
         compensating reversal applied.
     Transfer:
       type: object
@@ -494,9 +576,16 @@ components:
             - CREATED
             - AUTHORIZATION_CHECKED
             - RISK_ASSESSED
+            - FUNDS_HOLD_REQUESTED
             - FUNDS_HELD
+            - FUNDS_CAPTURE_REQUESTED
             - FUNDS_CAPTURED
+            - FUNDS_RELEASE_REQUESTED
             - FUNDS_RELEASED
+            - S2_RESULT_UNKNOWN
+            - S5_RESULT_RECEIVED
+            - S5_RESULT_IGNORED
+            - TRANSFER_EXECUTION_REQUESTED
             - TRANSFER_EXECUTED
             - TRANSFER_SETTLED
             - TRANSFER_FAILED
@@ -570,6 +659,126 @@ components:
           format: date-time
           pattern: Z$
       required: [id, status, is_internal, amount, currency, updated_at]
+    S5SettlementResultEnvelope:
+      type: object
+      additionalProperties: false
+      properties:
+        message_id:
+          type: string
+          format: uuid
+        schema_version:
+          type: string
+          const: '3.0'
+        transaction_id:
+          type: string
+          format: uuid
+        correlation_id:
+          type: string
+          format: uuid
+        causation_id:
+          type: string
+          format: uuid
+        occurred_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        producer:
+          type: string
+          const: S5-STL
+        message_type:
+          type: string
+          const: ExecuteExternalTransferResult.v3
+        operation_id:
+          type: string
+          format: uuid
+        outcome:
+          type: string
+          enum: [APPLIED, REJECTED, UNKNOWN, PENDING]
+        data:
+          type: object
+          additionalProperties: false
+          properties:
+            dest_iban:
+              $ref: '#/components/schemas/IranianIBAN'
+            amount:
+              type: integer
+              format: int64
+              minimum: 1
+            currency:
+              type: string
+              const: IRR
+            external_reference:
+              type: string
+              minLength: 1
+            status:
+              type: string
+              enum: [ACCEPTED, PROCESSING, SETTLED, FAILED, UNKNOWN]
+            updated_at:
+              type: string
+              format: date-time
+              pattern: Z$
+          required: [amount, currency, status, updated_at]
+        error:
+          type: object
+          additionalProperties: true
+      required:
+        - message_id
+        - schema_version
+        - transaction_id
+        - correlation_id
+        - causation_id
+        - occurred_at
+        - producer
+        - message_type
+        - operation_id
+        - outcome
+      allOf:
+        - if:
+            properties:
+              outcome:
+                const: APPLIED
+            required: [outcome]
+          then:
+            required: [data]
+            not:
+              required: [error]
+        - if:
+            properties:
+              outcome:
+                enum: [REJECTED, UNKNOWN]
+            required: [outcome]
+          then:
+            required: [error]
+            not:
+              required: [data]
+        - if:
+            properties:
+              outcome:
+                const: PENDING
+            required: [outcome]
+          then:
+            not:
+              anyOf:
+                - required: [data]
+                - required: [error]
+      description: >-
+        S5 ExecuteExternalTransferResult.v3. The event identity is body.message_id;
+        X-LabBank-Event-Id must exactly equal it. APPLIED is not automatically
+        end-to-end settlement: inspect data.status. UNKNOWN/PENDING never permits
+        S3 to assume failure or release funds.
+    S5WebhookReceipt:
+      type: object
+      additionalProperties: false
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        result:
+          type: string
+          enum: [APPLIED, DUPLICATE, IGNORED]
+        duplicate:
+          type: boolean
+      required: [event_id, result, duplicate]
     Problem:
       type: object
       additionalProperties: false

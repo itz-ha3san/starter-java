@@ -1,0 +1,241 @@
+openapi: 3.1.0
+info:
+  title: S5-STL → S3-PAY Settlement Webhook (Consumer Proposal)
+  version: 0.1.0
+  description: >-
+    Consumer-side proposal added for Session 09. The current checked-in S5 AsyncAPI
+    contract defines Kafka results; the course task additionally requires an HTTP
+    Webhook. This file documents the S3 receiver shape only. It is not provider
+    approval. S5 must confirm callback URL, authentication, signing/key rotation,
+    retry schedule, timeout, and delivery identity rules before production exposure.
+    Until then, keep the receiver behind the internal service network/API gateway.
+  x-contract-status: proposed-pending-s5-provider-approval
+servers:
+  - url: http://localhost:8083/api/v1
+    description: Local S3 consumer
+paths:
+  /webhooks/s5/settlement:
+    post:
+      operationId: receiveS5SettlementResult
+      summary: Deliver one S5 external-transfer result to S3
+      description: >-
+        S5 sends ExecuteExternalTransferResult.v3 at least once. X-LabBank-Event-Id
+        MUST equal body.message_id and MUST be reused with the exact same event
+        body for every retry. A duplicate exact event receives 200 without a
+        second business effect. Reusing an event ID with another body/transfer
+        receives 409. A terminal S3 transfer is never changed by a late event.
+        S5's APPLIED outcome is not automatically end-to-end settlement: S3
+        inspects data.status and waits for S2 CaptureFunds/ReleaseFunds result.
+      tags: [settlement-webhook]
+      parameters:
+        - name: X-LabBank-Event-Id
+          in: header
+          required: true
+          description: Stable UUIDv4/v7 delivery identity; equal to body.message_id.
+          schema:
+            type: string
+            format: uuid
+        - name: X-Correlation-ID
+          in: header
+          required: false
+          description: When supplied, it must equal body.correlation_id.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecuteExternalTransferResult'
+            examples:
+              settled:
+                value:
+                  message_id: 21d29d58-73ba-4fbe-bb6d-17ed19565c71
+                  schema_version: '3.0'
+                  transaction_id: 0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8b
+                  correlation_id: 28759054-eb04-42c9-84ba-1d9d78872837
+                  causation_id: 810e79bb-5651-3a10-9df5-708ea0f0776d
+                  occurred_at: '2026-12-05T13:00:00Z'
+                  producer: S5-STL
+                  message_type: ExecuteExternalTransferResult.v3
+                  operation_id: 14f6d8b4-63b0-3db3-b7c0-d2423ae0f290
+                  outcome: APPLIED
+                  data:
+                    dest_iban: IR430120000000000000000001
+                    amount: 2500000
+                    currency: IRR
+                    external_reference: S5-DEMO-REFERENCE-001
+                    status: SETTLED
+                    updated_at: '2026-12-05T13:00:00Z'
+      responses:
+        '200':
+          description: S3 durably processed, deduplicated, or safely ignored the event.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookReceipt'
+        '400':
+          description: Envelope, identity or business fields are invalid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: The referenced S3 transfer does not exist.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Event ID was reused with a different payload or transfer.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: S3 could not commit the event. S5 may retry the identical event.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+components:
+  schemas:
+    ExecuteExternalTransferResult:
+      type: object
+      additionalProperties: false
+      properties:
+        message_id:
+          type: string
+          format: uuid
+        schema_version:
+          type: string
+          const: '3.0'
+        transaction_id:
+          type: string
+          format: uuid
+        correlation_id:
+          type: string
+          format: uuid
+        causation_id:
+          type: string
+          format: uuid
+        occurred_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        producer:
+          type: string
+          const: S5-STL
+        message_type:
+          type: string
+          const: ExecuteExternalTransferResult.v3
+        operation_id:
+          type: string
+          format: uuid
+        outcome:
+          type: string
+          enum: [APPLIED, REJECTED, UNKNOWN, PENDING]
+        data:
+          $ref: '#/components/schemas/ExternalTransferResultData'
+        error:
+          type: object
+          additionalProperties: true
+      required:
+        - message_id
+        - schema_version
+        - transaction_id
+        - correlation_id
+        - causation_id
+        - occurred_at
+        - producer
+        - message_type
+        - operation_id
+        - outcome
+      allOf:
+        - if:
+            properties:
+              outcome:
+                const: APPLIED
+            required: [outcome]
+          then:
+            required: [data]
+            not:
+              required: [error]
+        - if:
+            properties:
+              outcome:
+                enum: [REJECTED, UNKNOWN]
+            required: [outcome]
+          then:
+            required: [error]
+            not:
+              required: [data]
+        - if:
+            properties:
+              outcome:
+                const: PENDING
+            required: [outcome]
+          then:
+            not:
+              anyOf:
+                - required: [data]
+                - required: [error]
+    ExternalTransferResultData:
+      type: object
+      additionalProperties: false
+      properties:
+        dest_iban:
+          type: string
+          pattern: ^IR[0-9]{24}$
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          type: string
+          const: IRR
+        external_reference:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum: [ACCEPTED, PROCESSING, SETTLED, FAILED, UNKNOWN]
+        updated_at:
+          type: string
+          format: date-time
+          pattern: Z$
+      required: [amount, currency, status, updated_at]
+    WebhookReceipt:
+      type: object
+      additionalProperties: false
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        result:
+          type: string
+          enum: [APPLIED, DUPLICATE, IGNORED]
+        duplicate:
+          type: boolean
+      required: [event_id, result, duplicate]
+    Problem:
+      type: object
+      additionalProperties: true
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
+          enum: [VALIDATION_ERROR, NOT_FOUND, IDEMPOTENCY_KEY_REUSED, SERVICE_UNAVAILABLE]
+        correlation_id:
+          type: string
+          format: uuid
+      required: [type, title, status, detail, code]

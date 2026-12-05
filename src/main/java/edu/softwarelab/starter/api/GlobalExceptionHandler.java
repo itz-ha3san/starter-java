@@ -10,6 +10,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
+import org.springframework.dao.DataAccessException;
+import org.springframework.transaction.TransactionSystemException;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
@@ -108,6 +110,21 @@ public class GlobalExceptionHandler {
                 "A required service could not process the request");
     }
 
+    @ExceptionHandler(S1AccountClient.S1TimeoutException.class)
+    public ResponseEntity<ProblemDetail> handleS1Timeout(S1AccountClient.S1TimeoutException ex) {
+        log.warn("S1 transfer-check exceeded the configured timeout", ex);
+        return problem(HttpStatus.GATEWAY_TIMEOUT, "UPSTREAM_TIMEOUT",
+                "Upstream timeout", "The account-check dependency did not respond before the deadline");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4TimeoutException.class)
+    public ResponseEntity<ProblemDetail> handleS4Timeout(
+            edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4TimeoutException ex) {
+        log.warn("S4 risk assessment exceeded the configured timeout", ex);
+        return problem(HttpStatus.GATEWAY_TIMEOUT, "UPSTREAM_TIMEOUT",
+                "Upstream timeout", "The risk dependency did not respond before the deadline");
+    }
+
     @ExceptionHandler(S1AccountClient.S1UnavailableException.class)
     public ResponseEntity<ProblemDetail> handleS1Unavailable(
             S1AccountClient.S1UnavailableException ex) {
@@ -125,12 +142,34 @@ public class GlobalExceptionHandler {
                 "The delivery id was already used with a different callback payload");
     }
 
+    @ExceptionHandler(edu.softwarelab.starter.domain.TransferRepository.EventIdReusedException.class)
+    public ResponseEntity<ProblemDetail> handleWebhookEventIdReused(
+            edu.softwarelab.starter.domain.TransferRepository.EventIdReusedException ex) {
+        return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED",
+                "Webhook event id reused",
+                "The event id was already used with a different transfer or payload");
+    }
+
     @ExceptionHandler(IdempotencyKeyReusedException.class)
     public ResponseEntity<ProblemDetail> handleIdempotencyKeyReused(
             IdempotencyKeyReusedException ex) {
         return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED",
                 "Idempotency key reused",
                 "The idempotency key was already used for a different request");
+    }
+
+    @ExceptionHandler(DataAccessException.class)
+    public ResponseEntity<ProblemDetail> handleDatabaseUnavailable(DataAccessException ex) {
+        log.error("Database resource unavailable; webhook effect could not be confirmed", ex);
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
+                "Service unavailable", "The event could not be durably committed; retry the identical event");
+    }
+
+    @ExceptionHandler(TransactionSystemException.class)
+    public ResponseEntity<ProblemDetail> handleTransactionOutcomeUnknown(TransactionSystemException ex) {
+        log.error("Database transaction outcome could not be confirmed", ex);
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
+                "Service unavailable", "The event outcome could not be confirmed; retry the identical event");
     }
 
     @ExceptionHandler(NoSuchElementException.class)

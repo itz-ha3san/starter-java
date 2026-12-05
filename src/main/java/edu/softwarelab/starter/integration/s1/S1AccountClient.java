@@ -1,36 +1,50 @@
 package edu.softwarelab.starter.integration.s1;
 
 import java.util.UUID;
+import java.time.Duration;
+import edu.softwarelab.starter.integration.OutboundHttpRetry;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
-import java.net.http.HttpClient;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 
 /** HTTP consumer for the S1 transfer-check contract (openapi/S1.yaml). */
 @Component
 public class S1AccountClient {
+    private static final Logger log = LoggerFactory.getLogger(S1AccountClient.class);
     static final String TRANSFER_CHECK_PATH = "/api/v1/accounts/transfer-check";
 
     private final RestClient restClient;
 
-    public S1AccountClient(@Value("${s1.base-url}") String baseUrl) {
-        HttpClient httpClient = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
-                .build();
+    public S1AccountClient(String baseUrl) {
+        this(RestClient.builder(), baseUrl, 500, 2_000);
+    }
 
-        JdkClientHttpRequestFactory requestFactory =
-                new JdkClientHttpRequestFactory(httpClient);
+    public S1AccountClient(String baseUrl, int connectTimeoutMs, int readTimeoutMs) {
+        this(RestClient.builder(), baseUrl, connectTimeoutMs, readTimeoutMs);
+    }
 
-        this.restClient = RestClient.builder()
-                .baseUrl(baseUrl)
-                .requestFactory(requestFactory)
-                .build();
+    @Autowired
+    public S1AccountClient(
+            RestClient.Builder builder,
+            @Value("${s1.base-url}") String baseUrl,
+            @Value("${s1.connect-timeout-ms:500}") int connectTimeoutMs,
+            @Value("${s1.read-timeout-ms:2000}") int readTimeoutMs) {
+        if (connectTimeoutMs < 1 || readTimeoutMs < 1) {
+            throw new IllegalArgumentException("S1 HTTP timeouts must be positive");
+        }
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
+        requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
+        this.restClient = builder.baseUrl(baseUrl).requestFactory(requestFactory).build();
     }
 
     public TransferCheckResponse checkTransferAccounts(String sourceSheba,
@@ -57,11 +71,20 @@ public class S1AccountClient {
                     .body(TransferCheckResponse.class);
         } catch (RestClientResponseException ex) {
             int status = ex.getStatusCode().value();
+            log.warn("upstream_request destination=S1:{} attempt=1 result=http_error status={} retryable=false correlation_id={}",
+                    TRANSFER_CHECK_PATH, status, safeCorrelation(correlationId));
             if (status == 400) throw new S1RequestRejectedException("S1 rejected the transfer-check request", ex);
             if (status == 401) throw new S1AuthenticationException("S1 rejected the customer access token", ex);
             if (status == 404) throw new S1SourceAccountNotFoundException("S1 could not find the source account", ex);
+            if (status == 504) throw new S1TimeoutException("S1 transfer-check timed out", ex);
             throw new S1UnavailableException("S1 returned HTTP " + status, ex);
         } catch (RestClientException ex) {
+            boolean timeout = OutboundHttpRetry.isTimeout(ex);
+            log.warn("upstream_request destination=S1:{} attempt=1 result={} status=- retryable=false correlation_id={}",
+                    TRANSFER_CHECK_PATH, timeout ? "timeout" : "transport_error", safeCorrelation(correlationId));
+            if (timeout) {
+                throw new S1TimeoutException("S1 transfer-check exceeded its configured deadline", ex);
+            }
             throw new S1UnavailableException("S1 transfer-check request failed", ex);
         }
         if (response == null || response.source() == null
@@ -82,7 +105,13 @@ public class S1AccountClient {
                     || response.destination().active() != null)) {
             throw new S1UnavailableException("S1 returned inconsistent not-found destination fields");
         }
+        log.info("upstream_request destination=S1:{} attempt=1 result=success correlation_id={}",
+                TRANSFER_CHECK_PATH, safeCorrelation(correlationId));
         return response;
+    }
+
+    private static String safeCorrelation(String value) {
+        return value == null || value.isBlank() ? "-" : value;
     }
 
     public record TransferCheckRequest(String source_sheba, String destination_sheba) {
@@ -114,5 +143,8 @@ public class S1AccountClient {
     }
     public static class S1SourceAccountNotFoundException extends RuntimeException {
         public S1SourceAccountNotFoundException(String message, Throwable cause) { super(message, cause); }
+    }
+    public static class S1TimeoutException extends RuntimeException {
+        public S1TimeoutException(String message, Throwable cause) { super(message, cause); }
     }
 }

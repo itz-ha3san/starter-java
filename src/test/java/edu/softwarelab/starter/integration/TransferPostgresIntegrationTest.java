@@ -29,6 +29,11 @@ import java.util.UUID;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -108,6 +113,7 @@ class TransferPostgresIntegrationTest {
         assertEquals(0, count("idempotency_responses"));
         assertEquals(0, count("review_decisions"));
         assertEquals(0, count("saga_steps"));
+        assertEquals(0, count("s5_final_decisions"));
 
         context = new AnnotationConfigApplicationContext();
         context.register(TxConfiguration.class);
@@ -165,6 +171,56 @@ class TransferPostgresIntegrationTest {
         assertEquals(2, count("transfer_events"));
         assertEquals(1, count("outbox_messages"));
         assertEquals(1, count("idempotency_responses"));
+    }
+
+    @Test
+    void concurrentRequestsWithSameIdempotencyKeyCommitOnlyOneTransferAndOneOutboxCommand()
+            throws Exception {
+        TransferService service = context.getBean("normalService", TransferService.class);
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        String idempotencyKey = "pg-idem-concurrent-1";
+
+        try {
+            Future<Transfer> first = workers.submit(() -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Timed out waiting for concurrent start barrier");
+                }
+                return service.createTransfer(request(), idempotencyKey, UUID.randomUUID());
+            });
+            Future<Transfer> second = workers.submit(() -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Timed out waiting for concurrent start barrier");
+                }
+                return service.createTransfer(request(), idempotencyKey, UUID.randomUUID());
+            });
+
+            assertTrue(ready.await(5, TimeUnit.SECONDS), "both requests must be ready before release");
+            start.countDown();
+
+            Transfer firstResult = first.get(10, TimeUnit.SECONDS);
+            Transfer secondResult = second.get(10, TimeUnit.SECONDS);
+
+            assertEquals(firstResult.id(), secondResult.id(),
+                    "both callers must observe the canonical transfer id");
+            assertEquals(firstResult.requestHash(), secondResult.requestHash());
+            assertEquals(1, count("transfers"),
+                    "the unique idempotency key must allow only one transfer row");
+            assertEquals(2, count("transfer_events"),
+                    "only one CREATED and one RISK_ASSESSMENT_REQUESTED event may be committed");
+            assertEquals(1, count("outbox_messages"),
+                    "only one S4 assessment command may be enqueued");
+            assertEquals(1, count("idempotency_responses"),
+                    "only one immutable response snapshot may be stored");
+        } finally {
+            start.countDown();
+            workers.shutdownNow();
+            assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS),
+                    "concurrent request workers must terminate");
+        }
     }
 
     @Test
@@ -235,6 +291,40 @@ class TransferPostgresIntegrationTest {
                 deliveryId));
         assertEquals(1, count("review_decisions"),
                 "the append-only trigger must reject attempts to mutate a decision");
+    }
+
+    @Test
+    void postgresAllowsOnlyOneImmutableFinalS5DecisionPerTransfer() {
+        TransferService service = context.getBean("normalService", TransferService.class);
+        Transfer external = service.createTransfer(
+                new TransferService.CreateTransferRequest(
+                        "001200456789", null, "IR430120000000000000000001",
+                        2_500_000L, "IRR", "S5 final-decision integration"),
+                "pg-s5-final-idem-1", UUID.randomUUID());
+
+        TransferRepository repository = new TransferRepository(jdbc);
+        UUID firstEvent = UUID.fromString("0192f5a0-8111-7aaa-8bbb-0123456789ab");
+        UUID secondEvent = UUID.fromString("0192f5a0-8222-7aaa-8bbb-0123456789ab");
+        String payloadHash = "c".repeat(64);
+
+        assertEquals(TransferRepository.S5FinalDecisionRegistration.RECORDED,
+                repository.registerS5FinalDecision(
+                        external.id(), "SETTLED", firstEvent, payloadHash));
+        assertEquals(TransferRepository.S5FinalDecisionRegistration.ALREADY_RECORDED,
+                repository.registerS5FinalDecision(
+                        external.id(), "SETTLED", secondEvent, "d".repeat(64)));
+        assertEquals(TransferRepository.S5FinalDecisionRegistration.CONFLICTING_DECISION,
+                repository.registerS5FinalDecision(
+                        external.id(), "FAILED", secondEvent, "e".repeat(64)));
+
+        assertEquals(1, count("s5_final_decisions"));
+        assertEquals("SETTLED", jdbc.queryForObject(
+                "SELECT decision FROM s5_final_decisions WHERE transfer_id = ?",
+                String.class, external.id()));
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE s5_final_decisions SET decision = 'FAILED' WHERE transfer_id = ?",
+                external.id()));
+        assertEquals(1, count("s5_final_decisions"));
     }
 
     @Test

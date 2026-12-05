@@ -11,6 +11,10 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import edu.softwarelab.starter.integration.OutboundHttpRetry;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -29,6 +33,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
  */
 @Component
 public class S4RiskAssessmentClient {
+    private static final Logger log = LoggerFactory.getLogger(S4RiskAssessmentClient.class);
 
     private static final String TOKEN_PATH = "/api/v1/auth/token/";
     private static final String REFRESH_PATH = "/api/v1/auth/token/refresh/";
@@ -39,22 +44,36 @@ public class S4RiskAssessmentClient {
     private final RestClient restClient;
     private final String username;
     private final String password;
+    private final int maxAttempts;
 
     private String accessToken;
     private String refreshToken;
     private Instant accessExpiresAt = Instant.EPOCH;
 
+    public S4RiskAssessmentClient(RestClient.Builder builder, String baseUrl,
+                                  String username, String password) {
+        this(builder, baseUrl, username, password, 500, 2_000, 3);
+    }
+
+    @Autowired
     public S4RiskAssessmentClient(
             RestClient.Builder builder,
             @Value("${s4.rsk.base-url:http://risk:8084}") String baseUrl,
             @Value("${s4.rsk.username:}") String username,
-            @Value("${s4.rsk.password:}") String password) {
+            @Value("${s4.rsk.password:}") String password,
+            @Value("${s4.rsk.connect-timeout-ms:500}") int connectTimeoutMs,
+            @Value("${s4.rsk.read-timeout-ms:2000}") int readTimeoutMs,
+            @Value("${s4.rsk.max-attempts:3}") int maxAttempts) {
+        if (connectTimeoutMs < 1 || readTimeoutMs < 1 || maxAttempts < 1 || maxAttempts > 3) {
+            throw new IllegalArgumentException("S4 HTTP timeout/retry settings are outside safe bounds");
+        }
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(Duration.ofSeconds(3));
-        requestFactory.setReadTimeout(Duration.ofSeconds(10));
+        requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
+        requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
         this.restClient = builder.requestFactory(requestFactory).baseUrl(baseUrl).build();
         this.username = username;
         this.password = password;
+        this.maxAttempts = maxAttempts;
     }
 
     /** Create an assessment; the same idempotency key must be reused on retries. */
@@ -67,32 +86,35 @@ public class S4RiskAssessmentClient {
             throw new IllegalArgumentException("S4 Idempotency-Key UUID is required");
         }
 
-        for (int attempt = 0; attempt < 2; attempt++) {
-            String token = accessToken();
+        for (int authAttempt = 0; authAttempt < 2; authAttempt++) {
+            String token = accessToken(correlationId);
             try {
-                RiskAssessment response = restClient.post()
-                        .uri(ASSESS_PATH)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .accept(MediaType.APPLICATION_JSON)
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-                        .header("Idempotency-Key", idempotencyKey.toString())
-                        .headers(headers -> setCorrelation(headers, correlationId))
-                        .body(request)
-                        .retrieve()
-                        .body(RiskAssessment.class);
-                if (response == null || response.decisionId() == null
-                        || response.transactionId() == null || response.decision() == null) {
-                    throw new S4UnavailableException("S4 returned an incomplete risk assessment");
-                }
-                return response;
+                return OutboundHttpRetry.execute("S4 POST " + ASSESS_PATH, correlationId,
+                        maxAttempts, () -> {
+                            RiskAssessment response = restClient.post()
+                                    .uri(ASSESS_PATH)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .accept(MediaType.APPLICATION_JSON)
+                                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                    .header("Idempotency-Key", idempotencyKey.toString())
+                                    .headers(headers -> setCorrelation(headers, correlationId))
+                                    .body(request)
+                                    .retrieve()
+                                    .body(RiskAssessment.class);
+                            if (response == null || response.decisionId() == null
+                                    || response.transactionId() == null || response.decision() == null) {
+                                throw new S4UnavailableException("S4 returned an incomplete risk assessment");
+                            }
+                            return response;
+                        });
             } catch (RestClientResponseException ex) {
-                if (ex.getStatusCode().value() == 401 && attempt == 0) {
-                    refreshAfterUnauthorized(token);
+                if (ex.getStatusCode().value() == 401 && authAttempt == 0) {
+                    refreshAfterUnauthorized(token, correlationId);
                     continue;
                 }
                 throw mapFailure(ex);
             } catch (RestClientException ex) {
-                throw new S4UnavailableException("S4 risk assessment request failed", ex);
+                throw mapFailure(ex);
             }
         }
         throw new S4AuthenticationException("S4 rejected the service token after refresh");
@@ -103,39 +125,41 @@ public class S4RiskAssessmentClient {
         if (decisionId == null) {
             throw new IllegalArgumentException("decision_id is required");
         }
-        for (int attempt = 0; attempt < 2; attempt++) {
-            String token = accessToken();
+        for (int authAttempt = 0; authAttempt < 2; authAttempt++) {
+            String token = accessToken(correlationId);
             try {
-                return restClient.get()
-                        .uri(ASSESS_PATH + "/{decisionId}", decisionId)
-                        .accept(MediaType.APPLICATION_JSON)
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-                        .headers(headers -> setCorrelation(headers, correlationId))
-                        .retrieve()
-                        .body(RiskAssessment.class);
+                return OutboundHttpRetry.execute("S4 GET " + ASSESS_PATH + "/{decisionId}",
+                        correlationId, maxAttempts, () -> restClient.get()
+                                .uri(ASSESS_PATH + "/{decisionId}", decisionId)
+                                .accept(MediaType.APPLICATION_JSON)
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                .headers(headers -> setCorrelation(headers, correlationId))
+                                .retrieve()
+                                .body(RiskAssessment.class));
             } catch (RestClientResponseException ex) {
-                if (ex.getStatusCode().value() == 401 && attempt == 0) {
-                    refreshAfterUnauthorized(token);
+                if (ex.getStatusCode().value() == 401 && authAttempt == 0) {
+                    refreshAfterUnauthorized(token, correlationId);
                     continue;
                 }
                 throw mapFailure(ex);
             } catch (RestClientException ex) {
-                throw new S4UnavailableException("S4 assessment lookup failed", ex);
+                throw mapFailure(ex);
             }
         }
         throw new S4AuthenticationException("S4 rejected the service token after refresh");
     }
 
-    private synchronized String accessToken() {
+    private synchronized String accessToken(String correlationId) {
         if (accessToken != null && Instant.now().isBefore(accessExpiresAt.minusSeconds(15))) {
             return accessToken;
         }
         if (refreshToken != null) {
             try {
-                rotateRefreshToken();
+                rotateRefreshToken(correlationId);
                 return accessToken;
-            } catch (RestClientResponseException ex) {
-                if (ex.getStatusCode().value() != 400 && ex.getStatusCode().value() != 401) {
+            } catch (RestClientException ex) {
+                if (!(ex instanceof RestClientResponseException response)
+                        || (response.getStatusCode().value() != 400 && response.getStatusCode().value() != 401)) {
                     throw mapFailure(ex);
                 }
                 // A revoked/expired refresh token is not reused. Re-authenticate
@@ -143,11 +167,11 @@ public class S4RiskAssessmentClient {
                 clearTokens();
             }
         }
-        obtainToken();
+        obtainToken(correlationId);
         return accessToken;
     }
 
-    private synchronized void refreshAfterUnauthorized(String rejectedAccessToken) {
+    private synchronized void refreshAfterUnauthorized(String rejectedAccessToken, String correlationId) {
         // Another request may already have rotated the token while this request
         // was in flight. Do not rotate a refresh token twice unnecessarily.
         if (accessToken != null && !accessToken.equals(rejectedAccessToken)
@@ -156,19 +180,20 @@ public class S4RiskAssessmentClient {
         }
         if (refreshToken != null) {
             try {
-                rotateRefreshToken();
+                rotateRefreshToken(correlationId);
                 return;
-            } catch (RestClientResponseException ex) {
-                if (ex.getStatusCode().value() != 400 && ex.getStatusCode().value() != 401) {
+            } catch (RestClientException ex) {
+                if (!(ex instanceof RestClientResponseException response)
+                        || (response.getStatusCode().value() != 400 && response.getStatusCode().value() != 401)) {
                     throw mapFailure(ex);
                 }
                 clearTokens();
             }
         }
-        obtainToken();
+        obtainToken(correlationId);
     }
 
-    private void obtainToken() {
+    private void obtainToken(String correlationId) {
         if (username == null || username.isBlank() || password == null || password.isBlank()) {
             throw new S4ConfigurationException(
                     "S4 service-account credentials (S4_RSK_USERNAME/S4_RSK_PASSWORD) are required");
@@ -178,31 +203,63 @@ public class S4RiskAssessmentClient {
                     .uri(TOKEN_PATH)
                     .contentType(MediaType.APPLICATION_JSON)
                     .accept(MediaType.APPLICATION_JSON)
+                    .headers(headers -> setCorrelation(headers, correlationId))
                     .body(new LoginRequest(username, password))
                     .retrieve()
                     .body(TokenPair.class);
             store(pair);
-        } catch (RestClientResponseException ex) {
-            throw mapFailure(ex);
+            log.info("upstream_request destination=S4:{} attempt=1 result=success retryable=false correlation_id={}",
+                    TOKEN_PATH, safeCorrelation(correlationId));
         } catch (RestClientException ex) {
-            throw new S4UnavailableException("Could not obtain an S4 service token", ex);
+            logTokenFailure(TOKEN_PATH, ex, correlationId);
+            throw mapFailure(ex);
+        } catch (RuntimeException ex) {
+            log.warn("upstream_request destination=S4:{} attempt=1 result=invalid_response retryable=false correlation_id={}",
+                    TOKEN_PATH, safeCorrelation(correlationId));
+            throw ex;
         }
     }
 
-    private void rotateRefreshToken() {
+    private void rotateRefreshToken(String correlationId) {
         if (refreshToken == null || refreshToken.isBlank()) {
             throw new S4AuthenticationException("S4 refresh token is unavailable");
         }
-        TokenPair pair = restClient.post()
-                .uri(REFRESH_PATH)
-                .contentType(MediaType.APPLICATION_JSON)
-                .accept(MediaType.APPLICATION_JSON)
-                .body(new RefreshRequest(refreshToken))
-                .retrieve()
-                .body(TokenPair.class);
-        // S4 rotates refresh on every successful call. Store both returned
-        // values together, replacing the old refresh token immediately.
-        store(pair);
+        try {
+            TokenPair pair = restClient.post()
+                    .uri(REFRESH_PATH)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .headers(headers -> setCorrelation(headers, correlationId))
+                    .body(new RefreshRequest(refreshToken))
+                    .retrieve()
+                    .body(TokenPair.class);
+            // S4 rotates refresh on every successful call. Store both returned
+            // values together, replacing the old refresh token immediately.
+            store(pair);
+            log.info("upstream_request destination=S4:{} attempt=1 result=success retryable=false correlation_id={}",
+                    REFRESH_PATH, safeCorrelation(correlationId));
+        } catch (RestClientException ex) {
+            logTokenFailure(REFRESH_PATH, ex, correlationId);
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.warn("upstream_request destination=S4:{} attempt=1 result=invalid_response retryable=false correlation_id={}",
+                    REFRESH_PATH, safeCorrelation(correlationId));
+            throw ex;
+        }
+    }
+
+    private void logTokenFailure(String path, RestClientException ex, String correlationId) {
+        int status = ex instanceof RestClientResponseException response
+                ? response.getStatusCode().value() : 0;
+        String result = status == 0
+                ? (OutboundHttpRetry.isTimeout(ex) ? "timeout" : "transport_error")
+                : "http_error";
+        log.warn("upstream_request destination=S4:{} attempt=1 result={} status={} retryable=false correlation_id={}",
+                path, result, status == 0 ? "-" : status, safeCorrelation(correlationId));
+    }
+
+    private static String safeCorrelation(String value) {
+        return value == null || value.isBlank() ? "-" : value;
     }
 
     private void store(TokenPair pair) {
@@ -221,14 +278,21 @@ public class S4RiskAssessmentClient {
         accessExpiresAt = Instant.EPOCH;
     }
 
-    private RuntimeException mapFailure(RestClientResponseException ex) {
-        int status = ex.getStatusCode().value();
-        if (status == 401) return new S4AuthenticationException("S4 rejected the service credentials/token", ex);
-        if (status == 403) return new S4ForbiddenException("S4 service account lacks payment_service permission", ex);
-        if (status == 409) return new S4ConflictException("S4 rejected an idempotency-key reuse", ex);
-        if (status == 400) return new S4RequestRejectedException("S4 rejected the risk assessment request", ex);
-        if (status == 404) return new S4NotFoundException("S4 risk assessment was not found", ex);
-        return new S4UnavailableException("S4 returned HTTP " + status, ex);
+    private RuntimeException mapFailure(RestClientException ex) {
+        if (ex instanceof RestClientResponseException response) {
+            int status = response.getStatusCode().value();
+            if (status == 401) return new S4AuthenticationException("S4 rejected the service credentials/token", ex);
+            if (status == 403) return new S4ForbiddenException("S4 service account lacks payment_service permission", ex);
+            if (status == 409) return new S4ConflictException("S4 rejected an idempotency-key reuse", ex);
+            if (status == 400) return new S4RequestRejectedException("S4 rejected the risk assessment request", ex);
+            if (status == 404) return new S4NotFoundException("S4 risk assessment was not found", ex);
+            if (status == 504) return new S4TimeoutException("S4 request exceeded its configured deadline", ex);
+            return new S4UnavailableException("S4 returned HTTP " + status, ex);
+        }
+        if (OutboundHttpRetry.isTimeout(ex)) {
+            return new S4TimeoutException("S4 request exceeded its configured deadline", ex);
+        }
+        return new S4UnavailableException("S4 risk assessment request failed", ex);
     }
 
     private static void setCorrelation(HttpHeaders headers, String correlationId) {
@@ -318,5 +382,8 @@ public class S4RiskAssessmentClient {
     public static class S4UnavailableException extends RuntimeException {
         public S4UnavailableException(String message) { super(message); }
         public S4UnavailableException(String message, Throwable cause) { super(message, cause); }
+    }
+    public static class S4TimeoutException extends S4UnavailableException {
+        public S4TimeoutException(String message, Throwable cause) { super(message, cause); }
     }
 }
