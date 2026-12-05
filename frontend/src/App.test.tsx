@@ -154,9 +154,8 @@ describe('Create Transfer component — Session 09', () => {
     render(<App />)
 
     await user.type(screen.getByLabelText('S1 customer access token:'), 's1-test-access-token')
-    const amount = screen.getByLabelText('Amount (IRR):')
-    await user.clear(amount)
-    await user.type(amount, '0')
+    // Keep the request locally valid so the mocked 400 proves the API's
+    // RFC 9457 validation response is surfaced as a definitive error.
     await user.click(screen.getByRole('button', { name: 'Create Transfer' }))
 
     const alert = await screen.findByRole('alert')
