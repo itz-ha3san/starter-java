@@ -350,6 +350,38 @@ public class TransferRepository {
         return false;
     }
 
+    /**
+     * Atomically claims the one allowed final S5 settlement decision for a transfer.
+     * The transfer row is already locked by the caller. A second, distinct event
+     * cannot enqueue the opposite S2 financial operation.
+     */
+    @Transactional
+    public S5FinalDecisionRegistration registerS5FinalDecision(
+            UUID transferId, String decision, UUID eventId, String payloadHash) {
+        if (!"SETTLED".equals(decision) && !"FAILED".equals(decision)) {
+            throw new IllegalArgumentException("S5 final decision must be SETTLED or FAILED");
+        }
+        int inserted = jdbc.update("""
+                INSERT INTO s5_final_decisions (transfer_id, decision, event_id, payload_hash)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT (transfer_id) DO NOTHING
+                """, transferId, decision, eventId, payloadHash);
+        if (inserted == 1) return S5FinalDecisionRegistration.RECORDED;
+
+        String recordedDecision = jdbc.queryForObject(
+                "SELECT decision FROM s5_final_decisions WHERE transfer_id = ?",
+                String.class, transferId);
+        return decision.equals(recordedDecision)
+                ? S5FinalDecisionRegistration.ALREADY_RECORDED
+                : S5FinalDecisionRegistration.CONFLICTING_DECISION;
+    }
+
+    public enum S5FinalDecisionRegistration {
+        RECORDED,
+        ALREADY_RECORDED,
+        CONFLICTING_DECISION
+    }
+
     private record ProcessedEventIdentity(UUID transferId, String payloadHash) { }
 
     public static class EventIdReusedException extends RuntimeException {
