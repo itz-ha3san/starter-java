@@ -85,6 +85,8 @@ docker compose --env-file env.example logs -f app
 - مسیر consumer در S3: POST /api/v1/webhooks/s5/settlement
 - Envelope correlation ID باید با X-Correlation-ID (در صورت ارسال) برابر باشد.
 - شناسه و canonical payload hash در processed_events ذخیره می‌شود. تکرار دقیق، ۲۰۰ و no-op؛ استفادهٔ مجدد از event ID با payload/transfer متفاوت، ۴۰۹ IDEMPOTENCY_KEY_REUSED.
+- علاوه بر inbox هر رخداد، اولین تصمیم قطعی SETTLED یا FAILED/REJECTED در s5_final_decisions با کلید یکتای transfer_id ثبت append-only می‌شود. رخداد قطعی بعدی با همان نتیجه no-op و رخداد متناقض یا خارج از ترتیب audit و ۲۰۰/IGNORED می‌شود؛ در نتیجه برای یک transfer همزمان Capture و Release ایجاد نمی‌شود.
+- پس از تأیید HELD از S2، دستور بیرونی S5 در outbox ثبت و وضعیت به CLEARING تغییر می‌کند؛ تأخیر پاسخ S5 این وضعیت را حفظ می‌کند. فقط S2 CAPTURED یا RELEASED انتقال را نهایی می‌کند.
 - رخداد دیررس برای transfer نهایی فقط audit می‌شود و وضعیت نهایی را تغییر نمی‌دهد.
 
 نمونهٔ نتیجهٔ SETTLED (نمونهٔ قرارداد، نه capture دستی):
@@ -144,7 +146,7 @@ S3 درخواست POST ارزیابی ریسک S4 را از طریق outbox می
 |---|---|---|
 | ۱ — عادی | یک انتقال با S5 SETTLED و یک انتقال ردشده با IBAN ختم‌شونده به ۰۰۰۰؛ ماندهٔ S2 کنترل شود | اجرا نشده: image/سرویس S2 و S5 در Compose فعلی وجود ندارند. |
 | ۲ — تأخیر ۱۰ ثانیه‌ای S5 | پاسخ اولیه منتظر S5 نمی‌ماند؛ transfer در CLEARING می‌ماند؛ با Webhook نهایی می‌شود؛ ماندهٔ S2 کنترل شود | اجرا نشده: شبیه‌ساز و تنظیم تأخیر S5 در این مخزن/Compose حاضر نیست. |
-| ۳ — Webhook تکراری و خارج از ترتیب | وضعیت نهایی فقط یک بار تعیین شود؛ capture/release در S2 فقط یک بار اجرا شود | تست خودکار service اضافه شده؛ اجرای end-to-end با S5/S2 روی Compose انجام نشده است. |
+| ۳ — Webhook تکراری و خارج از ترتیب | وضعیت نهایی فقط یک بار تعیین شود؛ capture/release در S2 فقط یک بار اجرا شود | تست واحد هر دو ترتیب متناقض و تست PostgreSQL برای تصمیم نهایی append-only اضافه شده‌اند؛ اجرای end-to-end با S5/S2 روی Compose انجام نشده است. |
 
 ## موارد نیازمند تکمیل بیرون از این مخزن
 
