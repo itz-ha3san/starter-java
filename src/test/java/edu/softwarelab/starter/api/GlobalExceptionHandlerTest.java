@@ -1,0 +1,122 @@
+package edu.softwarelab.starter.api;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import edu.softwarelab.starter.integration.s1.S1AccountClient;
+import edu.softwarelab.starter.integration.s1.S1TransferAccountCheckService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+class GlobalExceptionHandlerTest {
+    private MockMvc mockMvc;
+
+    @BeforeEach
+    void setUp() {
+        mockMvc = MockMvcBuilders.standaloneSetup(new ExceptionTestController())
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+    }
+
+    @Test
+    void mapsLocalInputErrorToValidationProblemWithoutLeakingExceptionMessage() throws Exception {
+        expectProblem("/test/validation", 400, "VALIDATION_ERROR",
+                "Request contains invalid or incomplete fields");
+    }
+
+    @Test
+    void mapsS1BusinessRejectionToForbiddenNotValidationError() throws Exception {
+        expectProblem("/test/business-rejection", 403, "FORBIDDEN",
+                "The transfer is not allowed for the supplied accounts or amount");
+    }
+
+    @Test
+    void mapsRejectedS1RequestToDependencyFailureNotCallerValidation() throws Exception {
+        expectProblem("/test/s1-request-rejected", 503, "SERVICE_UNAVAILABLE",
+                "A required service could not process the request");
+    }
+
+    @Test
+    void mapsS1AuthenticationFailureToUnauthorized() throws Exception {
+        expectProblem("/test/s1-authentication", 401, "UNAUTHORIZED",
+                "The customer authentication token was rejected");
+    }
+
+    @Test
+    void mapsMissingS1SourceAccountToNotFound() throws Exception {
+        expectProblem("/test/s1-source-not-found", 404, "NOT_FOUND",
+                "The source account was not found");
+    }
+
+    @Test
+    void mapsS1ConnectivityFailureToServiceUnavailable() throws Exception {
+        expectProblem("/test/s1-unavailable", 503, "SERVICE_UNAVAILABLE",
+                "A required service is temporarily unavailable");
+    }
+
+    @Test
+    void mapsUnexpectedExceptionToSafeGenericProblem() throws Exception {
+        expectProblem("/test/unexpected", 500, "SERVICE_UNAVAILABLE",
+                "An unexpected error occurred");
+    }
+
+    private void expectProblem(String path, int statusCode, String code, String detail)
+            throws Exception {
+        mockMvc.perform(get(path))
+                .andExpect(status().is(statusCode))
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(statusCode))
+                .andExpect(jsonPath("$.code").value(code))
+                .andExpect(jsonPath("$.detail").value(detail))
+                .andExpect(jsonPath("$.correlation_id").isNotEmpty());
+    }
+
+    @RestController
+    static class ExceptionTestController {
+        @GetMapping("/test/validation")
+        void validation() {
+            throw new IllegalArgumentException("PRIVATE SQL, token, or internal implementation detail");
+        }
+
+        @GetMapping("/test/business-rejection")
+        void businessRejection() {
+            throw new S1TransferAccountCheckService.TransferNotAllowedException(
+                    "PRIVATE account eligibility details");
+        }
+
+        @GetMapping("/test/s1-request-rejected")
+        void s1RequestRejected() {
+            throw new S1AccountClient.S1RequestRejectedException(
+                    "PRIVATE upstream response", new IllegalStateException("PRIVATE upstream body"));
+        }
+
+        @GetMapping("/test/s1-authentication")
+        void s1Authentication() {
+            throw new S1AccountClient.S1AuthenticationException("PRIVATE token detail",
+                    new IllegalStateException("PRIVATE upstream body"));
+        }
+
+        @GetMapping("/test/s1-source-not-found")
+        void s1SourceNotFound() {
+            throw new S1AccountClient.S1SourceAccountNotFoundException("PRIVATE account detail",
+                    new IllegalStateException("PRIVATE upstream body"));
+        }
+
+        @GetMapping("/test/s1-unavailable")
+        void s1Unavailable() {
+            throw new S1AccountClient.S1UnavailableException("PRIVATE host and port",
+                    new IllegalStateException("PRIVATE network detail"));
+        }
+
+        @GetMapping("/test/unexpected")
+        void unexpected() {
+            throw new IllegalStateException("PRIVATE stack or database detail");
+        }
+    }
+}

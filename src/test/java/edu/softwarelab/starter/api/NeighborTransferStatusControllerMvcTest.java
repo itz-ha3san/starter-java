@@ -101,6 +101,6 @@ class NeighborTransferStatusControllerMvcTest {
                 .andExpect(status().isNotFound())
                 .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"))
-                .andExpect(jsonPath("$.detail").value("Transfer not found: " + UNKNOWN_TRANSFER_ID));
+                .andExpect(jsonPath("$.detail").value("The requested resource was not found"));
     }
 }
