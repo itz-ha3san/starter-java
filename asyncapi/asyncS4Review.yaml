@@ -1,0 +1,141 @@
+asyncapi: 3.0.0
+info:
+  title: Proposed LabBank S4 → S3 human-review decision event
+  version: 0.1.0-proposal
+  description: >-
+    PROPOSAL ONLY — NOT AN APPROVED INTER-SERVICE CONTRACT. This document
+    captures the proposed final human-review decision event for discussion
+    under KAN-25. S4 approval is required before implementation or production
+    use. Open decisions include topic ownership, review_id lifecycle,
+    UNKNOWN/timeout semantics, deadline handling, authentication, signature
+    headers and conflicting-decision policy.
+defaultContentType: application/json
+servers:
+  local:
+    host: localhost:9092
+    protocol: kafka
+    description: >-
+      Local-development example only. Production broker addresses, TLS/SASL,
+      ACL and message-authentication requirements must be agreed with S4.
+channels:
+  receiveReviewDecision:
+    address: lab.s4.s3.event.review-decision.v1
+    messages:
+      ReviewDecision:
+        $ref: '#/components/messages/ReviewDecision'
+    description: >-
+      PROPOSED: S4 produces and S3 consumes. Proposed UTF-8 Kafka record key
+      is payload.transaction_id. Topic name and partitioning require explicit
+      confirmation from S4.
+operations:
+  receiveReviewDecision:
+    action: receive
+    channel:
+      $ref: '#/channels/receiveReviewDecision'
+    messages:
+      - $ref: '#/channels/receiveReviewDecision/messages/ReviewDecision'
+    summary: Receive a proposed final human-review decision from S4
+components:
+  messages:
+    ReviewDecision:
+      name: ReviewDecision
+      title: Proposed ReviewDecision event (v1)
+      contentType: application/json
+      correlationId:
+        location: $message.payload#/correlation_id
+      payload:
+        $ref: '#/components/schemas/ReviewDecision'
+      examples:
+        - name: approved-review
+          summary: Proposed approval of an existing human-review record
+          payload:
+            message_id: a1b2c3d4-0001-4000-8000-000000000101
+            schema_version: '1.0'
+            transaction_id: 2c4b5314-a624-4a95-a103-b12362e74073
+            correlation_id: 28759054-eb04-42c9-84ba-1d9d78872837
+            causation_id: a1b2c3d4-0001-4000-8000-000000000001
+            occurred_at: '2026-12-05T10:00:00Z'
+            producer: S4-RSK
+            message_type: ReviewDecision.v1
+            operation_id: f1000001-0000-4000-8000-000000000001
+            data:
+              review_id: a1b2c3d4-0001-4000-8000-000000000201
+              decision_id: a1b2c3d4-0001-4000-8000-000000000301
+              decision: APPROVED
+              decided_at: '2026-12-05T09:59:30Z'
+              reason_code: MANUAL_APPROVAL
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+    ReviewDecision:
+      type: object
+      additionalProperties: false
+      description: >-
+        Proposed terminal human decision for a review record previously
+        identified by review_id in an actual APPLIED + MANUAL_REVIEW result.
+        UNKNOWN or a missing AssessmentResult does not establish that such a
+        review record exists.
+      properties:
+        message_id:
+          $ref: '#/components/schemas/Uuid'
+        schema_version:
+          type: string
+          const: '1.0'
+        transaction_id:
+          $ref: '#/components/schemas/Uuid'
+        correlation_id:
+          $ref: '#/components/schemas/Uuid'
+        causation_id:
+          $ref: '#/components/schemas/Uuid'
+          description: message_id of the AssessmentResult that created the review.
+        occurred_at:
+          type: string
+          format: date-time
+          pattern: Z$
+          description: UTC time at which S4 produced this event.
+        producer:
+          type: string
+          const: S4-RSK
+          description: Informational producer field; not an authentication mechanism.
+        message_type:
+          type: string
+          const: ReviewDecision.v1
+        operation_id:
+          $ref: '#/components/schemas/Uuid'
+          description: Same stable operation_id as the initial risk assessment.
+        data:
+          type: object
+          additionalProperties: false
+          properties:
+            review_id:
+              $ref: '#/components/schemas/Uuid'
+              description: Stable S4 identifier returned with the actual MANUAL_REVIEW result.
+            decision_id:
+              $ref: '#/components/schemas/Uuid'
+              description: Stable identifier for this logical decision across redelivery.
+            decision:
+              type: string
+              enum: [APPROVED, REJECTED]
+            decided_at:
+              type: string
+              format: date-time
+              pattern: Z$
+              description: UTC time at which the human decision was recorded in S4.
+            reason_code:
+              type: string
+              minLength: 1
+              maxLength: 64
+              description: Optional allowlisted code; the allowed values must be agreed with S4. Free text is prohibited.
+          required: [review_id, decision_id, decision, decided_at]
+      required:
+        - message_id
+        - schema_version
+        - transaction_id
+        - correlation_id
+        - causation_id
+        - occurred_at
+        - producer
+        - message_type
+        - operation_id
+        - data
