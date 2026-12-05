@@ -66,7 +66,7 @@ S3 responses:
 - 409: decision is late/conflicting or delivery ID was reused with a different body; do not retry automatically.
 - 503: initial S4 result is not yet committed locally or callback authentication is not configured; retry with the same delivery_id and same body.
 
-After a valid APPROVE, S3 records the final decision and moves the transfer to HOLDING. This callback does not issue HoldFunds, CaptureFunds, ExecuteTransfer or settlement commands. Those belong to the downstream Saga/S2/S5 flow. A valid REJECT moves the transfer to RISK_REJECTED.
+After a valid APPROVE, S3 records the final decision and moves the transfer to RISK_APPROVED. The downstream Saga must then issue the S2 HoldFunds command before moving the transfer to HOLDING. This callback does not issue HoldFunds, CaptureFunds, ExecuteTransfer or settlement commands. A valid REJECT moves the transfer to RISK_REJECTED.
 
 ## Security profile still requiring confirmation
 
