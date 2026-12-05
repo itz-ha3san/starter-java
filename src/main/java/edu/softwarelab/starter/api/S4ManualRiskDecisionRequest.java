@@ -11,7 +11,6 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
-import jakarta.validation.constraints.Size;
 
 /** Exact S3 consumer-side payload for S4 US-07 final human-review delivery. */
 public record S4ManualRiskDecisionRequest(
@@ -22,8 +21,8 @@ public record S4ManualRiskDecisionRequest(
         @JsonProperty("reasons") @NotEmpty List<@Valid DecisionReason> reasons) {
 
     public record DecisionReason(
-            @JsonProperty("code") @NotBlank @Size(max = 100) String code,
-            @JsonProperty("message") @NotBlank @Size(max = 1000) String message,
+            @JsonProperty("code") @NotBlank String code,
+            @JsonProperty("message") @NotBlank String message,
             @JsonProperty("rule_id") UUID ruleId,
             @JsonProperty("rule_revision") Integer ruleRevision,
             @JsonProperty("rule_snapshot") JsonNode ruleSnapshot) {
