@@ -129,16 +129,31 @@ export interface components {
         AccountNumber: string;
         CreateTransferRequest: {
             source_account_number: components["schemas"]["AccountNumber"];
-            /** @description Required for internal transfers. Mutually exclusive with dest_iban. */
+            /** @description Customer-owned source Sheba, checked by S1. */
+            source_sheba: components["schemas"]["IranianIBAN"];
+            /** @description Required for internal transfers. */
             dest_account_number?: components["schemas"]["AccountNumber"];
-            /** @description Required for external transfers. Mutually exclusive with dest_account_number. */
+            /** @description Required for internal transfers and checked by S1. */
+            destination_sheba?: components["schemas"]["IranianIBAN"];
+            /** @description Required for external transfers. S1 checks source ownership and permits an external destination. */
             dest_iban?: components["schemas"]["IranianIBAN"];
             /** Format: int64 */
             amount: number;
             /** @constant */
             currency: "IRR";
             description?: string;
-        } & (unknown | unknown);
+        } & (
+            | {
+                dest_account_number: components["schemas"]["AccountNumber"];
+                destination_sheba: components["schemas"]["IranianIBAN"];
+                dest_iban?: never;
+            }
+            | {
+                dest_iban: components["schemas"]["IranianIBAN"];
+                dest_account_number?: never;
+                destination_sheba?: never;
+            }
+        );
         /**
          * @description PENDING: just created. RISK_CHECKING: AssessRisk sent to S4. RISK_REJECTED: S4 said REJECTED. RISK_MANUAL_REVIEW: S4 said MANUAL_REVIEW or timed out. HOLDING: HoldFunds sent to S2. HOLD_FAILED: S2 hold failed. EXECUTING: command sent to S2 (internal) or S5 (external). SETTLED: success. FAILED: terminal failure. REVERSED: compensating reversal applied.
          * @enum {string}
