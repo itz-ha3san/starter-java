@@ -1,0 +1,90 @@
+package edu.softwarelab.starter.integration.s4;
+
+import java.io.IOException;
+import java.util.Map;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.softwarelab.starter.config.CorrelationIdFilter;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+/** Protects only the machine-to-machine S4 manual-review callback endpoint. */
+@Component
+@Order(Ordered.HIGHEST_PRECEDENCE + 20)
+public class S4CallbackAuthenticationFilter extends OncePerRequestFilter {
+
+    private static final String CALLBACK_SUFFIX = "/risk-decision";
+
+    private final S4CallbackJwtVerifier verifier;
+    private final ObjectMapper objectMapper;
+
+    public S4CallbackAuthenticationFilter(S4CallbackJwtVerifier verifier,
+                                          ObjectMapper objectMapper) {
+        this.verifier = verifier;
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        return !"POST".equalsIgnoreCase(request.getMethod())
+                || !request.getRequestURI().startsWith("/api/v1/transfers/")
+                || !request.getRequestURI().endsWith(CALLBACK_SUFFIX);
+    }
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request,
+                                    HttpServletResponse response,
+                                    FilterChain filterChain)
+            throws ServletException, IOException {
+        if (!verifier.isConfigured()) {
+            writeProblem(response, request, 503, "SERVICE_UNAVAILABLE",
+                    "S4 callback authentication is not configured");
+            return;
+        }
+
+        String authorization = request.getHeader("Authorization");
+        if (authorization == null || !authorization.startsWith("Bearer ")
+                || authorization.length() <= "Bearer ".length()) {
+            writeProblem(response, request, 401, "UNAUTHORIZED",
+                    "A valid S4 service Bearer JWT is required");
+            return;
+        }
+
+        try {
+            verifier.verify(authorization.substring("Bearer ".length()).trim());
+        } catch (S4CallbackJwtVerifier.VerificationException ex) {
+            // Deliberately do not log or echo credentials or token claims.
+            writeProblem(response, request, 401, "UNAUTHORIZED",
+                    "S4 callback Bearer JWT is invalid or expired");
+            return;
+        }
+
+        filterChain.doFilter(request, response);
+    }
+
+    private void writeProblem(HttpServletResponse response, HttpServletRequest request,
+                              int status, String code, String detail) throws IOException {
+        String correlationId = request.getHeader(CorrelationIdFilter.HEADER_NAME);
+        if (correlationId == null || correlationId.isBlank()) {
+            correlationId = "not-provided";
+        }
+        response.setStatus(status);
+        response.setCharacterEncoding("UTF-8");
+        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+        objectMapper.writeValue(response.getOutputStream(), Map.of(
+                "type", "https://errors.labbank.example/" + code.toLowerCase(),
+                "title", status == 401 ? "Authentication required or failed" : "Dependency unavailable",
+                "status", status,
+                "code", code,
+                "detail", detail,
+                "correlation_id", correlationId
+        ));
+    }
+}
