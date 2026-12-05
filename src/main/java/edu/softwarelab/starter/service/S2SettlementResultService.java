@@ -1,4 +1,4 @@
-package edu.softwarelab.starter.messaging;
+package edu.softwarelab.starter.service;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -13,7 +13,7 @@ import edu.softwarelab.starter.domain.TransferEvent;
 import edu.softwarelab.starter.domain.TransferEventType;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
-import edu.softwarelab.starter.service.SagaCommandService;
+import edu.softwarelab.starter.messaging.MessageEnvelope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -26,7 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class S2SettlementResultService {
-    private static final Logger log = LoggerFactory.getLogger(S2ResultConsumer.class);
+    private static final Logger log = LoggerFactory.getLogger(S2SettlementResultService.class);
 
     public static final String TOPIC = "lab.s2.s3.event.operation-result.v3";
     public static final String GROUP_ID = "s3-payment-service";
