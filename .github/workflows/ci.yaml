@@ -158,3 +158,28 @@ jobs:
           push: false
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
+      - name: Start full Docker Compose stack
+        run: docker compose --env-file env.example up -d --build
+
+      - name: Wait for backend health and readiness
+        run: |
+          for attempt in $(seq 1 90); do
+            if curl --connect-timeout 2 -fsS http://localhost:8083/health >/dev/null \
+              && curl --connect-timeout 2 -fsS http://localhost:8083/ready >/dev/null; then
+              echo "Backend health and readiness endpoints are available."
+              docker compose --env-file env.example ps
+              exit 0
+            fi
+            echo "Waiting for DB, Kafka and S3 app... attempt $attempt/90"
+            sleep 2
+          done
+          docker compose --env-file env.example logs --no-color
+          exit 1
+
+      - name: Show Compose logs on failure
+        if: failure()
+        run: docker compose --env-file env.example logs --no-color
+
+      - name: Stop Compose stack
+        if: always()
+        run: docker compose --env-file env.example down --volumes --remove-orphans
