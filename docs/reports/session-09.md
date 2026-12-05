@@ -43,7 +43,7 @@ docker compose --env-file env.example start kafka
 docker compose --env-file env.example logs -f app
 ```
 
-**رفتار مورد انتظار طبق سند:** درخواست S3 پذیرفته و در وضعیت انتظار نگهداری می‌شود؛ مبلغ به‌طور قطعی جابه‌جا نمی‌شود. پس از برگشت dependency، فرمان durable دوباره ارسال می‌شود. S3 فقط بعد از پاسخ typed از S2 اجازهٔ ورود به FUNDS_RESERVED را دارد.
+**رفتار مورد انتظار طبق سند:** درخواست S3 پذیرفته و در وضعیت انتظار نگهداری می‌شود؛ مبلغ به‌طور قطعی جابه‌جا نمی‌شود. پس از برگشت dependency، فرمان durable دوباره ارسال می‌شود. S3 فقط بعد از پاسخ typed از S2 اجازهٔ ورود به FUNDS_RESERVED و برای انتقال بیرونی ورود به CLEARING را می‌دهد.
 
 **رفتار مشاهده‌شده در اجرای دستی:** اجرا نشده است. خاموش کردن Kafka تنها اختلال transport را شبیه‌سازی می‌کند و جایگزین خاموش کردن خود S2 نیست. برای آزمون کامل باید image یا stub تأییدشدهٔ S2 روی Compose متصل شود؛ چنین سرویسی در docker-compose.yml فعلی موجود نیست. تست خودکار S1 برای تأخیر همسایه، با WireMock پاسخ ۱٫۵ ثانیه‌ای و read-timeout برابر ۳۵۰ میلی‌ثانیه، bounded timeout و یک‌بار ارسال را بررسی می‌کند. تست S2SettlementResultService نیز UNKNOWN را غیرنهایی نگه می‌دارد.
 
@@ -136,7 +136,7 @@ docker compose --env-file env.example logs -f app
 
 ## ۵. نمونهٔ Timeout که معنی آن «نمی‌دانم» است
 
-S3 درخواست POST ارزیابی ریسک S4 را از طریق outbox می‌فرستد. ممکن است S4 درخواست را ثبت کرده باشد اما پاسخ در مسیر برگشت timeout شود. در این حالت S3 نباید فرض کند assessment انجام نشده و انتقال جدیدی بسازد. ردیف outbox pending می‌ماند و همان message UUID به‌عنوان Idempotency-Key در تلاش بعدی استفاده می‌شود؛ S4 باید همان پاسخ اولیه را replay کند. تا دریافت پاسخ معتبر، انتقال در وضعیت غیرنهایی RISK_CHECKING می‌ماند. اگر تصمیم S4 برابر REVIEW باشد، انتقال در RISK_MANUAL_REVIEW/PENDING_REVIEW می‌ماند تا callback انسانی APPPROVE/REJECT را روشن کند. در هیچ‌کدام از این حالت‌ها صرف timeout موجب HoldFunds یا release نمی‌شود.
+S3 درخواست POST ارزیابی ریسک S4 را از طریق outbox می‌فرستد. ممکن است S4 درخواست را ثبت کرده باشد اما پاسخ در مسیر برگشت timeout شود. در این حالت S3 نباید فرض کند assessment انجام نشده و انتقال جدیدی بسازد. ردیف outbox pending می‌ماند و همان message UUID به‌عنوان Idempotency-Key در تلاش بعدی استفاده می‌شود؛ S4 باید همان پاسخ اولیه را replay کند. تا دریافت پاسخ معتبر، انتقال در وضعیت غیرنهایی RISK_CHECKING می‌ماند. اگر تصمیم S4 برابر REVIEW باشد، انتقال در RISK_MANUAL_REVIEW/PENDING_REVIEW می‌ماند تا callback انسانی APPROVE/REJECT را روشن کند. در هیچ‌کدام از این حالت‌ها صرف timeout موجب HoldFunds یا release نمی‌شود.
 
 در مسیر S5 نیز UNKNOWN/PENDING غیرنهایی می‌ماند. S5 SETTLED فقط CaptureFunds را enqueue می‌کند و S3 تا دریافت CAPTURED از S2 وضعیت نهایی نمی‌گیرد؛ S5 FAILED/REJECTED فقط درخواست ReleaseFunds می‌سازد و انتقال تا RELEASED در COMPENSATING می‌ماند.
 
