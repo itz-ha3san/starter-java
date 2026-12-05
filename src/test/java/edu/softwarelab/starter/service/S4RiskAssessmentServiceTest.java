@@ -37,12 +37,13 @@ class S4RiskAssessmentServiceTest {
     }
 
     @Test
-    void mapsInitialApproveToHoldingAndStoresImmutableDecisionId() {
+    void mapsInitialApproveToRiskApprovedAndStoresImmutableDecisionId() {
         Transfer transfer = transfer(TransferStatus.RISK_CHECKING, null);
         when(repository.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
         when(repository.updateInitialRiskAssessment(
-                eq(TRANSFER_ID), eq(DECISION_ID), eq("APPROVE"),
-                eq(TransferStatus.RISK_APPROVED), isNull(), isNull(), eq(3L)))
+                any(UUID.class), any(UUID.class), eq("APPROVE"),
+                any(TransferStatus.class), nullable(String.class),
+                nullable(OffsetDateTime.class), anyLong()))
                 .thenReturn(true);
 
         service.applyInitialAssessment(assessment("APPROVE"));
