@@ -87,9 +87,13 @@ public class S4CallbackJwtVerifier {
                     || claims.path("exp").asLong() <= now) {
                 throw new VerificationException("Expired or missing JWT exp claim");
             }
-            if (claims.has("nbf") && claims.path("nbf").canConvertToLong()
-                    && claims.path("nbf").asLong() > now) {
-                throw new VerificationException("JWT is not active yet");
+            if (claims.has("nbf")) {
+                if (!claims.path("nbf").canConvertToLong()) {
+                    throw new VerificationException("JWT nbf claim must be an integer timestamp");
+                }
+                if (claims.path("nbf").asLong() > now) {
+                    throw new VerificationException("JWT is not active yet");
+                }
             }
         } catch (VerificationException ex) {
             throw ex;
