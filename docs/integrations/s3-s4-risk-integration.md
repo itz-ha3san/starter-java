@@ -2,9 +2,10 @@
 
 ## Contract files
 
-- `openapi/neighbors/s4_rsk.yaml`: S3 consumer view of S4 provider First-Contract OpenAPI 1.1.0.
+- `openapi/neighbors/s4_rsk-provider.yaml`: full, unmodified copy of the exact S4-RSK First-Contract OpenAPI 1.1.0 supplied by the S4 team.
+- `openapi/neighbors/s4_rsk.yaml`: concise S3 consumer view of only the S4 operations S3 calls.
 - `openapi/neighbors/s3_pay.yaml`: S3's US-07 callback endpoint called by S4.
-- The full S4 provider spec remains authoritative in the S4 repository. The files here are the S3-side consumer copies/subsets.
+- The S4 repository remains the provider's operational source of truth; the full copy here preserves the agreed version used for this integration.
 - ADR-0003 defines this specific S4 REST exception to ADR-0001. S1/S2/S5 transport is unchanged.
 
 ## Initial assessment: S3 → S4
