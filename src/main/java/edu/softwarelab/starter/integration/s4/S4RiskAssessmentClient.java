@@ -84,7 +84,7 @@ public class S4RiskAssessmentClient {
         }
 
         for (int authAttempt = 0; authAttempt < 2; authAttempt++) {
-            String token = accessToken();
+            String token = accessToken(correlationId);
             try {
                 return OutboundHttpRetry.execute("S4 POST " + ASSESS_PATH, correlationId,
                         maxAttempts, () -> {
@@ -106,7 +106,7 @@ public class S4RiskAssessmentClient {
                         });
             } catch (RestClientResponseException ex) {
                 if (ex.getStatusCode().value() == 401 && authAttempt == 0) {
-                    refreshAfterUnauthorized(token);
+                    refreshAfterUnauthorized(token, correlationId);
                     continue;
                 }
                 throw mapFailure(ex);
@@ -146,13 +146,13 @@ public class S4RiskAssessmentClient {
         throw new S4AuthenticationException("S4 rejected the service token after refresh");
     }
 
-    private synchronized String accessToken() {
+    private synchronized String accessToken(String correlationId) {
         if (accessToken != null && Instant.now().isBefore(accessExpiresAt.minusSeconds(15))) {
             return accessToken;
         }
         if (refreshToken != null) {
             try {
-                rotateRefreshToken();
+                rotateRefreshToken(correlationId);
                 return accessToken;
             } catch (RestClientException ex) {
                 if (!(ex instanceof RestClientResponseException response)
@@ -164,11 +164,11 @@ public class S4RiskAssessmentClient {
                 clearTokens();
             }
         }
-        obtainToken();
+        obtainToken(correlationId);
         return accessToken;
     }
 
-    private synchronized void refreshAfterUnauthorized(String rejectedAccessToken) {
+    private synchronized void refreshAfterUnauthorized(String rejectedAccessToken, String correlationId) {
         // Another request may already have rotated the token while this request
         // was in flight. Do not rotate a refresh token twice unnecessarily.
         if (accessToken != null && !accessToken.equals(rejectedAccessToken)
@@ -190,7 +190,7 @@ public class S4RiskAssessmentClient {
         obtainToken();
     }
 
-    private void obtainToken() {
+    private void obtainToken(String correlationId) {
         if (username == null || username.isBlank() || password == null || password.isBlank()) {
             throw new S4ConfigurationException(
                     "S4 service-account credentials (S4_RSK_USERNAME/S4_RSK_PASSWORD) are required");
@@ -200,31 +200,63 @@ public class S4RiskAssessmentClient {
                     .uri(TOKEN_PATH)
                     .contentType(MediaType.APPLICATION_JSON)
                     .accept(MediaType.APPLICATION_JSON)
+                    .headers(headers -> setCorrelation(headers, correlationId))
                     .body(new LoginRequest(username, password))
                     .retrieve()
                     .body(TokenPair.class);
             store(pair);
-        } catch (RestClientResponseException ex) {
-            throw mapFailure(ex);
+            log.info("upstream_request destination=S4:{} attempt=1 result=success retryable=false correlation_id={}",
+                    TOKEN_PATH, safeCorrelation(correlationId));
         } catch (RestClientException ex) {
+            logTokenFailure(TOKEN_PATH, ex, correlationId);
             throw mapFailure(ex);
+        } catch (RuntimeException ex) {
+            log.warn("upstream_request destination=S4:{} attempt=1 result=invalid_response retryable=false correlation_id={}",
+                    TOKEN_PATH, safeCorrelation(correlationId));
+            throw ex;
         }
     }
 
-    private void rotateRefreshToken() {
+    private void rotateRefreshToken(String correlationId) {
         if (refreshToken == null || refreshToken.isBlank()) {
             throw new S4AuthenticationException("S4 refresh token is unavailable");
         }
-        TokenPair pair = restClient.post()
-                .uri(REFRESH_PATH)
-                .contentType(MediaType.APPLICATION_JSON)
-                .accept(MediaType.APPLICATION_JSON)
-                .body(new RefreshRequest(refreshToken))
-                .retrieve()
-                .body(TokenPair.class);
-        // S4 rotates refresh on every successful call. Store both returned
-        // values together, replacing the old refresh token immediately.
-        store(pair);
+        try {
+            TokenPair pair = restClient.post()
+                    .uri(REFRESH_PATH)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .headers(headers -> setCorrelation(headers, correlationId))
+                    .body(new RefreshRequest(refreshToken))
+                    .retrieve()
+                    .body(TokenPair.class);
+            // S4 rotates refresh on every successful call. Store both returned
+            // values together, replacing the old refresh token immediately.
+            store(pair);
+            log.info("upstream_request destination=S4:{} attempt=1 result=success retryable=false correlation_id={}",
+                    REFRESH_PATH, safeCorrelation(correlationId));
+        } catch (RestClientException ex) {
+            logTokenFailure(REFRESH_PATH, ex, correlationId);
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.warn("upstream_request destination=S4:{} attempt=1 result=invalid_response retryable=false correlation_id={}",
+                    REFRESH_PATH, safeCorrelation(correlationId));
+            throw ex;
+        }
+    }
+
+    private void logTokenFailure(String path, RestClientException ex, String correlationId) {
+        int status = ex instanceof RestClientResponseException response
+                ? response.getStatusCode().value() : 0;
+        String result = status == 0
+                ? (OutboundHttpRetry.isTimeout(ex) ? "timeout" : "transport_error")
+                : "http_error";
+        log.warn("upstream_request destination=S4:{} attempt=1 result={} status={} retryable=false correlation_id={}",
+                path, result, status == 0 ? "-" : status, safeCorrelation(correlationId));
+    }
+
+    private static String safeCorrelation(String value) {
+        return value == null || value.isBlank() ? "-" : value;
     }
 
     private void store(TokenPair pair) {
