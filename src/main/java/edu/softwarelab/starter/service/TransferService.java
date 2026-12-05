@@ -44,10 +44,11 @@ import edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient;
  * Saga progression remain a separate dependency; the assessment adapters do
  * not execute any money movement.
  *
- * <p>Idempotency: the API-level idempotency key is checked first; on a replay
- * the previously-persisted Transfer is returned untouched. The Kafka
- * {@code operation_id} is a fresh UUID per call so that an internal retry
- * (after a transient failure) is deduplicated on the S4 side.
+ * <p>Idempotency: the API-level idempotency key and canonical request hash
+ * protect the S3 resource. The S4 REST assessment uses a stable outbox UUID as
+ * its Idempotency-Key, so a replay after a remote 201/local failure cannot
+ * create a second S4 assessment. Kafka operation IDs remain relevant only to
+ * the S2/S5 event-driven integrations.
  *
  * <p>Every state transition is recorded with a semantically distinct event
  * type; the outbound command is persisted in the transactional outbox.
