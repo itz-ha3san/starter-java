@@ -58,6 +58,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_review_decisions_applied_transfer
     WHERE application_status = 'APPLIED';
 CREATE INDEX IF NOT EXISTS idx_review_decisions_transaction_time
     ON review_decisions (transaction_id, received_at DESC);
+CREATE INDEX IF NOT EXISTS idx_review_decisions_decision_id
+    ON review_decisions (decision_id, received_at ASC);
 
 CREATE OR REPLACE FUNCTION reject_review_decision_mutation()
 RETURNS trigger LANGUAGE plpgsql AS $$
