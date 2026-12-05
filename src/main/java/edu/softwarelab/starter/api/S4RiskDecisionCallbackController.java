@@ -36,8 +36,13 @@ public class S4RiskDecisionCallbackController {
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException("Idempotency-Key must be S4 delivery_id UUIDv7");
         }
-        if (deliveryId.version() != 7) {
-            throw new IllegalArgumentException("Idempotency-Key must be S4 delivery_id UUIDv7");
+        if (deliveryId.version() != 7 || deliveryId.variant() != 2
+                || !deliveryId.toString().equalsIgnoreCase(idempotencyKey)) {
+            throw new IllegalArgumentException("Idempotency-Key must be a canonical S4 delivery_id UUIDv7");
+        }
+        if (request.decisionId() == null || request.decisionId().version() != 7
+                || request.decisionId().variant() != 2) {
+            throw new IllegalArgumentException("decision_id must be an S4-generated UUIDv7");
         }
         if (correlationId.isBlank() || correlationId.length() > 64) {
             throw new IllegalArgumentException("X-Correlation-ID must contain 1 to 64 characters");
