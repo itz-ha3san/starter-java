@@ -33,7 +33,7 @@ ALTER TABLE transfers ADD CONSTRAINT ck_transfers_risk_score_range
 
 CREATE TABLE IF NOT EXISTS review_decisions (
     delivery_id UUID PRIMARY KEY,
-    decision_id UUID NOT NULL UNIQUE,
+    decision_id UUID NOT NULL,
     transaction_id UUID NOT NULL REFERENCES transfers(id) ON DELETE RESTRICT,
     decision VARCHAR(16) NOT NULL CHECK (decision IN ('APPROVE','REJECT')),
     evaluated_at TIMESTAMPTZ NOT NULL,
@@ -44,6 +44,13 @@ CREATE TABLE IF NOT EXISTS review_decisions (
     ),
     received_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Multiple delivery receipts may refer to the same S4 decision_id (e.g. a
+-- conflicting/redelivered callback), but only one APPLIED record is allowed
+-- for a given decision and transfer.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_review_decisions_applied_decision
+    ON review_decisions (decision_id)
+    WHERE application_status = 'APPLIED';
 
 -- At most one final human decision may be applied to a transfer.
 CREATE UNIQUE INDEX IF NOT EXISTS uq_review_decisions_applied_transfer
