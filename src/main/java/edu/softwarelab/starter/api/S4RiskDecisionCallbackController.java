@@ -48,10 +48,35 @@ public class S4RiskDecisionCallbackController {
 
         S4ManualRiskDecisionService.Outcome outcome = service.receive(
                 transactionId, deliveryId, request, correlationId);
-        if (outcome == S4ManualRiskDecisionService.Outcome.LATE
-                || outcome == S4ManualRiskDecisionService.Outcome.CONFLICT) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).build();
+        if (outcome == S4ManualRiskDecisionService.Outcome.NOT_READY) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_PROBLEM_JSON)
+                    .body(problem(503, "SERVICE_UNAVAILABLE",
+                            "Initial risk assessment is not committed in S3 yet"));
+        }
+        if (outcome == S4ManualRiskDecisionService.Outcome.LATE) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_PROBLEM_JSON)
+                    .body(problem(409, "REVIEW_EXPIRED",
+                            "The transfer review deadline has expired; the decision was recorded for audit only"));
+        }
+        if (outcome == S4ManualRiskDecisionService.Outcome.CONFLICT) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_PROBLEM_JSON)
+                    .body(problem(409, "CONFLICT",
+                            "The callback does not match the currently open S4 review"));
         }
         return ResponseEntity.ok().build();
+    }
+
+    private static org.springframework.http.ProblemDetail problem(int status, String code, String detail) {
+        org.springframework.http.ProblemDetail result =
+                org.springframework.http.ProblemDetail.forStatusAndDetail(
+                        org.springframework.http.HttpStatusCode.valueOf(status), detail);
+        result.setType(java.net.URI.create("https://errors.labbank.example/" + code.toLowerCase()));
+        result.setTitle(status == 503 ? "Service temporarily unavailable" : "Risk decision conflict");
+        result.setProperty("code", code);
+        result.setProperty("correlation_id", "see-X-Correlation-ID");
+        return result;
     }
 }
