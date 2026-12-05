@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.util.UUID;
 
 import edu.softwarelab.starter.service.S4ManualRiskDecisionService;
+import edu.softwarelab.starter.integration.s4.S4CallbackJwtVerifier;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -36,6 +37,9 @@ class S4RiskDecisionCallbackControllerMvcTest {
 
     @MockitoBean
     private S4ManualRiskDecisionService service;
+
+    @MockitoBean
+    private S4CallbackJwtVerifier callbackJwtVerifier;
 
     @Test
     void acceptsFinalApprovedDecisionAndReturns200() throws Exception {
