@@ -1,0 +1,127 @@
+package edu.softwarelab.starter.service;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.softwarelab.starter.domain.OutboxRepository;
+import edu.softwarelab.starter.domain.Transfer;
+import edu.softwarelab.starter.domain.TransferRepository;
+import edu.softwarelab.starter.domain.TransferStatus;
+import edu.softwarelab.starter.messaging.MessageEnvelope;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class S2SettlementResultServiceTest {
+    private static final UUID TRANSFER_ID = UUID.fromString("0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8b");
+    private static final UUID MESSAGE_ID = UUID.fromString("0192f5a0-8a11-7b6c-8e4d-1a2b3c4d5e6f");
+    private static final UUID CORRELATION_ID = UUID.fromString("f18c2e22-80c8-4e1f-bc73-1ccfc21d1c9f");
+    private static final String IBAN = "IR430120000000000000000001";
+    private TransferRepository transfers;
+    private OutboxRepository outbox;
+    private SagaCommandService commands;
+    private S2SettlementResultService service;
+
+    @BeforeEach
+    void setUp() {
+        transfers = mock(TransferRepository.class);
+        outbox = mock(OutboxRepository.class);
+        commands = new SagaCommandService(outbox, new ObjectMapper());
+        service = new S2SettlementResultService(transfers, commands, new ObjectMapper());
+    }
+
+    @Test
+    void holdFundsAppliedQueuesS5OnlyAfterS2ConfirmsHeld() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
+        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(true);
+        when(transfers.updateStatus(TRANSFER_ID, TransferStatus.FUNDS_RESERVED, 4L)).thenReturn(true);
+
+        service.apply(envelope("HoldFundsResult.v3", "s2-hold", "APPLIED", "HELD"));
+
+        verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.FUNDS_RESERVED, 4L);
+        verify(outbox).enqueue(any(UUID.class), eq(TRANSFER_ID),
+                eq(edu.softwarelab.starter.messaging.S5ExternalTransferProducer.TOPIC), anyString(), anyString());
+    }
+
+    @Test
+    void unknownHoldResultIsNotInterpretedAsFailedOrApproved() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
+        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(true);
+
+        service.apply(envelope("HoldFundsResult.v3", "s2-hold", "UNKNOWN", null));
+
+        verify(transfers, never()).updateStatus(any(), any(), anyLong());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void duplicateS2MessageIsAcknowledgedByNoOpWithoutAnotherEffect() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
+        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(false);
+
+        service.apply(envelope("HoldFundsResult.v3", "s2-hold", "APPLIED", "HELD"));
+
+        verify(transfers, never()).updateStatus(any(), any(), anyLong());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void successfulInternalLedgerOperationSettlesOnlyAfterS2TypedResult() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.FUNDS_RESERVED, true)));
+        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(true);
+        when(transfers.updateStatus(TRANSFER_ID, TransferStatus.SETTLED, 4L)).thenReturn(true);
+
+        service.apply(envelope("ExecuteInternalTransferResult.v3",
+                "s2-internal-transfer", "APPLIED", "INTERNAL_TRANSFERRED"));
+
+        verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.SETTLED, 4L);
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void rejectedInternalOperationQueuesReleaseAndRemainsCompensating() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.FUNDS_RESERVED, true)));
+        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(true);
+        when(transfers.updateStatus(TRANSFER_ID, TransferStatus.COMPENSATING, 4L)).thenReturn(true);
+
+        service.apply(envelope("ExecuteInternalTransferResult.v3",
+                "s2-internal-transfer", "REJECTED", null));
+
+        verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.COMPENSATING, 4L);
+        verify(outbox).enqueue(any(UUID.class), eq(TRANSFER_ID),
+                eq(SagaCommandService.S2_RELEASE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
+        verify(transfers, never()).updateStatus(TRANSFER_ID, TransferStatus.FAILED, 4L);
+    }
+
+    private MessageEnvelope envelope(String messageType, String step, String outcome, String ledgerStatus) {
+        Object data = ledgerStatus == null ? null : Map.of("status", ledgerStatus);
+        return MessageEnvelope.builder()
+                .messageId(MESSAGE_ID).schemaVersion("3.0").transactionId(TRANSFER_ID)
+                .correlationId(CORRELATION_ID).causationId(UUID.randomUUID())
+                .occurredAt(OffsetDateTime.now(ZoneOffset.UTC)).producer("S2-LDG")
+                .messageType(messageType).operationId(commands.operationId(step, TRANSFER_ID))
+                .data(data).outcome(outcome).build();
+    }
+
+    private static Transfer transfer(TransferStatus status, boolean internal) {
+        return new Transfer(TRANSFER_ID,
+                "001200456789", internal ? "001200987654" : null, internal ? null : IBAN,
+                UUID.randomUUID(), internal ? UUID.randomUUID() : null,
+                2_500_000L, "IRR", status, internal, "test",
+                "idem-s2-test", CORRELATION_ID, "b".repeat(64),
+                "APPROVE", null, null, OffsetDateTime.parse("2026-12-05T12:00:00Z"),
+                OffsetDateTime.parse("2026-12-05T12:00:01Z"), 4L);
+    }
+}
