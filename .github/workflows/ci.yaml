@@ -20,6 +20,25 @@ jobs:
   backend:
     name: Backend (Java 17 / Maven)
     runs-on: ubuntu-latest
+    env:
+      S3_TEST_DB_URL: jdbc:postgresql://localhost:5432/paymentdb_test
+      S3_TEST_DB_USER: test_user
+      S3_TEST_DB_PASSWORD: test_password
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test_user
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: paymentdb_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test_user -d paymentdb_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+          --health-start-period 10s
 
     steps:
       - name: Checkout repository
@@ -32,11 +51,8 @@ jobs:
           java-version: "17"
           cache: maven
 
-      - name: Build, run unit/MVC/contract tests, and generate JaCoCo report
-        # Note: TransferPostgresIntegrationTest currently fails because V2__seed_neighbor_data.sql
-        # seeds 4 rows into `transfers` while the test asserts count == 0 / count == 1.
-        # Once that test is updated, add a PostgreSQL service container and remove -Dtest.
-        run: mvn -B verify -Dtest='!TransferPostgresIntegrationTest'
+      - name: Build, run unit/MVC/contract/PostgreSQL integration tests, and generate JaCoCo report
+        run: mvn -B verify
 
       - name: Upload Surefire test reports
         if: always()

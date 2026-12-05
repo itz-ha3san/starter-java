@@ -10,6 +10,7 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -24,10 +25,19 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Real PostgreSQL integration tests. Point S3_TEST_DB_URL to a dedicated test DB.
- * Each test uses and drops only a randomly named schema. No Kafka broker is needed.
+/**
+ * Real PostgreSQL integration tests. CI supplies a dedicated PostgreSQL
+ * service container; developers can run the tests by setting S3_TEST_DB_URL,
+ * S3_TEST_DB_USER and S3_TEST_DB_PASSWORD to a disposable PostgreSQL database.
+ *
+ * <p>Each test uses and drops only a randomly named schema. Flyway executes the
+ * complete migration chain, including the neighbor seed migration. The seed
+ * fixtures are checked and then cleared with TRUNCATE so assertions start from
+ * deterministic empty tables. This affects only the test schema.
  */
+@EnabledIfEnvironmentVariable(named = "S3_TEST_DB_URL", matches = "^jdbc:postgresql:.*")
 class TransferPostgresIntegrationTest {
+
     @Configuration
     @EnableTransactionManagement
     static class TxConfiguration { }
@@ -42,34 +52,68 @@ class TransferPostgresIntegrationTest {
         String url = System.getenv("S3_TEST_DB_URL");
         String user = System.getenv("S3_TEST_DB_USER");
         String password = System.getenv("S3_TEST_DB_PASSWORD");
-        if (url == null || url.isBlank() || user == null || user.isBlank() || password == null) {
-            throw new IllegalStateException("Set S3_TEST_DB_URL, S3_TEST_DB_USER and S3_TEST_DB_PASSWORD for a dedicated PostgreSQL test database");
+
+        if (url == null || url.isBlank()
+                || user == null || user.isBlank()
+                || password == null || password.isBlank()) {
+            throw new IllegalStateException(
+                    "S3_TEST_DB_URL, S3_TEST_DB_USER and S3_TEST_DB_PASSWORD are required");
         }
         if (!url.startsWith("jdbc:postgresql:")) {
             throw new IllegalArgumentException("S3_TEST_DB_URL must point to PostgreSQL");
         }
+
         schema = "s3test_" + UUID.randomUUID().toString().replace("-", "");
         adminDataSource = new DriverManagerDataSource(url, user, password);
+
         DriverManagerDataSource testDataSource = new DriverManagerDataSource(url, user, password);
         Properties props = new Properties();
         props.setProperty("currentSchema", schema);
         testDataSource.setConnectionProperties(props);
-        Flyway.configure().dataSource(testDataSource).schemas(schema).defaultSchema(schema)
-                .createSchemas(true).locations("classpath:db/migration").load().migrate();
+
+        Flyway.configure()
+                .dataSource(testDataSource)
+                .schemas(schema)
+                .defaultSchema(schema)
+                .createSchemas(true)
+                .locations("classpath:db/migration")
+                .load()
+                .migrate();
+
         jdbc = new JdbcTemplate(testDataSource);
+
+        // Verify that the complete V1/V2 migration chain ran before clearing
+        // demo rows. This detects broken seed migrations without letting demo
+        // fixtures contaminate assertions about test-created transfers.
+        assertTrue(count("transfers") > 0, "V2 should seed transfer fixtures");
+        assertTrue(count("transfer_events") > 0, "V2 should seed transfer event fixtures");
+
+        // Seed data is intentionally retained for running applications, but
+        // each integration test needs a deterministic empty starting point.
+        // TRUNCATE is scoped to the disposable schema and does not invoke
+        // row-level UPDATE/DELETE triggers.
+        jdbc.execute("TRUNCATE TABLE transfers RESTART IDENTITY CASCADE");
+
+        assertEquals(0, count("transfers"));
+        assertEquals(0, count("transfer_events"));
+        assertEquals(0, count("outbox_messages"));
+        assertEquals(0, count("idempotency_responses"));
 
         context = new AnnotationConfigApplicationContext();
         context.register(TxConfiguration.class);
         context.registerBean(DataSource.class, () -> testDataSource);
-        context.registerBean(PlatformTransactionManager.class, () -> new DataSourceTransactionManager(testDataSource));
-        context.registerBean("normalService", TransferService.class, () -> service(new OutboxRepository(jdbc)));
-        context.registerBean("failureService", TransferService.class, () -> service(new OutboxRepository(jdbc) {
-            @Override
-            public void enqueue(UUID id, UUID aggregateId, String topic, String key, String payload) {
-                super.enqueue(id, aggregateId, topic, key, payload);
-                throw new IllegalStateException("injected failure after outbox insert");
-            }
-        }));
+        context.registerBean(PlatformTransactionManager.class,
+                () -> new DataSourceTransactionManager(testDataSource));
+        context.registerBean("normalService", TransferService.class,
+                () -> service(new OutboxRepository(jdbc)));
+        context.registerBean("failureService", TransferService.class,
+                () -> service(new OutboxRepository(jdbc) {
+                    @Override
+                    public void enqueue(UUID id, UUID aggregateId, String topic, String key, String payload) {
+                        super.enqueue(id, aggregateId, topic, key, payload);
+                        throw new IllegalStateException("injected failure after outbox insert");
+                    }
+                }));
         context.refresh();
     }
 
@@ -80,9 +124,12 @@ class TransferPostgresIntegrationTest {
 
     @AfterEach
     void tearDown() {
-        if (context != null) context.close();
+        if (context != null) {
+            context.close();
+        }
         if (adminDataSource != null && schema != null) {
-            new JdbcTemplate(adminDataSource).execute("DROP SCHEMA IF EXISTS \"" + schema + "\" CASCADE");
+            new JdbcTemplate(adminDataSource)
+                    .execute("DROP SCHEMA IF EXISTS \"" + schema + "\" CASCADE");
         }
     }
 
@@ -92,7 +139,8 @@ class TransferPostgresIntegrationTest {
     }
 
     private long count(String table) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Long.class);
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class);
+        return count == null ? 0L : count.longValue();
     }
 
     @Test
@@ -100,6 +148,7 @@ class TransferPostgresIntegrationTest {
         TransferService service = context.getBean("normalService", TransferService.class);
         Transfer first = service.createTransfer(request(), "pg-idem-1", UUID.randomUUID());
         Transfer replay = service.createTransfer(request(), "pg-idem-1", UUID.randomUUID());
+
         assertEquals(first.id(), replay.id());
         assertEquals(TransferStatus.RISK_CHECKING, first.status());
         assertEquals(1, count("transfers"));
@@ -111,8 +160,10 @@ class TransferPostgresIntegrationTest {
     @Test
     void rollsBackTransferEventsAndOutboxWhenFailureOccursAfterOutboxInsert() {
         TransferService service = context.getBean("failureService", TransferService.class);
+
         IllegalStateException failure = assertThrows(IllegalStateException.class,
                 () -> service.createTransfer(request(), "pg-rollback-1", UUID.randomUUID()));
+
         assertEquals("injected failure after outbox insert", failure.getMessage());
         assertEquals(0, count("transfers"));
         assertEquals(0, count("transfer_events"));
