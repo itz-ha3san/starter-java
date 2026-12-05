@@ -34,8 +34,8 @@ class S5SettlementResultServiceTest {
     void setUp() {
         transfers = mock(TransferRepository.class);
         outbox = mock(OutboxRepository.class);
-        commands = new SagaCommandService(outbox, new ObjectMapper());
-        service = new S5SettlementResultService(transfers, commands, new ObjectMapper());
+        commands = new SagaCommandService(outbox, new ObjectMapper().findAndRegisterModules());
+        service = new S5SettlementResultService(transfers, commands, new ObjectMapper().findAndRegisterModules());
     }
 
     @Test
