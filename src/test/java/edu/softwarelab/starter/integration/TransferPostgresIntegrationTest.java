@@ -7,6 +7,8 @@ import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
 import edu.softwarelab.starter.api.S4ManualRiskDecisionRequest;
 import edu.softwarelab.starter.service.S4ManualRiskDecisionService;
+import edu.softwarelab.starter.service.S4RiskAssessmentService;
+import edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient;
 import edu.softwarelab.starter.service.TransferService;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
