@@ -87,6 +87,18 @@ class TransferControllerMvcTest {
     }
 
     @Test
+    void createTransferRejectsMissingCustomerTokenAsUnauthorized() throws Exception {
+        mockMvc.perform(post("/api/v1/transfers")
+                        .header("Idempotency-Key", "missing-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validInternalTransferJson()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+        verify(transferService, never()).createTransfer(any(), anyString(), any(), anyString());
+    }
+
+    @Test
     void createTransferRejectsMissingIdempotencyKey() throws Exception {
         mockMvc.perform(post("/api/v1/transfers")
                         .contentType(MediaType.APPLICATION_JSON)
