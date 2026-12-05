@@ -142,6 +142,41 @@ class S4RiskAssessmentClientTest {
                 () -> client.assess(internalRequest(), IDEMPOTENCY_KEY, CORRELATION_ID));
     }
 
+    @Test
+    void retriesTransientAssessmentWithTheSameIdempotencyKeyAndCorrelationId() {
+        stubToken("access-1", "refresh-1");
+        s4.stubFor(post(urlEqualTo("/api/v1/risk-assessments"))
+                .inScenario("temporary-outage")
+                .whenScenarioStateIs(Scenario.STARTED)
+                .withHeader("Idempotency-Key", equalTo(IDEMPOTENCY_KEY.toString()))
+                .withHeader("X-Correlation-ID", equalTo(CORRELATION_ID))
+                .willReturn(aResponse().withStatus(503))
+                .willSetStateTo("first-retry"));
+        s4.stubFor(post(urlEqualTo("/api/v1/risk-assessments"))
+                .inScenario("temporary-outage")
+                .whenScenarioStateIs("first-retry")
+                .withHeader("Idempotency-Key", equalTo(IDEMPOTENCY_KEY.toString()))
+                .withHeader("X-Correlation-ID", equalTo(CORRELATION_ID))
+                .willReturn(aResponse().withStatus(503))
+                .willSetStateTo("second-retry"));
+        s4.stubFor(post(urlEqualTo("/api/v1/risk-assessments"))
+                .inScenario("temporary-outage")
+                .whenScenarioStateIs("second-retry")
+                .withHeader("Idempotency-Key", equalTo(IDEMPOTENCY_KEY.toString()))
+                .withHeader("X-Correlation-ID", equalTo(CORRELATION_ID))
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(initialDecision("APPROVE"))));
+
+        var result = client.assess(internalRequest(), IDEMPOTENCY_KEY, CORRELATION_ID);
+
+        assertEquals("APPROVE", result.decision());
+        s4.verify(3, postRequestedFor(urlEqualTo("/api/v1/risk-assessments"))
+                .withHeader("Idempotency-Key", equalTo(IDEMPOTENCY_KEY.toString()))
+                .withHeader("X-Correlation-ID", equalTo(CORRELATION_ID)));
+        s4.verify(1, postRequestedFor(urlEqualTo("/api/v1/auth/token/")));
+    }
+
     private void stubToken(String access, String refresh) {
         s4.stubFor(post(urlEqualTo("/api/v1/auth/token/"))
                 .willReturn(aResponse().withStatus(200)
