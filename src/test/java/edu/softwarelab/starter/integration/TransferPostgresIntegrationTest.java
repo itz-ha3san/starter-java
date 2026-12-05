@@ -10,6 +10,7 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -17,9 +18,6 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import javax.sql.DataSource;
 import java.util.Properties;
@@ -28,24 +26,17 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Real PostgreSQL integration tests backed by an isolated Testcontainers
- * database. Each test uses a randomly named schema and drops only that schema.
+ * Real PostgreSQL integration tests. CI supplies a dedicated PostgreSQL
+ * service container; developers can run the tests by setting S3_TEST_DB_URL,
+ * S3_TEST_DB_USER and S3_TEST_DB_PASSWORD to a disposable PostgreSQL database.
  *
- * <p>Flyway runs the complete migration chain, including the neighbor seed
- * migration. The seed data is verified and then removed with TRUNCATE so tests
- * start with deterministic empty tables. TRUNCATE does not invoke the
- * row-level append-only UPDATE/DELETE triggers installed on audit tables.
- *
- * <p>When Docker is unavailable (for example, on a developer workstation),
- * this class is skipped rather than failing unrelated unit tests. CI runners
- * have Docker and therefore execute these tests as part of Maven verify.
+ * <p>Each test uses and drops only a randomly named schema. Flyway executes the
+ * complete migration chain, including the neighbor seed migration. The seed
+ * fixtures are checked and then cleared with TRUNCATE so assertions start from
+ * deterministic empty tables. This affects only the test schema.
  */
-@Testcontainers(disabledWithoutDocker = true)
+@EnabledIfEnvironmentVariable(named = "S3_TEST_DB_URL", matches = "^jdbc:postgresql:.*")
 class TransferPostgresIntegrationTest {
-
-    @Container
-    private static final PostgreSQLContainer<?> POSTGRES =
-            new PostgreSQLContainer<>("postgres:16-alpine");
 
     @Configuration
     @EnableTransactionManagement
@@ -58,9 +49,19 @@ class TransferPostgresIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        String url = POSTGRES.getJdbcUrl();
-        String user = POSTGRES.getUsername();
-        String password = POSTGRES.getPassword();
+        String url = System.getenv("S3_TEST_DB_URL");
+        String user = System.getenv("S3_TEST_DB_USER");
+        String password = System.getenv("S3_TEST_DB_PASSWORD");
+
+        if (url == null || url.isBlank()
+                || user == null || user.isBlank()
+                || password == null || password.isBlank()) {
+            throw new IllegalStateException(
+                    "S3_TEST_DB_URL, S3_TEST_DB_USER and S3_TEST_DB_PASSWORD are required");
+        }
+        if (!url.startsWith("jdbc:postgresql:")) {
+            throw new IllegalArgumentException("S3_TEST_DB_URL must point to PostgreSQL");
+        }
 
         schema = "s3test_" + UUID.randomUUID().toString().replace("-", "");
         adminDataSource = new DriverManagerDataSource(url, user, password);
@@ -82,15 +83,15 @@ class TransferPostgresIntegrationTest {
         jdbc = new JdbcTemplate(testDataSource);
 
         // Verify that the complete V1/V2 migration chain ran before clearing
-        // demo rows. This catches broken seed migrations without letting the
-        // demo fixtures contaminate assertions about test-created transfers.
+        // demo rows. This detects broken seed migrations without letting demo
+        // fixtures contaminate assertions about test-created transfers.
         assertTrue(count("transfers") > 0, "V2 should seed transfer fixtures");
         assertTrue(count("transfer_events") > 0, "V2 should seed transfer event fixtures");
 
         // Seed data is intentionally retained for running applications, but
-        // every integration test needs a deterministic empty starting point.
-        // PostgreSQL TRUNCATE bypasses row-level DELETE triggers and cascades
-        // to the dependent tables inside this test-only schema.
+        // each integration test needs a deterministic empty starting point.
+        // TRUNCATE is scoped to the disposable schema and does not invoke
+        // row-level UPDATE/DELETE triggers.
         jdbc.execute("TRUNCATE TABLE transfers RESTART IDENTITY CASCADE");
 
         assertEquals(0, count("transfers"));
