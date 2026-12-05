@@ -14,7 +14,7 @@ For a cursor containing the last returned `created_at` and `id`, apply the next-
 
 The cursor predicate, authenticated owner predicate, time bounds, and status filters must all be applied in SQL before `ORDER BY` and `LIMIT`. Do not fetch a page and then filter it in application memory.
 
-The repository should fetch `limit + 1` rows. The extra row only indicates that another page exists. `cursor_next` is created from the last row actually returned to the caller, never from the extra look-ahead row.
+The repository should fetch `limit + 1` rows. The extra row only indicates that another page exists. `next_cursor` is created from the last row actually returned to the caller, never from the extra look-ahead row.
 
 ## Limit
 
@@ -48,3 +48,14 @@ Keyset pagination does not create a multi-page database snapshot. Changes to mut
 - Never trust owner identity from the cursor. Resolve it from the authenticated request.
 - Always bind `owner_id` in SQL. Cursor fingerprinting is an extra consistency check, not an access-control boundary.
 - The value object and page slicer can be unit-tested independently. The final acceptance of KAN-49 also requires integration with KAN-47's owner-scoped repository query and the HTTP response contract.
+
+
+## HTTP response naming
+
+The public HTTP response field is `next_cursor`, matching the existing
+`TransferEventPage` response convention and the frontend's API naming.
+The Java record component `TransferHistoryPage.cursorNext` is an internal
+implementation name; the endpoint DTO must explicitly serialize it as
+`next_cursor`. This document describes the pagination primitive and contract
+only: the customer history endpoint remains unavailable until KAN-47 and
+KAN-99 provide owner-scoped repository/runtime integration.
