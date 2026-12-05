@@ -4,6 +4,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.UUID;
+import java.util.Objects;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -47,16 +48,50 @@ public class S2SettlementResultService {
     public void apply(MessageEnvelope envelope) {
         if (envelope == null || envelope.getMessageId() == null
                 || envelope.getTransactionId() == null || envelope.getOperationId() == null
-                || envelope.getMessageType() == null || envelope.getOutcome() == null) {
+                || envelope.getMessageType() == null || envelope.getOutcome() == null
+                || envelope.getCorrelationId() == null || envelope.getCausationId() == null) {
             throw new IllegalArgumentException("S2 result envelope is incomplete");
+        }
+        if (!"3.0".equals(envelope.getSchemaVersion()) || !"S2-LDG".equals(envelope.getProducer())) {
+            throw new IllegalArgumentException("S2 result producer/schema_version does not match the S2 contract");
         }
 
         UUID transferId = envelope.getTransactionId();
+        String expectedStep = expectedStep(envelope.getMessageType());
+        if (expectedStep == null) {
+            throw new IllegalArgumentException("Unknown S2 result message_type: " + envelope.getMessageType());
+        }
+        UUID expectedOperationId = commands.operationId(expectedStep, transferId);
+        UUID expectedCommandId = commands.messageId(expectedStep, transferId);
+        if (!expectedOperationId.equals(envelope.getOperationId())
+                || !expectedCommandId.equals(envelope.getCausationId())) {
+            throw new IllegalArgumentException("S2 result operation_id/causation_id does not match the persisted saga step");
+        }
+
+        String outcome = envelope.getOutcome();
+        boolean hasData = envelope.getData() != null;
+        boolean hasError = envelope.getError() != null;
+        if ("APPLIED".equals(outcome) && (!hasData || hasError)) {
+            throw new IllegalArgumentException("S2 APPLIED result requires data and must not contain error");
+        }
+        if (("REJECTED".equals(outcome) || "UNKNOWN".equals(outcome)) && (!hasError || hasData)) {
+            throw new IllegalArgumentException("S2 REJECTED/UNKNOWN result requires error and must not contain data");
+        }
+        if ("PENDING".equals(outcome) && (hasData || hasError)) {
+            throw new IllegalArgumentException("S2 PENDING result must not contain data or error");
+        }
+        if (!java.util.Set.of("APPLIED", "REJECTED", "UNKNOWN", "PENDING").contains(outcome)) {
+            throw new IllegalArgumentException("Unsupported S2 result outcome: " + outcome);
+        }
+
         Transfer transfer = transfers.findByIdForUpdate(transferId).orElse(null);
         if (transfer == null) {
             log.warn("Ignoring S2 result for unknown transfer={} message_id={}",
                     transferId, envelope.getMessageId());
             return;
+        }
+        if (!Objects.equals(transfer.correlationId(), envelope.getCorrelationId())) {
+            throw new IllegalArgumentException("S2 result correlation_id does not match the transfer");
         }
         if (!transfers.registerProcessedMessage("S2", envelope.getMessageId(), transferId)) {
             log.info("Duplicate S2 result ignored transfer={} message_id={}",
@@ -64,18 +99,6 @@ public class S2SettlementResultService {
             return;
         }
 
-        String expectedStep = expectedStep(envelope.getMessageType());
-        if (expectedStep == null) {
-            log.warn("Unknown S2 result message_type={} transfer={}",
-                    envelope.getMessageType(), transferId);
-            return;
-        }
-        UUID expectedOperationId = commands.operationId(expectedStep, transferId);
-        if (!expectedOperationId.equals(envelope.getOperationId())) {
-            throw new IllegalArgumentException("S2 result operation_id does not match the persisted saga step");
-        }
-
-        String outcome = envelope.getOutcome();
         if ("UNKNOWN".equals(outcome) || "PENDING".equals(outcome)) {
             audit(transferId, TransferEventType.S2_RESULT_UNKNOWN, envelope,
                     Map.of("reason", "S2 has not confirmed a durable financial effect"));
@@ -87,9 +110,6 @@ public class S2SettlementResultService {
             handleRejected(transfer, envelope);
             return;
         }
-        if (!"APPLIED".equals(outcome)) {
-            throw new IllegalArgumentException("Unsupported S2 result outcome: " + outcome);
-        }
 
         String status = dataStatus(envelope);
         switch (envelope.getMessageType()) {
@@ -98,7 +118,8 @@ public class S2SettlementResultService {
                     handleInternalApplied(transfer, envelope, status);
             case "CaptureFundsResult.v3" -> handleCaptureApplied(transfer, envelope, status);
             case "ReleaseFundsResult.v3" -> handleReleaseApplied(transfer, envelope, status);
-            default -> log.warn("No S2 handler registered for {}", envelope.getMessageType());
+            default -> throw new IllegalArgumentException(
+                    "No S2 handler registered for " + envelope.getMessageType());
         }
     }
 
