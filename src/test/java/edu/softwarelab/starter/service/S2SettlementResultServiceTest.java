@@ -40,13 +40,16 @@ class S2SettlementResultServiceTest {
     @Test
     void holdFundsAppliedQueuesS5OnlyAfterS2ConfirmsHeld() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
-                .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
+                .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)),
+                        Optional.of(transfer(TransferStatus.FUNDS_RESERVED, false, 5L)));
         when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(true);
         when(transfers.updateStatus(TRANSFER_ID, TransferStatus.FUNDS_RESERVED, 4L)).thenReturn(true);
+        when(transfers.updateStatus(TRANSFER_ID, TransferStatus.CLEARING, 5L)).thenReturn(true);
 
         service.apply(envelope("HoldFundsResult.v3", "s2-hold", "APPLIED", "HELD"));
 
         verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.FUNDS_RESERVED, 4L);
+        verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.CLEARING, 5L);
         verify(outbox).enqueue(any(UUID.class), eq(TRANSFER_ID),
                 eq(edu.softwarelab.starter.messaging.S5ExternalTransferProducer.TOPIC), anyString(), anyString());
     }
@@ -120,12 +123,16 @@ class S2SettlementResultServiceTest {
     }
 
     private static Transfer transfer(TransferStatus status, boolean internal) {
+        return transfer(status, internal, 4L);
+    }
+
+    private static Transfer transfer(TransferStatus status, boolean internal, long version) {
         return new Transfer(TRANSFER_ID,
                 "001200456789", internal ? "001200987654" : null, internal ? null : IBAN,
                 UUID.randomUUID(), internal ? UUID.randomUUID() : null,
                 2_500_000L, "IRR", status, internal, "test",
                 "idem-s2-test", CORRELATION_ID, "b".repeat(64),
                 "APPROVE", null, null, OffsetDateTime.parse("2026-12-05T12:00:00Z"),
-                OffsetDateTime.parse("2026-12-05T12:00:01Z"), 4L);
+                OffsetDateTime.parse("2026-12-05T12:00:01Z"), version);
     }
 }
