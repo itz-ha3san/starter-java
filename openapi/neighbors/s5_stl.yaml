@@ -53,13 +53,13 @@ paths:
                 value:
                   message_id: 21d29d58-73ba-4fbe-bb6d-17ed19565c71
                   schema_version: '3.0'
-                  transaction_id: 2c4b5314-a624-4a95-a103-b12362e74073
+                  transaction_id: 0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8b
                   correlation_id: 28759054-eb04-42c9-84ba-1d9d78872837
-                  causation_id: 94136c46-c6f0-4538-9f19-9d57b0b5feed
+                  causation_id: 810e79bb-5651-3a10-9df5-708ea0f0776d
                   occurred_at: '2026-12-05T13:00:00Z'
                   producer: S5-STL
                   message_type: ExecuteExternalTransferResult.v3
-                  operation_id: 2450201b-3099-4ad9-80a7-aa0decae8cb4
+                  operation_id: 14f6d8b4-63b0-3db3-b7c0-d2423ae0f290
                   outcome: APPLIED
                   data:
                     dest_iban: IR430120000000000000000001
