@@ -399,9 +399,15 @@ public class TransferService {
             throw new IllegalArgumentException("currency is required and must be IRR");
         }
 
-        boolean hasInternalDestination = req.destAccountNumber() != null
-                && !req.destAccountNumber().isBlank();
-        boolean hasExternalDestination = req.destIban() != null && !req.destIban().isBlank();
+        if (req.destAccountNumber() != null && req.destAccountNumber().isBlank()) {
+            throw new IllegalArgumentException("dest_account_number must not be blank");
+        }
+        if (req.destIban() != null && req.destIban().isBlank()) {
+            throw new IllegalArgumentException("dest_iban must not be blank");
+        }
+
+        boolean hasInternalDestination = req.destAccountNumber() != null;
+        boolean hasExternalDestination = req.destIban() != null;
         if (hasInternalDestination == hasExternalDestination) {
             throw new IllegalArgumentException(
                     "exactly one of dest_account_number or dest_iban must be provided");
