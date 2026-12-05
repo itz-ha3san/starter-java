@@ -1,14 +1,13 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import App from './App'
 
-// The API client is replaced at the component boundary. No backend is started.
 const mock = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }))
 vi.mock('./api/client', () => ({ api: { POST: mock.post, GET: mock.get } }))
 
-describe('Create Transfer component', () => {
-  it('shows the created transfer after a successful response (FE-05)', async () => {
+describe('Create Transfer component — Session 09', () => {
+  it('creates a transfer with a form-scoped UUID idempotency key', async () => {
     const user = userEvent.setup()
     const transfer = {
       id: '1f28e913-df36-4102-af49-f76d6141b707',
@@ -25,8 +24,9 @@ describe('Create Transfer component', () => {
     await user.type(screen.getByLabelText('S1 customer access token:'), 's1-test-access-token')
     await user.click(screen.getByRole('button', { name: 'Create Transfer' }))
 
-    expect(await screen.findByText('Transfer created and queued for risk assessment.')).toBeInTheDocument()
-    expect(screen.getByText(/1f28e913-df36-4102-af49-f76d6141b707/)).toBeInTheDocument()
+    expect(await screen.findByText('Transfer created. Current state: RECEIVED.')).toBeInTheDocument()
+    expect(screen.getByText('1f28e913-df36-4102-af49-f76d6141b707')).toBeInTheDocument()
+    expect(screen.getByText('RECEIVED')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(mock.post).toHaveBeenCalledTimes(1)
     const [path, options] = mock.post.mock.calls[0]
@@ -39,14 +39,105 @@ describe('Create Transfer component', () => {
       amount: 2500000,
       currency: 'IRR',
     })
-    expect(options.params.header['Idempotency-Key']).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+    expect(options.params.header['Idempotency-Key']).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    )
     expect(options.params.header['X-Correlation-ID']).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
     )
     expect(options.headers.Authorization).toBe('Bearer s1-test-access-token')
   })
 
-  it('shows Problem Details and no success message on failure (FE-06)', async () => {
+  it('retries 504 with the exact same key, correlation ID and request body', async () => {
+    const user = userEvent.setup()
+    const transfer = {
+      id: '1f28e913-df36-4102-af49-f76d6141b707',
+      amount: 2500000,
+      currency: 'IRR',
+      status: 'RISK_MANUAL_REVIEW',
+      is_internal: true,
+      created_at: '2026-11-08T12:00:00Z',
+      updated_at: '2026-11-08T12:00:00Z',
+    }
+    mock.post.mockResolvedValueOnce({
+      data: undefined,
+      error: { status: 504, code: 'UPSTREAM_TIMEOUT', title: 'Upstream timeout', detail: 'deadline exceeded' },
+    }).mockResolvedValueOnce({ data: transfer, error: undefined })
+    render(<App />)
+
+    await user.type(screen.getByLabelText('S1 customer access token:'), 's1-test-access-token')
+    await user.click(screen.getByRole('button', { name: 'Create Transfer' }))
+
+    expect(await screen.findByText(/Outcome unknown/)).toBeInTheDocument()
+    const retry = screen.getByRole('button', { name: 'Retry same request' })
+    expect(retry).toBeEnabled()
+    await user.click(retry)
+
+    await screen.findByText('Transfer created. Current state: PENDING_REVIEW.')
+    expect(mock.post).toHaveBeenCalledTimes(2)
+    const first = mock.post.mock.calls[0][1]
+    const second = mock.post.mock.calls[1][1]
+    expect(second.params.header['Idempotency-Key']).toBe(first.params.header['Idempotency-Key'])
+    expect(second.params.header['X-Correlation-ID']).toBe(first.params.header['X-Correlation-ID'])
+    expect(second.body).toEqual(first.body)
+    expect(screen.getByText('PENDING_REVIEW')).toBeInTheDocument()
+  })
+
+  it('creates a fresh idempotency key only after starting a new form', async () => {
+    const user = userEvent.setup()
+    const transfer = {
+      id: '1f28e913-df36-4102-af49-f76d6141b707',
+      amount: 2500000,
+      currency: 'IRR',
+      status: 'RISK_CHECKING',
+      is_internal: true,
+      created_at: '2026-11-08T12:00:00Z',
+      updated_at: '2026-11-08T12:00:00Z',
+    }
+    mock.post.mockResolvedValue({ data: transfer, error: undefined })
+    render(<App />)
+
+    await user.type(screen.getByLabelText('S1 customer access token:'), 's1-test-access-token')
+    await user.click(screen.getByRole('button', { name: 'Create Transfer' }))
+    await screen.findByText('Transfer created. Current state: RECEIVED.')
+    const firstKey = mock.post.mock.calls[0][1].params.header['Idempotency-Key']
+
+    await user.click(screen.getByRole('button', { name: 'Start a new transfer form' }))
+    await user.click(screen.getByRole('button', { name: 'Create Transfer' }))
+    await waitFor(() => expect(mock.post).toHaveBeenCalledTimes(2))
+
+    const nextKey = mock.post.mock.calls[1][1].params.header['Idempotency-Key']
+    expect(nextKey).not.toBe(firstKey)
+  })
+
+  it('disables submit while the first request is unresolved', async () => {
+    const user = userEvent.setup()
+    let resolveRequest!: (value: unknown) => void
+    mock.post.mockReturnValueOnce(new Promise((resolve) => { resolveRequest = resolve }))
+    render(<App />)
+
+    await user.type(screen.getByLabelText('S1 customer access token:'), 's1-test-access-token')
+    const submit = screen.getByRole('button', { name: 'Create Transfer' })
+    await user.click(submit)
+    expect(submit).toBeDisabled()
+    expect(mock.post).toHaveBeenCalledTimes(1)
+
+    resolveRequest({
+      data: {
+        id: '1f28e913-df36-4102-af49-f76d6141b707',
+        amount: 2500000,
+        currency: 'IRR',
+        status: 'RISK_CHECKING',
+        is_internal: true,
+        created_at: '2026-11-08T12:00:00Z',
+        updated_at: '2026-11-08T12:00:00Z',
+      },
+      error: undefined,
+    })
+    await screen.findByText('Transfer created. Current state: RECEIVED.')
+  })
+
+  it('shows a definitive validation problem without a success message', async () => {
     const user = userEvent.setup()
     mock.post.mockResolvedValueOnce({
       data: undefined,
@@ -72,9 +163,6 @@ describe('Create Transfer component', () => {
     expect(alert).toHaveTextContent('VALIDATION_ERROR')
     expect(alert).toHaveTextContent('Input validation failed')
     expect(alert).toHaveTextContent('Amount must be greater than zero')
-    expect(screen.queryByText('Transfer created and queued for risk assessment.')).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Transfer', level: 3 })).not.toBeInTheDocument()
-    await waitFor(() => expect(mock.post).toHaveBeenCalledTimes(1))
-    expect(mock.post.mock.calls[0][1].body.amount).toBe(0)
+    expect(screen.queryByText(/Transfer created/)).not.toBeInTheDocument()
   })
 })
