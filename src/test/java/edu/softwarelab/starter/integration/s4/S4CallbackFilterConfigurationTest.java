@@ -18,10 +18,11 @@ class S4CallbackFilterConfigurationTest {
     void registersRestClientBuilderAndCallbackFilterBeans() {
         try (AnnotationConfigApplicationContext context =
                      new AnnotationConfigApplicationContext()) {
-            context.registerBean(ObjectMapper.class, ObjectMapper::new);
-            context.registerBean(S4CallbackJwtVerifier.class,
-                    () -> new S4CallbackJwtVerifier(
-                            new ObjectMapper(),
+            ObjectMapper objectMapper = new ObjectMapper();
+            context.getBeanFactory().registerSingleton("objectMapper", objectMapper);
+            context.getBeanFactory().registerSingleton("s4CallbackJwtVerifier",
+                    new S4CallbackJwtVerifier(
+                            objectMapper,
                             "0123456789abcdef0123456789abcdef",
                             "labbank-s4-rsk",
                             "s3-payment-service"));
