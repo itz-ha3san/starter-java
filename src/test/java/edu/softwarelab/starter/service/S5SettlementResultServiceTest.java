@@ -98,7 +98,7 @@ class S5SettlementResultServiceTest {
                 .thenReturn(true);
 
         var rejected = MessageEnvelope.builder()
-                .messageId(eventId).schemaVersion("3.0").transactionId(TRANSFER_ID)
+                .messageId(EVENT_ID).schemaVersion("3.0").transactionId(TRANSFER_ID)
                 .correlationId(CORRELATION_ID).causationId(commands.messageId("s5-external-transfer", TRANSFER_ID))
                 .occurredAt(OffsetDateTime.now(ZoneOffset.UTC)).producer("S5-STL")
                 .messageType("ExecuteExternalTransferResult.v3")
@@ -202,7 +202,7 @@ class S5SettlementResultServiceTest {
         data.put("updated_at", "2026-12-05T13:00:00Z");
         data.putAll(extra);
         return MessageEnvelope.builder()
-                .messageId(EVENT_ID).schemaVersion("3.0").transactionId(TRANSFER_ID)
+                .messageId(eventId).schemaVersion("3.0").transactionId(TRANSFER_ID)
                 .correlationId(CORRELATION_ID).causationId(commands.messageId("s5-external-transfer", TRANSFER_ID))
                 .occurredAt(OffsetDateTime.now(ZoneOffset.UTC)).producer("S5-STL")
                 .messageType("ExecuteExternalTransferResult.v3")
