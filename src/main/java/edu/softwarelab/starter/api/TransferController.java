@@ -209,12 +209,12 @@ public class TransferController {
     public ResponseEntity<TransferDto> createTransfer(
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @RequestHeader(value = "X-Correlation-ID", required = false) String correlationIdHeader,
-            @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @Valid @RequestBody CreateTransferRequestDto body
     ) {
         if (authorization == null || !authorization.startsWith("Bearer ")
                 || authorization.length() <= "Bearer ".length()) {
-            throw new IllegalArgumentException("Authorization Bearer customer token is required");
+            throw new CustomerAuthenticationRequiredException();
         }
         UUID correlationId = parseCorrelationId(correlationIdHeader);
         log.info("POST /transfers idempotencyKey={} correlationId={} amount={}",
