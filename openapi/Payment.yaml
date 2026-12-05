@@ -4,11 +4,11 @@ info:
   version: 1.0.0
   description: >-
     REST API that the S3 (Payment Orchestration) backend exposes to its own
-    frontend. This is NOT the inter-service contract; inter-service
-    communication uses Kafka and is documented in asyncapi/*.yaml. The frontend
-    calls these endpoints; S3 then orchestrates the transfer via Kafka commands
-    to S1, S2, S4 and S5. Professor-approved Kafka-over-REST substitution for
-    inter-service traffic is documented in ADR-0001.
+    frontend. S1 account ownership/eligibility and S4 risk assessment plus the
+    S4-to-S3 human-review callback use the HTTP contracts in
+    openapi/neighbors/ (ADR-0003 records the S4 First-Contract exception).
+    S2 and S5 command/result workflows continue to use Kafka as documented in
+    asyncapi/*.yaml and ADR-0001.
   contact:
     name: LabBank S3 Team
 servers:
@@ -88,11 +88,17 @@ paths:
       operationId: createTransfer
       summary: Create a new transfer request
       description: >-
-        Accepts a transfer request, validates it, persists it to PostgreSQL,
-        and starts the Kafka-based orchestration (risk check → hold funds →
-        execute). The Idempotency-Key header is required for exactly-once
-        semantic at the API boundary.
+        Requires the customer's S1-issued Bearer access token. S3 first calls
+        S1 transfer-check with source_sheba and the destination Sheba (for
+        external transfers the dest_iban value is used); it persists only real
+        account UUIDs returned by S1. It then queues the S4-RSK REST assessment
+        through the transactional outbox. S4's initial REVIEW result waits for
+        a later asynchronous HTTP callback; no funds move before that decision
+        and the downstream Saga permits it. The Idempotency-Key header is
+        required for idempotent API creation.
       tags: [transfers]
+      security:
+        - bearerAuth: []
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/CorrelationId'
@@ -108,6 +114,8 @@ paths:
                 value:
                   source_account_number: '001200456789'
                   dest_account_number: '001200987654'
+                  source_sheba: IR120990000000000000000001
+                  destination_sheba: IR330990000000000000000002
                   amount: 2500000
                   currency: IRR
                   description: Lunch split
@@ -115,6 +123,7 @@ paths:
                 summary: External transfer to another bank via IBAN
                 value:
                   source_account_number: '001200456789'
+                  source_sheba: IR120990000000000000000001
                   dest_iban: IR430120000000000000000001
                   amount: 2500000
                   currency: IRR
@@ -352,6 +361,12 @@ components:
       properties:
         source_account_number:
           $ref: '#/components/schemas/AccountNumber'
+        source_sheba:
+          $ref: '#/components/schemas/IranianIBAN'
+          description: Customer-owned source Sheba; sent to S1 with the customer's Bearer token.
+        destination_sheba:
+          $ref: '#/components/schemas/IranianIBAN'
+          description: Required only for an internal transfer; for an external transfer S3 uses dest_iban for the S1 destination check.
         dest_account_number:
           $ref: '#/components/schemas/AccountNumber'
           description: Required for internal transfers. Mutually exclusive with dest_iban.
@@ -371,10 +386,11 @@ components:
           maxLength: 256
       required:
         - source_account_number
+        - source_sheba
         - amount
         - currency
       oneOf:
-        - required: [dest_account_number]
+        - required: [dest_account_number, destination_sheba]
         - required: [dest_iban]
     TransferStatus:
       type: string
