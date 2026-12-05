@@ -201,7 +201,7 @@ class S1TransferAccountCheckServiceTest {
         S1TransferAccountCheckService shortTimeoutService =
                 new S1TransferAccountCheckService(shortTimeoutClient);
         s1Stub.stubFor(post(urlEqualTo(S1AccountClient.TRANSFER_CHECK_PATH))
-                .willReturn(aResponse().withFixedDelay(1_500).withStatus(200)
+                .willReturn(aResponse().withFixedDelay(3_000).withStatus(200)
                         .withHeader("Content-Type", "application/json")
                         .withBody(destinationFoundResponse())));
 
