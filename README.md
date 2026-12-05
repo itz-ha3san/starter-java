@@ -29,6 +29,22 @@ S3 Payment (Spring Boot) ──┬── Kafka → S1 (Account)
 | Swagger UI | 8088 | نمایش OpenAPI |
 | Frontend | 3000 / 5173 | Docker / Vite dev |
 
+## پیکربندی محیطی
+
+فایل `env.example` قالب متغیرهای محیطی است؛ آن را به `.env` کپی کنید و مقادیر واقعی را فقط در محیط محلی یا secret store قرار دهید. هیچ secret واقعی نباید commit شود.
+
+| متغیر | مقدار نمونه | کاربرد و محدودیت |
+|---|---|---|
+| `DB_PORT` | `5432` | فقط پورت منتشرشده روی Host است. سرویس `app` داخل شبکه Compose همیشه به نام سرویس `db` و پورت داخلی `5432` متصل می‌شود؛ تغییر DB_PORT نباید مقدار داخلی `app` را تغییر دهد. |
+| `S3_AUTH_ENABLED` | `false` | احراز هویت JWT تا زمان تکمیل KAN-98 و تأیید قرارداد S1 غیرفعال می‌ماند. |
+| `S3_JWT_SECRET` | `xx` | Placeholder؛ الگوریتم، issuer و نوع key باید با S1 قطعی شوند. مقدار واقعی در Git قرار نگیرد. |
+| `S3_OWNER_CLAIM` | `xx` | نام claim مالک باید با S1 هماهنگ شود. |
+| `S4_REVIEW_SHARED_SECRET` | `xx` | Placeholder امنیت پیام بررسی انسانی؛ HMAC و قالب header هنوز نیازمند تأیید S4 است. |
+| `S3_REVIEW_TIMEOUT_HOURS` | `xx` | مهلت بررسی انسانی؛ مقدار نهایی باید با سیاست S3/S4 مشخص شود. |
+| `S3_RISK_ASSESSMENT_TIMEOUT_SECONDS` | `xx` | مهلت پاسخ ارزیابی ریسک؛ مقدار نهایی در مسیر Recovery تعیین می‌شود. |
+
+متغیرهای احراز هویت و بررسی انسانی در این مرحله صرفاً برای آماده‌سازی پیکربندی‌اند؛ وجود آن‌ها در Compose به معنی فعال‌بودن runtime یا تأیید قرارداد S1/S4 نیست.
+
 ## شروع سریع
 
 ### با Docker Compose (پیشنهادی)
@@ -93,12 +109,14 @@ DB_HOST=localhost KAFKA_BOOTSTRAP_SERVERS=localhost:9092 mvn spring-boot:run
 | `asyncapi/asyncS1.yaml` | S1 Account | Consumer | `lab.s3.s1.command.authorization.check.v2` |
 | `asyncapi/asyncS2.yaml` | S2 Ledger | Consumer | `lab.s3.s2.command.funds.hold.v3` و ... |
 | `asyncapi/asyncS4.yaml` | S4 Risk | **Consumer (حلقه)** | `lab.s3.s4.command.risk.assess.v1` |
+| `asyncapi/asyncS4Review.yaml` | S4 Risk – تصمیم انسانی | Proposal-only؛ مصرف‌کنندهٔ پیشنهادی S3 | `lab.s4.s3.event.review-decision.v1` (تا تأیید S4 نهایی نیست) |
 | `asyncapi/asyncS5.yaml` | S5 Settlement | **Provider (حلقه)** | `lab.s3.s5.command.transfer.external.v3` |
 
 اعتبارسنجی:
 
 ```bash
 npx @asyncapi/cli validate asyncapi/asyncS4.yaml
+npx @asyncapi/cli validate asyncapi/asyncS4Review.yaml  # proposal only; pending S4 approval
 ```
 
 ### OpenAPI (API رو‌به‌فرانت‌اند)
@@ -242,6 +260,7 @@ npm run dev        # http://localhost:5173
 │   ├── asyncS1.yaml    # S3↔S1 احراز حساب
 │   ├── asyncS2.yaml    # S3↔S2 دفترکل
 │   ├── asyncS4.yaml    # S3↔S4 ریسک (Consumer حلقه) ⭐
+│   ├── asyncS4Review.yaml # پیشنهاد تصمیم انسانی S4؛ نیازمند تأیید
 │   └── asyncS5.yaml    # S3↔S5 تسویه (Provider حلقه) ⭐
 ├── openapi/
 │   └── payment.yaml    # API رو‌به‌فرانت‌اند
