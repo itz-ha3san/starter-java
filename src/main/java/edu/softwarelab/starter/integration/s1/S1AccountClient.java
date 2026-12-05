@@ -5,6 +5,8 @@ import java.time.Duration;
 import edu.softwarelab.starter.integration.OutboundHttpRetry;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -17,6 +19,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 /** HTTP consumer for the S1 transfer-check contract (openapi/S1.yaml). */
 @Component
 public class S1AccountClient {
+    private static final Logger log = LoggerFactory.getLogger(S1AccountClient.class);
     static final String TRANSFER_CHECK_PATH = "/api/v1/accounts/transfer-check";
 
     private final RestClient restClient;
@@ -68,13 +71,18 @@ public class S1AccountClient {
                     .body(TransferCheckResponse.class);
         } catch (RestClientResponseException ex) {
             int status = ex.getStatusCode().value();
+            log.warn("upstream_request destination=S1:{} attempt=1 result=http_error status={} retryable=false correlation_id={}",
+                    TRANSFER_CHECK_PATH, status, safeCorrelation(correlationId));
             if (status == 400) throw new S1RequestRejectedException("S1 rejected the transfer-check request", ex);
             if (status == 401) throw new S1AuthenticationException("S1 rejected the customer access token", ex);
             if (status == 404) throw new S1SourceAccountNotFoundException("S1 could not find the source account", ex);
             if (status == 504) throw new S1TimeoutException("S1 transfer-check timed out", ex);
             throw new S1UnavailableException("S1 returned HTTP " + status, ex);
         } catch (RestClientException ex) {
-            if (OutboundHttpRetry.isTimeout(ex)) {
+            boolean timeout = OutboundHttpRetry.isTimeout(ex);
+            log.warn("upstream_request destination=S1:{} attempt=1 result={} status=- retryable=false correlation_id={}",
+                    TRANSFER_CHECK_PATH, timeout ? "timeout" : "transport_error", safeCorrelation(correlationId));
+            if (timeout) {
                 throw new S1TimeoutException("S1 transfer-check exceeded its configured deadline", ex);
             }
             throw new S1UnavailableException("S1 transfer-check request failed", ex);
@@ -97,7 +105,13 @@ public class S1AccountClient {
                     || response.destination().active() != null)) {
             throw new S1UnavailableException("S1 returned inconsistent not-found destination fields");
         }
+        log.info("upstream_request destination=S1:{} attempt=1 result=success correlation_id={}",
+                TRANSFER_CHECK_PATH, safeCorrelation(correlationId));
         return response;
+    }
+
+    private static String safeCorrelation(String value) {
+        return value == null || value.isBlank() ? "-" : value;
     }
 
     public record TransferCheckRequest(String source_sheba, String destination_sheba) {
