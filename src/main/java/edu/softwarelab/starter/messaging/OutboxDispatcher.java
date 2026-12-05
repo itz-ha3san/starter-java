@@ -14,6 +14,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import edu.softwarelab.starter.domain.OutboxMessage;
 import edu.softwarelab.starter.domain.OutboxRepository;
+import edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient;
+import edu.softwarelab.starter.service.S4RiskAssessmentService;
 
 /**
  * Publishes committed outbox records to Kafka. Delivery is at-least-once:
@@ -28,16 +30,22 @@ public class OutboxDispatcher {
     private final OutboxRepository outboxRepository;
     private final KafkaTemplate<String, MessageEnvelope> kafkaTemplate;
     private final ObjectMapper objectMapper;
+    private final S4RiskAssessmentClient s4RiskAssessmentClient;
+    private final S4RiskAssessmentService s4RiskAssessmentService;
     private final int batchSize;
 
     public OutboxDispatcher(
             OutboxRepository outboxRepository,
             KafkaTemplate<String, MessageEnvelope> kafkaTemplate,
             ObjectMapper objectMapper,
+            S4RiskAssessmentClient s4RiskAssessmentClient,
+            S4RiskAssessmentService s4RiskAssessmentService,
             @Value("${s3.outbox.batch-size:25}") int batchSize) {
         this.outboxRepository = outboxRepository;
         this.kafkaTemplate = kafkaTemplate;
         this.objectMapper = objectMapper;
+        this.s4RiskAssessmentClient = s4RiskAssessmentClient;
+        this.s4RiskAssessmentService = s4RiskAssessmentService;
         this.batchSize = Math.max(1, Math.min(batchSize, 200));
     }
 
@@ -46,10 +54,27 @@ public class OutboxDispatcher {
         List<OutboxMessage> batch = outboxRepository.claimBatch(batchSize);
         for (OutboxMessage item : batch) {
             try {
-                MessageEnvelope envelope =
-                        objectMapper.readValue(item.payload(), MessageEnvelope.class);
-                kafkaTemplate.send(item.topic(), item.messageKey(), envelope)
-                        .get(15, TimeUnit.SECONDS);
+                if (S4RiskAssessmentClient.OUTBOX_TOPIC.equals(item.topic())) {
+                    S4RiskAssessmentClient.RiskAssessmentRequest request =
+                            objectMapper.readValue(item.payload(),
+                                    S4RiskAssessmentClient.RiskAssessmentRequest.class);
+                    // The outbox row ID is a durable stable UUID used as S4's
+                    // Idempotency-Key. message_key carries the originating
+                    // correlation ID for HTTP tracing (not the Kafka record key).
+                    S4RiskAssessmentClient.RiskAssessment assessment =
+                            s4RiskAssessmentClient.assess(
+                                    request, item.id(), item.messageKey());
+                    if (assessment == null
+                            || !request.transaction_id().equals(assessment.transactionId())) {
+                        throw new IllegalStateException("S4 response transaction_id does not match request");
+                    }
+                    s4RiskAssessmentService.applyInitialAssessment(assessment);
+                } else {
+                    MessageEnvelope envelope =
+                            objectMapper.readValue(item.payload(), MessageEnvelope.class);
+                    kafkaTemplate.send(item.topic(), item.messageKey(), envelope)
+                            .get(15, TimeUnit.SECONDS);
+                }
                 outboxRepository.markPublished(item.id());
                 log.info("Outbox message published messageId={} topic={} attempt={}",
                         item.id(), item.topic(), item.attempts());
