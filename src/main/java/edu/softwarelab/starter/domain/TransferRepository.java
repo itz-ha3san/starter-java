@@ -51,7 +51,8 @@ public class TransferRepository {
                    source_account_id, dest_account_id, amount, currency, status,
                    is_internal, description, idempotency_key, correlation_id,
                    risk_decision, risk_score, external_reference,
-                   request_hash, created_at, updated_at, version
+                   request_hash, created_at, updated_at, version,
+                   owner_id, risk_decision_id, review_reason, review_deadline_at, failure_reason
               FROM transfers
              WHERE idempotency_key = ?
             """;
