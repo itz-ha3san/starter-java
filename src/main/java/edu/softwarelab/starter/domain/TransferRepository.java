@@ -310,6 +310,19 @@ public class TransferRepository {
         return false;
     }
 
+    /**
+     * Serialize at-least-once deliveries globally by delivery_id, including the
+     * malformed case where a caller reuses one delivery_id across transfers.
+     * The lock is transaction-scoped and held until the callback transaction
+     * commits or rolls back.
+     */
+    @Transactional
+    public void lockReviewDelivery(UUID deliveryId) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+                rs -> { if (rs.next()) { rs.getLong(1); } return null; },
+                "s4-review-delivery:" + deliveryId);
+    }
+
     public Optional<ReviewDecisionRecord> findReviewDecisionByDeliveryId(UUID deliveryId) {
         return jdbc.query("""
                 SELECT delivery_id, decision_id, transaction_id, decision, evaluated_at,
