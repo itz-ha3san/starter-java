@@ -1,6 +1,7 @@
 package edu.softwarelab.starter.integration.s4;
 
 import java.time.Instant;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 
 /**
  * HTTP client for the S4-RSK First-Contract (OpenAPI 1.1.0).
@@ -46,7 +48,10 @@ public class S4RiskAssessmentClient {
             @Value("${s4.rsk.base-url:http://risk:8084}") String baseUrl,
             @Value("${s4.rsk.username:}") String username,
             @Value("${s4.rsk.password:}") String password) {
-        this.restClient = builder.baseUrl(baseUrl).build();
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(Duration.ofSeconds(3));
+        requestFactory.setReadTimeout(Duration.ofSeconds(10));
+        this.restClient = builder.requestFactory(requestFactory).baseUrl(baseUrl).build();
         this.username = username;
         this.password = password;
     }
