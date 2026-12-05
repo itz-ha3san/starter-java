@@ -3,11 +3,9 @@ package edu.softwarelab.starter.domain;
 /**
  * Lifecycle states for a Transfer (S3 Payment Orchestration).
  *
- * <p>PENDING: just created. RISK_CHECKING: AssessRisk sent to S4. RISK_REJECTED:
- * S4 said REJECTED. RISK_MANUAL_REVIEW: S4 said MANUAL_REVIEW or timed out. HOLDING:
- * HoldFunds sent to S2. HOLD_FAILED: S2 hold failed. EXECUTING: command sent to S2
- * (internal) or S5 (external). SETTLED: success. FAILED: terminal failure. REVERSED:
- * compensating reversal applied.
+ * <p>RISK_MANUAL_REVIEW is a non-financial wait state. Only a verified S4
+ * callback may move it to HOLDING (APPROVE) or RISK_REJECTED (REJECT).
+ * COMPENSATING means that S3 is executing a financial compensation step.
  */
 public enum TransferStatus {
     PENDING,
@@ -17,6 +15,7 @@ public enum TransferStatus {
     HOLDING,
     HOLD_FAILED,
     EXECUTING,
+    COMPENSATING,
     SETTLED,
     FAILED,
     REVERSED
