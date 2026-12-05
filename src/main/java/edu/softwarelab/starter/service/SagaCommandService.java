@@ -119,7 +119,7 @@ public class SagaCommandService {
         }
     }
 
-    private static UUID messageId(String step, UUID transferId) {
+    public UUID messageId(String step, UUID transferId) {
         return UUID.nameUUIDFromBytes(("labbank-saga-message:" + step + ":" + transferId)
                 .getBytes(StandardCharsets.UTF_8));
     }
