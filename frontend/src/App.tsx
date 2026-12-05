@@ -52,7 +52,7 @@ export default function App() {
         throw new Error('Destination Sheba must be IR followed by 24 digits.')
       }
 
-      const idempotencyKey = `web-${Date.now()}`
+      const idempotencyKey = crypto.randomUUID()
       const correlationId = crypto.randomUUID()
 
       const body: Record<string, unknown> = {
