@@ -46,6 +46,12 @@ public class S4ManualRiskDecisionService {
     public Outcome receive(UUID transactionId, UUID deliveryId,
                            S4ManualRiskDecisionRequest request,
                            String correlationId) {
+        if (request == null || !transactionId.equals(request.transactionId())) {
+            throw new IllegalArgumentException("Callback transaction_id must match the transfer path");
+        }
+        // Acquire a transaction-scoped lock before checking the idempotency
+        // record, so concurrent duplicate deliveries cannot race to INSERT.
+        transferRepository.lockReviewDelivery(deliveryId);
         String payloadHash = payloadHash(request);
 
         var existingDelivery = transferRepository.findReviewDecisionByDeliveryId(deliveryId);
