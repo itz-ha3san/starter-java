@@ -5,6 +5,8 @@ import edu.softwarelab.starter.domain.OutboxRepository;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
+import edu.softwarelab.starter.api.S4ManualRiskDecisionRequest;
+import edu.softwarelab.starter.service.S4ManualRiskDecisionService;
 import edu.softwarelab.starter.service.TransferService;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
@@ -22,6 +24,10 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 import javax.sql.DataSource;
 import java.util.Properties;
 import java.util.UUID;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -98,6 +104,8 @@ class TransferPostgresIntegrationTest {
         assertEquals(0, count("transfer_events"));
         assertEquals(0, count("outbox_messages"));
         assertEquals(0, count("idempotency_responses"));
+        assertEquals(0, count("review_decisions"));
+        assertEquals(0, count("saga_steps"));
 
         context = new AnnotationConfigApplicationContext();
         context.register(TxConfiguration.class);
@@ -155,6 +163,69 @@ class TransferPostgresIntegrationTest {
         assertEquals(2, count("transfer_events"));
         assertEquals(1, count("outbox_messages"));
         assertEquals(1, count("idempotency_responses"));
+    }
+
+    @Test
+    void appliesS4ManualReviewCallbackOnceAndKeepsDecisionHistoryAppendOnly() {
+        TransferService transferService = context.getBean("normalService", TransferService.class);
+        Transfer created = transferService.createTransfer(
+                request(), "pg-review-idem-1", UUID.randomUUID());
+
+        UUID decisionId = UUID.fromString("0192f5a0-8a11-7b6c-8e4d-1a2b3c4d5e6f");
+        UUID deliveryId = UUID.fromString("0192f5a0-7777-7aaa-8bbb-0123456789ab");
+        OffsetDateTime deadline = OffsetDateTime.now(ZoneOffset.UTC).plusHours(1);
+
+        // Simulate the committed initial S4 REVIEW response, exactly as the
+        // REST outbox's transactional result applier persists it.
+        int updated = jdbc.update("""
+                UPDATE transfers
+                   SET risk_decision = 'REVIEW',
+                       risk_decision_id = ?,
+                       status = 'RISK_MANUAL_REVIEW',
+                       review_reason = 'MANUAL_REVIEW',
+                       review_deadline_at = ?
+                 WHERE id = ?
+                   AND status = 'RISK_CHECKING'
+                """, decisionId, deadline, created.id());
+        assertEquals(1, updated);
+
+        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        S4ManualRiskDecisionService callbackService =
+                new S4ManualRiskDecisionService(new TransferRepository(jdbc), mapper);
+        S4ManualRiskDecisionRequest callback = new S4ManualRiskDecisionRequest(
+                decisionId,
+                created.id(),
+                "APPROVE",
+                OffsetDateTime.now(ZoneOffset.UTC),
+                List.of(new S4ManualRiskDecisionRequest.DecisionReason(
+                        "MANUAL_APPROVE", "Operator approved after manual review", null, null)));
+
+        TransactionTemplate tx = new TransactionTemplate(
+                context.getBean(PlatformTransactionManager.class));
+        S4ManualRiskDecisionService.Outcome first =
+                tx.execute(status -> callbackService.receive(
+                        created.id(), deliveryId, callback, created.correlationId().toString()));
+        S4ManualRiskDecisionService.Outcome retry =
+                tx.execute(status -> callbackService.receive(
+                        created.id(), deliveryId, callback, created.correlationId().toString()));
+
+        assertEquals(S4ManualRiskDecisionService.Outcome.APPLIED, first);
+        assertEquals(S4ManualRiskDecisionService.Outcome.DUPLICATE, retry);
+        assertEquals(1, count("review_decisions"));
+        assertEquals(3, count("transfer_events"));
+        assertEquals("HOLDING", jdbc.queryForObject(
+                "SELECT status FROM transfers WHERE id = ?", String.class, created.id()));
+        assertEquals("REVIEW", jdbc.queryForObject(
+                "SELECT risk_decision FROM transfers WHERE id = ?", String.class, created.id()));
+        assertEquals("APPROVE", jdbc.queryForObject(
+                "SELECT decision FROM review_decisions WHERE delivery_id = ?",
+                String.class, deliveryId));
+
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE review_decisions SET decision = 'REJECT' WHERE delivery_id = ?",
+                deliveryId));
+        assertEquals(1, count("review_decisions"),
+                "the append-only trigger must reject attempts to mutate a decision");
     }
 
     @Test
