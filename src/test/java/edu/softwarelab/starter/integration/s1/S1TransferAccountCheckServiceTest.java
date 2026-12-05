@@ -118,6 +118,63 @@ class S1TransferAccountCheckServiceTest {
     }
 
     @Test
+    void externalTransferAllowsAnUnresolvedDestinationWhenSourceIsValid() {
+        stubS1(200, destinationNotFoundResponse());
+
+        var checked = service.checkExternal(
+                SOURCE_SHEBA, DESTINATION_SHEBA, TOKEN, 25_000_000L, CORRELATION_ID);
+
+        assertEquals(UUID.fromString(SOURCE_ID), checked.sourceAccountId());
+        assertNull(checked.destinationAccountId());
+        assertEquals(50_000_000L, checked.sourceTransferLimit());
+        verifyExpectedRequest();
+    }
+
+    @Test
+    void externalTransferRejectsAnInactiveDestinationWhenS1RecognizesIt() {
+        stubS1(200, destinationFoundResponse(true, false));
+
+        assertThrows(S1TransferAccountCheckService.TransferNotAllowedException.class,
+                () -> service.checkExternal(
+                        SOURCE_SHEBA, DESTINATION_SHEBA, TOKEN, 1_000L, CORRELATION_ID));
+    }
+
+    @Test
+    void externalTransferStillRejectsInactiveSourceAndLimitOverflow() {
+        stubS1(200, destinationNotFoundResponse(false));
+
+        assertThrows(S1TransferAccountCheckService.TransferNotAllowedException.class,
+                () -> service.checkExternal(
+                        SOURCE_SHEBA, DESTINATION_SHEBA, TOKEN, 1_000L, CORRELATION_ID));
+
+        stubS1(200, destinationNotFoundResponse(true));
+        assertThrows(S1TransferAccountCheckService.TransferNotAllowedException.class,
+                () -> service.checkExternal(
+                        SOURCE_SHEBA, DESTINATION_SHEBA, TOKEN, 50_000_001L, CORRELATION_ID));
+    }
+
+    @Test
+    void rejectsMalformedDestinationIdentityWhenS1SaysFound() {
+        stubS1(200, """
+                {
+                  "source": {
+                    "account_id": "%s",
+                    "active": true,
+                    "limit": {"amount": 50000000, "currency": "IRR"}
+                  },
+                  "destination": {
+                    "found": true,
+                    "account_id": null,
+                    "active": true
+                  }
+                }
+                """.formatted(SOURCE_ID));
+        assertThrows(S1AccountClient.S1UnavailableException.class,
+                () -> service.checkExternal(
+                        SOURCE_SHEBA, DESTINATION_SHEBA, TOKEN, 1_000L, CORRELATION_ID));
+    }
+
+    @Test
     void reportsConnectionFailureAsS1Unavailable() {
         s1Stub.stop();
         assertThrows(S1AccountClient.S1UnavailableException.class,
@@ -182,11 +239,15 @@ class S1TransferAccountCheckServiceTest {
     }
 
     private static String destinationNotFoundResponse() {
+        return destinationNotFoundResponse(true);
+    }
+
+    private static String destinationNotFoundResponse(boolean sourceActive) {
         return """
                 {
                   "source": {
                     "account_id": "%s",
-                    "active": true,
+                    "active": %s,
                     "limit": {"amount": 50000000, "currency": "IRR"}
                   },
                   "destination": {
@@ -195,6 +256,6 @@ class S1TransferAccountCheckServiceTest {
                     "active": null
                   }
                 }
-                """.formatted(SOURCE_ID);
+                """.formatted(SOURCE_ID, sourceActive);
     }
 }
