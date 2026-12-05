@@ -339,6 +339,12 @@ public class TransferRepository {
                        reasons::text, payload_hash, application_status, received_at
                   FROM review_decisions
                  WHERE decision_id = ?
+                 ORDER BY CASE application_status
+                              WHEN 'APPLIED' THEN 0
+                              WHEN 'LATE' THEN 1
+                              ELSE 2
+                          END, received_at ASC
+                 LIMIT 1
                 """, TransferRepository::mapReviewDecisionRow, decisionId).stream().findFirst();
     }
 
