@@ -12,6 +12,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import edu.softwarelab.starter.integration.OutboundHttpRetry;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -31,6 +33,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
  */
 @Component
 public class S4RiskAssessmentClient {
+    private static final Logger log = LoggerFactory.getLogger(S4RiskAssessmentClient.class);
 
     private static final String TOKEN_PATH = "/api/v1/auth/token/";
     private static final String REFRESH_PATH = "/api/v1/auth/token/refresh/";
