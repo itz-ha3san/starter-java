@@ -37,12 +37,12 @@ import edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient;
 /**
  * Orchestrates the payment saga for the S3 service.
  *
- * <p>The main transfer saga currently wires S3 ↔ S4 (risk assessment) and
- * S3 ↔ S5 (external transfer). The S1 HTTP consumer and its eligibility service
- * are implemented and tested independently for assignment Section 8, but are
- * not yet invoked by this method because the current S3 request contract does
- * not provide the Sheba values and S1 customer token required by that contract.
- * S2 (fund hold) remains out of scope; account-id fields are not fabricated.
+ * <p>The production transfer API validates the customer's Sheba ownership and
+ * source/destination eligibility through S1 using the customer's Bearer token,
+ * persists only the actual S1 account UUIDs, and queues the S4 First-Contract
+ * REST assessment through the transactional outbox. S2 hold and downstream
+ * Saga progression remain a separate dependency; the assessment adapters do
+ * not execute any money movement.
  *
  * <p>Idempotency: the API-level idempotency key is checked first; on a replay
  * the previously-persisted Transfer is returned untouched. The Kafka
@@ -140,8 +140,8 @@ public class TransferService {
      * and return the persisted Transfer.
      *
      * <p>Idempotent: if the idempotency key already exists, the existing
-     * Transfer is returned untouched (no new events are appended, no new
-     * Kafka command is sent).
+     * Transfer is returned untouched (no new events are appended and no new
+     * S4 REST assessment is queued).
      */
     /**
      * Legacy entry point retained for existing component/unit tests only.
