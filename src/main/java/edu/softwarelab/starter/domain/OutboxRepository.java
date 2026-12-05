@@ -28,6 +28,7 @@ public class OutboxRepository {
                 INSERT INTO outbox_messages
                     (id, aggregate_id, topic, message_key, payload, status)
                 VALUES (?, ?, ?, ?, ?::jsonb, 'PENDING')
+                ON CONFLICT (id) DO NOTHING
                 """, messageId, aggregateId, topic, messageKey, payloadJson);
     }
 
@@ -75,9 +76,12 @@ public class OutboxRepository {
     public void markFailed(UUID id, String error) {
         jdbc.update("""
                 UPDATE outbox_messages
-                   SET status = CASE WHEN attempts >= 12 THEN 'FAILED' ELSE 'PENDING' END,
+                   SET status = 'PENDING',
+                       -- Full-jitter style exponential delay capped at five minutes.
+                       -- Financial commands stay durable and are never auto-dropped
+                       -- after an arbitrary retry count.
                        available_at = now() + make_interval(secs =>
-                           LEAST(300, power(2, LEAST(attempts, 8))::integer)),
+                           GREATEST(1, floor(random() * LEAST(300, power(2, LEAST(attempts, 8))))::integer)),
                        locked_until = NULL,
                        last_error = left(?, 2000)
                  WHERE id = ? AND status = 'PROCESSING'
