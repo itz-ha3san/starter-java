@@ -45,7 +45,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["listTransfers"];
         put?: never;
         /**
          * Create a new transfer request
@@ -143,7 +143,7 @@ export interface components {
          * @description PENDING: just created. RISK_CHECKING: AssessRisk sent to S4. RISK_REJECTED: S4 said REJECTED. RISK_MANUAL_REVIEW: S4 said MANUAL_REVIEW or timed out. HOLDING: HoldFunds sent to S2. HOLD_FAILED: S2 hold failed. EXECUTING: command sent to S2 (internal) or S5 (external). SETTLED: success. FAILED: terminal failure. REVERSED: compensating reversal applied.
          * @enum {string}
          */
-        TransferStatus: "PENDING" | "RISK_CHECKING" | "RISK_REJECTED" | "RISK_MANUAL_REVIEW" | "HOLDING" | "HOLD_FAILED" | "EXECUTING" | "SETTLED" | "FAILED" | "REVERSED";
+        TransferStatus: "PENDING" | "RISK_CHECKING" | "RISK_REJECTED" | "RISK_MANUAL_REVIEW" | "HOLDING" | "HOLD_FAILED" | "EXECUTING" | "COMPENSATING" | "SETTLED" | "FAILED" | "REVERSED";
         Transfer: {
             /** Format: uuid */
             id: string;
@@ -189,6 +189,10 @@ export interface components {
             next_cursor?: string | null;
         };
         /** @description Minimal status snapshot returned by GET /transfers/{id}/status to a neighbor team. Does not expose customer account numbers. */
+        TransferHistoryPage: {
+            data: components["schemas"]["Transfer"][];
+            next_cursor?: string | null;
+        };
         TransferStatusSnapshot: {
             /** Format: uuid */
             id: string;
@@ -232,6 +236,15 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description Bearer authentication is missing or invalid */
+        Unauthorized: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description Resource not found */
         NotFound: {
             headers: {
@@ -267,6 +280,12 @@ export interface components {
         IdempotencyKey: string;
         /** @description Propagated correlation ID. If absent the server generates one and echoes it in the response header and every log line. */
         CorrelationId: string;
+        /** @description Repeated transfer statuses to include. */
+        Status: components["schemas"]["TransferStatus"][];
+        /** @description Inclusive ISO-8601 date-time with an explicit UTC offset. */
+        From: string;
+        /** @description Exclusive ISO-8601 date-time with an explicit UTC offset. */
+        To: string;
         /** @description Opaque pagination cursor from a previous response. */
         Cursor: string;
         Limit: number;
@@ -368,6 +387,40 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             409: components["responses"]["Conflict"];
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listTransfers: {
+        parameters: {
+            query?: {
+                /** @description Repeated transfer statuses to include. */
+                status?: components["parameters"]["Status"];
+                /** @description Inclusive lower bound for transfers.created_at. */
+                from?: components["parameters"]["From"];
+                /** @description Exclusive upper bound for transfers.created_at. */
+                to?: components["parameters"]["To"];
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Propagated correlation ID. If absent the server generates one and echoes it in the response header and every log line. */
+                "X-Correlation-ID"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the authenticated owner's transfers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferHistoryPage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
         };
     };
     getTransfer: {
