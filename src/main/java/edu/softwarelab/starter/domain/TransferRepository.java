@@ -103,7 +103,7 @@ public class TransferRepository {
                SET external_reference = COALESCE(?, external_reference),
                    status = ?, updated_at = now()
              WHERE id = ?
-               AND status IN ('HOLDING','EXECUTING')
+               AND status IN ('HOLDING','FUNDS_RESERVED','CLEARING','EXECUTING')
                AND version = ?
             """;
 
@@ -158,6 +158,15 @@ public class TransferRepository {
                 .stream()
                 .findFirst();
     }
+
+    public List<Transfer> findByStatus(TransferStatus status, int limit) {
+        int boundedLimit = Math.max(1, Math.min(limit, 200));
+        String sql = SQL_FIND_BY_ID.replace("WHERE id = ?",
+                "WHERE status = ? ORDER BY created_at ASC, id ASC LIMIT ?");
+        return jdbc.query(sql, TRANSFER_ROW_MAPPER, status.name(), boundedLimit);
+    }
+
+
 
     public Optional<String> findResponseSnapshotByIdempotencyKey(String idempotencyKey) {
         return jdbc.query(
@@ -309,6 +318,42 @@ public class TransferRepository {
                     "Kafka message_id was reused for a different transfer: " + messageId);
         }
         return false;
+    }
+
+    /**
+     * Transactional inbox for S5 Webhook deliveries. A duplicate with the same
+     * payload is a no-op; reusing the event ID for a different transfer or
+     * payload is a protocol conflict (409).
+     */
+    @Transactional
+    public boolean registerProcessedEvent(String consumerName, UUID eventId,
+                                          UUID transferId, String payloadHash) {
+        int inserted = jdbc.update("""
+                INSERT INTO processed_events (consumer_name, event_id, transfer_id, payload_hash)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT (consumer_name, event_id) DO NOTHING
+                """, consumerName, eventId, transferId, payloadHash);
+        if (inserted == 1) return true;
+
+        var existing = jdbc.query("""
+                SELECT transfer_id, payload_hash
+                  FROM processed_events
+                 WHERE consumer_name = ? AND event_id = ?
+                """, (rs, rowNum) -> new ProcessedEventIdentity(
+                rs.getObject("transfer_id", UUID.class), rs.getString("payload_hash")),
+                consumerName, eventId).stream().findFirst().orElseThrow(
+                () -> new IllegalStateException("Processed event disappeared after conflict"));
+        if (!transferId.equals(existing.transferId()) || !payloadHash.equals(existing.payloadHash())) {
+            throw new EventIdReusedException(
+                    "X-LabBank-Event-Id was reused with a different transfer or payload");
+        }
+        return false;
+    }
+
+    private record ProcessedEventIdentity(UUID transferId, String payloadHash) { }
+
+    public static class EventIdReusedException extends RuntimeException {
+        public EventIdReusedException(String message) { super(message); }
     }
 
     /**
