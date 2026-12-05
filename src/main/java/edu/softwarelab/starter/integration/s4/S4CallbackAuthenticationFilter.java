@@ -50,7 +50,8 @@ public class S4CallbackAuthenticationFilter extends OncePerRequestFilter {
         }
 
         String authorization = request.getHeader("Authorization");
-        if (authorization == null || !authorization.startsWith("Bearer ")
+        if (authorization == null
+                || !authorization.regionMatches(true, 0, "Bearer ", 0, "Bearer ".length())
                 || authorization.length() <= "Bearer ".length()) {
             writeProblem(response, request, 401, "UNAUTHORIZED",
                     "A valid S4 service Bearer JWT is required");
