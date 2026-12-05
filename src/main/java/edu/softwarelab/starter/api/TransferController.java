@@ -212,8 +212,12 @@ public class TransferController {
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @Valid @RequestBody CreateTransferRequestDto body
     ) {
-        if (authorization == null || !authorization.startsWith("Bearer ")
-                || authorization.length() <= "Bearer ".length()) {
+        if (authorization == null || !authorization.regionMatches(true, 0,
+                "Bearer ", 0, "Bearer ".length())) {
+            throw new CustomerAuthenticationRequiredException();
+        }
+        String customerToken = authorization.substring("Bearer ".length()).trim();
+        if (customerToken.isBlank()) {
             throw new CustomerAuthenticationRequiredException();
         }
         UUID correlationId = parseCorrelationId(correlationIdHeader);
@@ -223,7 +227,7 @@ public class TransferController {
         TransferService.CreateTransferRequest serviceReq = body.toServiceRequest();
         Transfer created = transferService.createTransfer(
                 serviceReq, idempotencyKey, correlationId,
-                authorization.substring("Bearer ".length()).trim());
+                customerToken);
 
         URI location = ServletUriComponentsBuilder
                 .fromCurrentRequest()
