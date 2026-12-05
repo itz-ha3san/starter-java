@@ -1,0 +1,1492 @@
+openapi: 3.1.0
+info:
+  title: LabBank S4-RSK (Risk & Fraud Decisioning) API
+  version: 1.1.0
+  description: |
+    Contract of the S4-RSK service. This file is the source of truth (First-Contract, ADR-002):
+    the Django implementation must match it.
+
+    Conventions (LabBank project document, section 3): all paths live under `/api/v1`
+    (except `/health` and `/ready`), money is an int64 amount in IRR, identifiers are UUIDs
+    (UUIDv7 for S4-generated IDs), timestamps are ISO 8601 in UTC, errors are RFC 9457
+    `application/problem+json` with a `code`, every mutating POST accepts `Idempotency-Key`,
+    lists use `limit` (max 200) and `cursor`, and field names are snake_case.
+
+    Authentication: Bearer JWT issued by S4-RSK (`iss: labbank-s4-rsk`, `aud: labbank-s4-rsk-api`).
+    Missing or invalid tokens return 401; insufficient role returns 403.
+servers:
+  - url: http://localhost:8084/api/v1
+    description: Local development
+  - url: http://risk:8084/api/v1
+    description: Internal Docker staging network (labbank-platform)
+security:
+  - bearerAuth: []
+tags:
+  - name: Authentication
+    description: Obtain, rotate, and revoke JWT access and refresh tokens.
+  - name: Risk Assessments
+    description: Evaluate a transfer and read persisted decisions (loop endpoint with S3-PAY).
+  - name: Risk Rules
+    description: Risk rule configuration and audit history (manager only).
+  - name: Blocked Identifiers
+    description: Blocklist of Iranian IBANs (manager only).
+  - name: Manual Review
+    description: Queue of REVIEW decisions handled by operators.
+  - name: Statistics
+    description: Dashboard numbers for risk managers.
+  - name: Deliveries
+    description: Outbound delivery status of final decisions sent to S3-PAY.
+  - name: Operations
+    description: Liveness and readiness probes.
+paths:
+  /auth/token/:
+    post:
+      tags: [Authentication]
+      operationId: obtainJwtTokenPair
+      security: []
+      summary: Obtain access and refresh JWTs
+      description: Authenticates an active Django user account and returns a short-lived access token and rotatable refresh token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: {type: string}
+                password: {type: string, format: password}
+      responses:
+        '200':
+          description: Access and refresh JWTs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access, refresh]
+                properties:
+                  access: {type: string}
+                  refresh: {type: string}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /auth/token/refresh/:
+    post:
+      tags: [Authentication]
+      operationId: refreshJwtTokenPair
+      security: []
+      summary: Rotate a refresh token and obtain new tokens
+      description: Issues a new access/refresh token pair and blacklists the submitted refresh token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh]
+              properties:
+                refresh: {type: string}
+      responses:
+        '200':
+          description: New access and refresh JWTs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access, refresh]
+                properties:
+                  access: {type: string}
+                  refresh: {type: string}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /auth/token/logout/:
+    post:
+      tags: [Authentication]
+      operationId: revokeJwtRefreshToken
+      security: []
+      summary: Revoke a refresh token
+      description: Blacklists the provided refresh token so it can no longer be used to mint access tokens.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh]
+              properties:
+                refresh: {type: string}
+      responses:
+        '200':
+          description: Refresh token revoked
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /risk-assessments:
+    post:
+      tags: [Risk Assessments]
+      operationId: createRiskAssessment
+      security:
+        - bearerAuth: []
+      summary: Evaluate a transfer and persist the initial decision
+      description: |
+        Called by S3-PAY before executing a transfer. Requires the `payment_service` group.
+        S4-RSK evaluates the transfer against active rules and the blocklist, persists the initial
+        decision with its reasons, and returns `201 Created`.
+
+        Idempotency (`GEN-07`): Repeating the same `Idempotency-Key` with the same caller and body
+        replays the original `201` response; reusing the same key with a different body or caller
+        is rejected with `409 IDEMPOTENCY_KEY_REUSED`.
+
+        S2-LDG integration: S4-RSK uses `source_account_id` to read recent debits of that account
+        from S2-LDG (`GET /api/v1/accounts/{id}/entries`) to evaluate daily velocity/amount rules.
+        If S2-LDG answers `404` or is unreachable/times out, S4-RSK fails safe with `REVIEW` and
+        reason `ACCOUNT_NOT_FOUND` or `LEDGER_UNAVAILABLE`.
+
+        Manual review lifecycle: If the initial decision is `APPROVE` or `REJECT`, it is final and
+        no asynchronous follow-up is sent. If the initial decision is `REVIEW`, S4-RSK creates an
+        `OPEN` item in `/api/v1/manual-review-queue` and asynchronously delivers the final human
+        decision (`APPROVE` or `REJECT`) to S3-PAY once an operator decides (tracked in
+        `/api/v1/deliveries`).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RiskAssessmentRequest'
+            examples:
+              internalTransfer:
+                summary: Internal LabBank account-to-account transfer
+                value:
+                  transaction_id: 0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8b
+                  transfer_type: INTERNAL
+                  source_account_id: 0192f5a0-5555-7aaa-8bbb-0123456789ab
+                  destination_account_id: 0192f5a0-6666-7ccc-8ddd-0123456789cd
+                  destination_iban: null
+                  amount: 2500000
+                  currency: IRR
+                  occurred_at: '2026-10-24T08:30:00Z'
+              externalTransfer:
+                summary: External interbank transfer via Iranian IBAN
+                value:
+                  transaction_id: 0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8c
+                  transfer_type: EXTERNAL
+                  source_account_id: 0192f5a0-5555-7aaa-8bbb-0123456789ab
+                  destination_account_id: null
+                  destination_iban: IR760990000000100324200002
+                  amount: 5000000
+                  currency: IRR
+                  occurred_at: '2026-10-24T08:35:00Z'
+      responses:
+        '201':
+          description: Decision created (or replayed for a repeated Idempotency-Key).
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/XCorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiskAssessment'
+              example:
+                decision_id: 0192f5a0-8a11-7b6c-8e4d-1a2b3c4d5e6f
+                transaction_id: 0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8b
+                decision: APPROVE
+                evaluated_at: '2026-10-24T08:30:01Z'
+                reasons:
+                  - code: NO_RULE_MATCHED
+                    message: No blocking rule matched
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /risk-assessments/{decision_id}/reasons:
+    get:
+      tags: [Risk Assessments]
+      operationId: listDecisionExplanations
+      summary: List recorded reasons for a decision
+      description: Accessible to active `manager`, `operator`, and `analyst` users. Rule parameters are not exposed.
+      parameters:
+        - name: decision_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Reasons in creation order.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/DecisionExplanation'}
+                  next_cursor: {type: [string, 'null']}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /risk-assessments/{decision_id}:
+    get:
+      tags: [Risk Assessments]
+      operationId: getRiskAssessmentById
+      security:
+        - bearerAuth: []
+      summary: Read a persisted initial decision with its transaction context
+      description: |
+        Requires the `payment_service` group. Returns the immutable initial automated decision
+        (`APPROVE`, `REVIEW`, or `REJECT`) recorded at evaluation time together with the evaluated
+        transfer context. Subsequent manual review outcomes are delivered asynchronously and stored
+        as append-only decision events.
+      parameters:
+        - name: decision_id
+          in: path
+          required: true
+          description: Identifier returned by createRiskAssessment.
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The initial decision, its reasons and the evaluated transaction.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/XCorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiskAssessmentDetail'
+              example:
+                decision_id: 0192f5a0-8a11-7b6c-8e4d-1a2b3c4d5e6f
+                transaction_id: 0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8b
+                decision: APPROVE
+                evaluated_at: '2026-10-24T08:30:01Z'
+                reasons:
+                  - code: NO_RULE_MATCHED
+                    message: No blocking rule matched
+                transfer_type: INTERNAL
+                source_account_id: 0192f5a0-5555-7aaa-8bbb-0123456789ab
+                destination_account_id: 0192f5a0-6666-7ccc-8ddd-0123456789cd
+                destination_iban: null
+                amount: 2500000
+                currency: IRR
+                occurred_at: '2026-10-24T08:30:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /transactions/{transaction_id}/decisions:
+    get:
+      tags: [Risk Assessments]
+      operationId: listTransactionDecisions
+      summary: Append-only decision history of one transaction
+      description: |
+        Initial automatic evaluation followed by manual operator decisions, oldest first.
+        Requires an active `manager`, `operator`, or `analyst` role.
+      parameters:
+        - name: transaction_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: A page of decision events.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecisionEventPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /decision-events:
+    get:
+      tags: [Risk Assessments]
+      operationId: searchDecisionEvents
+      summary: Bounded search over decision events
+      description: |
+        Searches append-only decision events newest first using half-open UTC range `[from, to)`.
+        Requires an active `manager`, `operator`, or `analyst` role.
+      parameters:
+        - name: decision
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/Decision'
+        - name: from
+          in: query
+          required: false
+          description: Inclusive lower bound, ISO 8601 with explicit timezone (normalized to UTC).
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: Exclusive upper bound, ISO 8601 with explicit timezone (normalized to UTC).
+          schema:
+            type: string
+            format: date-time
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: A page of decision events.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecisionEventPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /risk-rules:
+    get:
+      tags: [Risk Rules]
+      operationId: risk_rules_list
+      summary: List stored risk rules
+      description: Includes disabled and future rules. Requires the `manager` group; it does not evaluate rules.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: A page of rules, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiskRulePage'
+              example:
+                items:
+                  - id: 0192f5a0-1111-7000-8000-000000000001
+                    name: Max single transfer
+                    type: AMOUNT_LIMIT
+                    parameters:
+                      max_amount: 50000000
+                    enabled: true
+                    effective_at: '2026-10-01T00:00:00Z'
+                    revision: 1
+                    created_at: '2026-10-01T00:00:00Z'
+                    updated_at: '2026-10-01T00:00:00Z'
+                next_cursor: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Risk Rules]
+      operationId: createRiskRule
+      security:
+        - bearerAuth: []
+      summary: Create a risk rule
+      description: Reusing an Idempotency-Key with a different body returns 409 with code `IDEMPOTENCY_KEY_REUSED`. Requires the `manager` group.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RiskRuleInput'
+      responses:
+        '201':
+          description: Rule created with revision 1.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiskRule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /risk-rules/{rule_id}:
+    patch:
+      tags: [Risk Rules]
+      operationId: updateRiskRule
+      security:
+        - bearerAuth: []
+      summary: Change a rule with optimistic revision control
+      description: A stale `expected_revision` is rejected with 409 `CONFLICT`. Requires the `manager` group.
+      parameters:
+        - name: rule_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RiskRulePatch'
+      responses:
+        '200':
+          description: Updated rule with an incremented revision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiskRule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /risk-rules/{rule_id}/audit:
+    get:
+      tags: [Risk Rules]
+      operationId: listRiskRuleAudit
+      summary: Revision history of a rule
+      description: Requires the `manager` group.
+      parameters:
+        - name: rule_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: A page of rule revisions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuleRevisionPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /blocked-identifiers:
+    get:
+      tags: [Blocked Identifiers]
+      operationId: listBlockedIdentifiers
+      summary: List blocked identifiers
+      description: Requires the `manager` group.
+      parameters:
+        - name: active
+          in: query
+          required: false
+          description: Filter by active flag.
+          schema:
+            type: boolean
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: A page of blocked identifiers.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlockedIdentifierPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Blocked Identifiers]
+      operationId: createBlockedIdentifier
+      security:
+        - bearerAuth: []
+      summary: Block an IBAN
+      description: Only one active record may exist per identifier; a second one returns 409 `CONFLICT`. Requires the `manager` group.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BlockedIdentifierInput'
+      responses:
+        '201':
+          description: Blocked identifier created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlockedIdentifier'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /blocked-identifiers/{id}:
+    delete:
+      tags: [Blocked Identifiers]
+      operationId: deactivateBlockedIdentifier
+      security:
+        - bearerAuth: []
+      summary: Deactivate a blocked identifier (soft delete, audit is kept)
+      description: Requires the `manager` group.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '204':
+          description: Deactivated.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /manual-review-queue:
+    get:
+      tags: [Manual Review]
+      operationId: listManualReviewQueue
+      summary: List transactions waiting for a human decision
+      description: Requires the `operator` group.
+      parameters:
+        - name: state
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ReviewState'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: A page of queue items.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewItemPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /manual-review-queue/{item_id}/claim:
+    post:
+      tags: [Manual Review]
+      operationId: claimReviewItem
+      security:
+        - bearerAuth: []
+      summary: Claim a queue item atomically
+      description: Only one operator can claim an item; a second claim returns 409 `CONFLICT`. Requires the `operator` group.
+      parameters:
+        - name: item_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The item is now claimed by the caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /manual-review-queue/{item_id}/decision:
+    post:
+      tags: [Manual Review]
+      operationId: decideReviewItem
+      security:
+        - bearerAuth: []
+      summary: Final human decision on a claimed item
+      description: |
+        Only the operator who claimed the item may decide; a non-empty reason is mandatory.
+        Appends a `MANUAL_DECISION` event to decision history and schedules outbound delivery
+        to S3-PAY. Requires the `operator` group.
+      parameters:
+        - name: item_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewDecisionInput'
+      responses:
+        '200':
+          description: The item is DECIDED and an event was appended to the history.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /risk-statistics:
+    get:
+      tags: [Statistics]
+      operationId: getRiskStatistics
+      summary: Decision counts for a time range and the current queue size
+      description: |
+        Counts the initial automatic decision of every assessment with `start <= evaluated_at < end`
+        (half-open range, UTC). A later human decision is not counted again. `queue_size_now` is a
+        snapshot of open review items at request time, not a figure for the range.
+        `start == end` is a valid empty range and returns zeros; `start > end` is rejected.
+        Requires the `manager` group.
+      parameters:
+        - name: start
+          in: query
+          required: true
+          description: Range start, inclusive, ISO 8601 in UTC.
+          schema:
+            type: string
+            format: date-time
+          example: '2026-10-24T00:00:00Z'
+        - name: end
+          in: query
+          required: true
+          description: Range end, exclusive, ISO 8601 in UTC.
+          schema:
+            type: string
+            format: date-time
+          example: '2026-10-25T00:00:00Z'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Zero-filled counts per decision type and the queue snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiskStatistics'
+              example:
+                start: '2026-10-24T00:00:00Z'
+                end: '2026-10-25T00:00:00Z'
+                decisions:
+                  APPROVE: 120
+                  REVIEW: 7
+                  REJECT: 3
+                queue_size_now: 4
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /deliveries:
+    get:
+      tags: [Deliveries]
+      operationId: listDeliveries
+      summary: Delivery status of decisions sent to S3-PAY
+      description: Lists outbound decision delivery records ordered newest first. Requires the `manager` or `operator` group.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/DeliveryStatus'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: A page of deliveries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /deliveries/{delivery_id}/retry:
+    post:
+      tags: [Deliveries]
+      operationId: retryDelivery
+      security:
+        - bearerAuth: []
+      summary: Retry a failed delivery manually
+      description: Re-queues a `FAILED` delivery for dispatch to S3-PAY. Already `DELIVERED` items return 409 `CONFLICT`.
+      parameters:
+        - name: delivery_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '202':
+          description: Retry accepted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Delivery'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /health:
+    servers:
+      - url: http://localhost:8084
+    get:
+      tags: [Operations]
+      operationId: health_retrieve
+      summary: Liveness probe
+      description: Reports that the process is running. It does not check dependencies.
+      security: []
+      responses:
+        '200':
+          description: The process is up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: UP
+                service: s4-rsk
+        4XX:
+          $ref: '#/components/responses/BadRequest'
+  /ready:
+    servers:
+      - url: http://localhost:8084
+    get:
+      tags: [Operations]
+      operationId: ready_retrieve
+      summary: Readiness probe
+      description: Reports whether dependencies (PostgreSQL) are reachable.
+      security: []
+      responses:
+        '200':
+          description: The service and its database are ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ready'
+              example:
+                status: READY
+                service: s4-rsk
+                database: CONNECTED
+        4XX:
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  headers:
+    XCorrelationId:
+      description: Trace identifier of this response, also present in the logs.
+      required: true
+      schema:
+        type: string
+  parameters:
+    CorrelationId:
+      name: X-Correlation-ID
+      in: header
+      required: false
+      description: Optional trace identifier; generated when absent and propagated to later calls.
+      schema:
+        type: string
+        maxLength: 64
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Repeating a request with the same key and body returns the original response.
+      schema:
+        type: string
+        format: uuid
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Page size (maximum 200).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Opaque cursor copied from `next_cursor` of the previous page.
+      schema:
+        type: string
+  responses:
+    BadRequest:
+      description: Invalid or incomplete input (`VALIDATION_ERROR`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://errors.labbank.example/validation-error
+            title: Invalid or incomplete input
+            status: 400
+            code: VALIDATION_ERROR
+            detail: start must not be later than end.
+            correlation_id: 7f3c1e52-5a0b-4a4f-9c1e-0d2b6a9f1c33
+    Unauthorized:
+      description: The access token is missing, invalid or expired.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://errors.labbank.example/unauthorized
+            title: Authentication required or failed
+            status: 401
+            code: UNAUTHORIZED
+            detail: Authentication credentials were not provided.
+            correlation_id: 7f3c1e52-5a0b-4a4f-9c1e-0d2b6a9f1c33
+    Forbidden:
+      description: The authenticated caller lacks the required role (`FORBIDDEN`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://errors.labbank.example/forbidden
+            title: Access to resource is forbidden
+            status: 403
+            code: FORBIDDEN
+            detail: The manager role is required.
+            correlation_id: 7f3c1e52-5a0b-4a4f-9c1e-0d2b6a9f1c33
+    NotFound:
+      description: The resource does not exist (`NOT_FOUND`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://errors.labbank.example/not-found
+            title: Resource not found
+            status: 404
+            code: NOT_FOUND
+            detail: The requested resource was not found.
+            correlation_id: 7f3c1e52-5a0b-4a4f-9c1e-0d2b6a9f1c33
+    Conflict:
+      description: Conflict with the current state (`CONFLICT`) or key reuse (`IDEMPOTENCY_KEY_REUSED`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://errors.labbank.example/conflict
+            title: Resource conflict
+            status: 409
+            code: CONFLICT
+            detail: An active blocked identifier already exists.
+            correlation_id: 7f3c1e52-5a0b-4a4f-9c1e-0d2b6a9f1c33
+    ServiceUnavailable:
+      description: A dependency such as the database is unavailable (`SERVICE_UNAVAILABLE`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://errors.labbank.example/service-unavailable
+            title: Dependency unavailable
+            status: 503
+            code: SERVICE_UNAVAILABLE
+            detail: Database connection check failed.
+            correlation_id: 7f3c1e52-5a0b-4a4f-9c1e-0d2b6a9f1c33
+  schemas:
+    DecisionExplanation:
+      type: object
+      required: [code, message, rule_id, rule_revision]
+      properties:
+        code: {type: string}
+        message: {type: string}
+        rule_id: {type: [string, 'null'], format: uuid}
+        rule_revision: {type: [integer, 'null']}
+    Problem:
+      type: object
+      description: |
+        RFC 9457 error body. Base codes: VALIDATION_ERROR (400), UNAUTHORIZED (401/403), FORBIDDEN (403),
+        NOT_FOUND (404), CONFLICT (409), IDEMPOTENCY_KEY_REUSED (409), SERVICE_UNAVAILABLE (503),
+        UPSTREAM_TIMEOUT (504).
+      required: [type, title, status, code, detail, correlation_id]
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        code:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+        detail:
+          type: string
+        correlation_id:
+          type: string
+    Decision:
+      type: string
+      enum: [APPROVE, REVIEW, REJECT]
+    TransferType:
+      type: string
+      enum: [INTERNAL, EXTERNAL]
+    Iban:
+      type: string
+      description: Iranian IBAN, `IR` followed by 24 digits.
+      pattern: '^IR[0-9]{24}$'
+      minLength: 26
+      maxLength: 26
+    RiskAssessmentRequest:
+      type: object
+      unevaluatedProperties: true
+      required: [ transaction_id, transfer_type, source_account_id, amount, currency, occurred_at ]
+      properties:
+        transaction_id:
+          type: string
+          format: uuid
+          description: Transfer identifier generated by S3-PAY.
+        transfer_type:
+          $ref: '#/components/schemas/TransferType'
+        source_account_id:
+          type: string
+          format: uuid
+          description: Ledger account identifier of the sender, shared with S1 and S2.
+        destination_account_id:
+          type: [ string, 'null' ]
+          format: uuid
+          description: Required when `transfer_type` is `INTERNAL` (must differ from `source_account_id`). Must be null or omitted when `transfer_type` is `EXTERNAL`.
+        destination_iban:
+          oneOf:
+            - $ref: '#/components/schemas/Iban'
+            - type: 'null'
+          description: Required when `transfer_type` is `EXTERNAL` (IR + 24 ASCII digits). Must be null or omitted when `transfer_type` is `INTERNAL`.
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+          description: Amount in IRR, strictly positive integer.
+        currency:
+          type: string
+          enum: [ IRR ]
+        occurred_at:
+          type: string
+          format: date-time
+          description: When the transfer happened in S3-PAY; explicit timezone required, normalized to UTC.
+      allOf:
+        - if:
+            unevaluatedProperties: true
+            properties:
+              transfer_type:
+                const: INTERNAL
+            required: [ transfer_type ]
+          then:
+            unevaluatedProperties: true
+            required: [ destination_account_id ]
+            properties:
+              destination_account_id:
+                type: string
+                format: uuid
+              destination_iban:
+                type: 'null'
+        - if:
+            unevaluatedProperties: true
+            properties:
+              transfer_type:
+                const: EXTERNAL
+            required: [ transfer_type ]
+          then:
+            unevaluatedProperties: true
+            required: [ destination_iban ]
+            properties:
+              destination_iban:
+                $ref: '#/components/schemas/Iban'
+              destination_account_id:
+                type: 'null'
+    DecisionReason:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable reason, e.g. NO_RULE_MATCHED.
+        message:
+          type: string
+        rule_id:
+          type: string
+          format: uuid
+        rule_revision:
+          type: integer
+          minimum: 1
+        rule_snapshot:
+          type: object
+          additionalProperties: true
+    RiskAssessment:
+      type: object
+      required: [decision_id, transaction_id, decision, evaluated_at, reasons]
+      properties:
+        decision_id:
+          type: string
+          format: uuid
+        transaction_id:
+          type: string
+          format: uuid
+        decision:
+          $ref: '#/components/schemas/Decision'
+        evaluated_at:
+          type: string
+          format: date-time
+        reasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/DecisionReason'
+    RiskAssessmentDetail:
+      allOf:
+        - $ref: '#/components/schemas/RiskAssessment'
+        - type: object
+          required:
+            - transfer_type
+            - source_account_id
+            - destination_account_id
+            - destination_iban
+            - amount
+            - currency
+            - occurred_at
+          properties:
+            transfer_type:
+              $ref: '#/components/schemas/TransferType'
+            source_account_id:
+              type: string
+              format: uuid
+            destination_account_id:
+              type: [string, 'null']
+              format: uuid
+            destination_iban:
+              oneOf:
+                - $ref: '#/components/schemas/Iban'
+                - type: 'null'
+            amount:
+              type: integer
+              format: int64
+            currency:
+              type: string
+              enum: [IRR]
+            occurred_at:
+              type: string
+              format: date-time
+    DecisionEvent:
+      type: object
+      required: [event_id, decision_id, transaction_id, event_type, decision, actor, reason_code, created_at]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        decision_id:
+          type: string
+          format: uuid
+        transaction_id:
+          type: string
+          format: uuid
+        event_type:
+          type: string
+          enum: [INITIAL_EVALUATION, MANUAL_DECISION]
+        decision:
+          $ref: '#/components/schemas/Decision'
+        actor:
+          type: string
+          description: SYSTEM for the automatic evaluation, otherwise the operator identifier.
+        reason_code:
+          type: string
+        reason_message:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    DecisionEventPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DecisionEvent'
+        next_cursor:
+          type: [string, 'null']
+    RiskRuleInput:
+      type: object
+      additionalProperties: false
+      description: |
+        For `AMOUNT_LIMIT`, `parameters` accepts `max_amount` (positive int64 IRR), optional
+        `max_daily_amount` (positive int64 IRR), optional `max_daily_count` (positive integer),
+        and optional `decision` (`REJECT` or `REVIEW`, default `REJECT`).
+        For `BLOCKLIST`, `parameters` may be `{}` (evaluating active `/blocked-identifiers` entries)
+        or include `blocked_ibans`, `blocked_account_ids`, or `blocked_targets`.
+      required: [name, type, parameters]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        type:
+          type: string
+          enum: [AMOUNT_LIMIT, BLOCKLIST]
+        parameters:
+          type: object
+          additionalProperties: true
+        enabled:
+          type: boolean
+          default: false
+        effective_at:
+          type: string
+          format: date-time
+    RiskRulePatch:
+      type: object
+      additionalProperties: false
+      description: |
+        Updates mutable rule fields using optimistic concurrency (`expected_revision`).
+        Parameter keys match `RiskRuleInput`.
+      required: [expected_revision]
+      properties:
+        expected_revision:
+          type: integer
+          minimum: 1
+          description: Revision the client last saw; a mismatch returns 409.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        parameters:
+          type: object
+          additionalProperties: true
+        enabled:
+          type: boolean
+        effective_at:
+          type: string
+          format: date-time
+    RiskRule:
+      type: object
+      required: [id, name, type, parameters, enabled, effective_at, revision, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        type:
+          type: string
+          enum: [AMOUNT_LIMIT, BLOCKLIST]
+        parameters:
+          type: object
+          additionalProperties: true
+        enabled:
+          type: boolean
+        effective_at:
+          type: string
+          format: date-time
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    RiskRulePage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiskRule'
+        next_cursor:
+          type: [string, 'null']
+    RuleRevision:
+      type: object
+      required: [revision, actor, changed_at, before, after]
+      properties:
+        revision: {type: integer, minimum: 1}
+        actor: {type: string, description: Authenticated user ID}
+        changed_at: {type: string, format: date-time}
+        before: {type: [object, 'null'], additionalProperties: true}
+        after: {type: object, additionalProperties: true}
+    RuleRevisionPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleRevision'
+        next_cursor: {type: [string, 'null']}
+    BlockedIdentifierInput:
+      type: object
+      required: [kind, value, reason]
+      properties:
+        kind:
+          type: string
+          enum: [IBAN]
+        value:
+          $ref: '#/components/schemas/Iban'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 255
+    BlockedIdentifier:
+      type: object
+      required: [id, kind, value, reason, active, created_by, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [IBAN]
+        value:
+          $ref: '#/components/schemas/Iban'
+        reason:
+          type: string
+        active:
+          type: boolean
+        created_by:
+          type: string
+          description: Identity of the authenticated user, never taken from the request body.
+        created_at:
+          type: string
+          format: date-time
+        deactivated_at:
+          type: [string, 'null']
+          format: date-time
+    BlockedIdentifierPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BlockedIdentifier'
+        next_cursor:
+          type: [string, 'null']
+    ReviewState:
+      type: string
+      enum: [OPEN, CLAIMED, DECIDED]
+    ReviewItem:
+      type: object
+      required: [item_id, decision_id, transaction_id, state, created_at]
+      properties:
+        item_id:
+          type: string
+          format: uuid
+        decision_id:
+          type: string
+          format: uuid
+        transaction_id:
+          type: string
+          format: uuid
+        state:
+          $ref: '#/components/schemas/ReviewState'
+        claimed_by:
+          type: [string, 'null']
+        created_at:
+          type: string
+          format: date-time
+    ReviewItemPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewItem'
+        next_cursor:
+          type: [string, 'null']
+    ReviewDecisionInput:
+      type: object
+      required: [decision, reason]
+      properties:
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 255
+    RiskStatistics:
+      type: object
+      required: [start, end, decisions, queue_size_now]
+      properties:
+        start:
+          type: string
+          format: date-time
+        end:
+          type: string
+          format: date-time
+        decisions:
+          type: object
+          required: [APPROVE, REVIEW, REJECT]
+          properties:
+            APPROVE:
+              type: integer
+              minimum: 0
+            REVIEW:
+              type: integer
+              minimum: 0
+            REJECT:
+              type: integer
+              minimum: 0
+        queue_size_now:
+          type: integer
+          minimum: 0
+          description: Open review items right now (snapshot, not a count for the range).
+    DeliveryStatus:
+      type: string
+      enum: [PENDING, DELIVERED, FAILED]
+    Delivery:
+      type: object
+      required: [delivery_id, decision_id, transaction_id, status, attempts, created_at]
+      properties:
+        delivery_id:
+          type: string
+          format: uuid
+        decision_id:
+          type: string
+          format: uuid
+        transaction_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/DeliveryStatus'
+        attempts:
+          type: integer
+          minimum: 0
+        last_error:
+          type: [string, 'null']
+        created_at:
+          type: string
+          format: date-time
+    DeliveryPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Delivery'
+        next_cursor:
+          type: [string, 'null']
+    Health:
+      type: object
+      required: [status, service]
+      properties:
+        status:
+          type: string
+          enum: [UP]
+        service:
+          type: string
+    Ready:
+      type: object
+      required: [status, service, database]
+      properties:
+        status:
+          type: string
+          enum: [READY]
+        service:
+          type: string
+        database:
+          type: string
+          enum: [CONNECTED]

@@ -36,6 +36,34 @@ public class S1TransferAccountCheckService {
                 result.source().limit().amount(), result.source().limit().currency());
     }
 
+    /**
+     * External IBAN transfers may target another bank, so S1's contract can
+     * legitimately return destination.found=false. The source must still be
+     * active and the amount must remain within its configured limit. If S1
+     * recognizes the destination as a LabBank account, it must be active.
+     */
+    public CheckedAccounts checkExternal(String sourceSheba, String destinationSheba,
+                                         String customerBearerToken, long amount,
+                                         String correlationId) {
+        if (amount <= 0) throw new IllegalArgumentException("Transfer amount must be positive");
+        S1AccountClient.TransferCheckResponse result = s1AccountClient.checkTransferAccounts(
+                sourceSheba, destinationSheba, customerBearerToken, correlationId);
+
+        if (!result.source().active()) {
+            throw new TransferNotAllowedException("Source account is not active");
+        }
+        if (amount > result.source().limit().amount()) {
+            throw new TransferNotAllowedException("Transfer amount exceeds source account limit");
+        }
+        if (result.destination().found() && !Boolean.TRUE.equals(result.destination().active())) {
+            throw new TransferNotAllowedException("Destination account is not active");
+        }
+        UUID destinationId = result.destination().found()
+                ? result.destination().account_id() : null;
+        return new CheckedAccounts(result.source().account_id(), destinationId,
+                result.source().limit().amount(), result.source().limit().currency());
+    }
+
     public record CheckedAccounts(UUID sourceAccountId, UUID destinationAccountId,
                                   long sourceTransferLimit, String currency) { }
 

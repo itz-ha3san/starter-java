@@ -31,6 +31,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferStatus;
 import edu.softwarelab.starter.service.TransferService;
+import edu.softwarelab.starter.integration.s4.S4CallbackJwtVerifier;
 
 @WebMvcTest(controllers = TransferController.class)
 @AutoConfigureMockMvc(addFilters = false)
@@ -42,23 +43,29 @@ class TransferControllerMvcTest {
     @MockitoBean
     private TransferService transferService;
 
+    @MockitoBean
+    private S4CallbackJwtVerifier callbackJwtVerifier;
+
     private static final UUID TRANSFER_ID = UUID.fromString("0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11");
     private static final UUID CORRELATION_ID = UUID.fromString("0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c21");
 
     @Test
     void createTransferReturns201LocationAndSnakeCaseBody() throws Exception {
         Transfer transfer = sampleTransfer();
-        when(transferService.createTransfer(any(), eq("idem-001"), eq(CORRELATION_ID)))
+        when(transferService.createTransfer(any(), eq("idem-001"), eq(CORRELATION_ID), eq("customer-token")))
                 .thenReturn(transfer);
 
         mockMvc.perform(post("/api/v1/transfers")
                         .header("Idempotency-Key", "idem-001")
                         .header("X-Correlation-ID", CORRELATION_ID.toString())
+                        .header("Authorization", "Bearer customer-token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
                                   "source_account_number": "1234567890",
                                   "dest_account_number": "0987654321",
+                                  "source_sheba": "IR120990000000000000000001",
+                                  "destination_sheba": "IR330990000000000000000002",
                                   "amount": 250000,
                                   "currency": "IRR",
                                   "description": "test transfer"
@@ -76,9 +83,23 @@ class TransferControllerMvcTest {
 
         verify(transferService).createTransfer(
                 new TransferService.CreateTransferRequest(
-                        "1234567890", "0987654321", null, 250000L, "IRR", "test transfer"),
+                        "1234567890", "0987654321", null, 250000L, "IRR", "test transfer",
+                        "IR120990000000000000000001", "IR330990000000000000000002"),
                 "idem-001",
-                CORRELATION_ID);
+                CORRELATION_ID,
+                "customer-token");
+    }
+
+    @Test
+    void createTransferRejectsMissingCustomerTokenAsUnauthorized() throws Exception {
+        mockMvc.perform(post("/api/v1/transfers")
+                        .header("Idempotency-Key", "missing-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validInternalTransferJson()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+        verify(transferService, never()).createTransfer(any(), anyString(), any(), anyString());
     }
 
     @Test
@@ -112,6 +133,7 @@ class TransferControllerMvcTest {
     void createTransferRejectsMalformedCorrelationId() throws Exception {
         mockMvc.perform(post("/api/v1/transfers")
                         .header("Idempotency-Key", "idem-003")
+                        .header("Authorization", "Bearer customer-token")
                         .header("X-Correlation-ID", "not-a-uuid")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validInternalTransferJson()))
@@ -236,7 +258,7 @@ class TransferControllerMvcTest {
         }
 
         // Invalid HTTP requests must never enter orchestration, reservation, or persistence.
-        verify(transferService, never()).createTransfer(any(), anyString(), any());
+        verify(transferService, never()).createTransfer(any(), anyString(), any(), anyString());
     }
 
     private static String validInternalTransferJson() {
@@ -244,6 +266,8 @@ class TransferControllerMvcTest {
                 {
                   "source_account_number": "1234567890",
                   "dest_account_number": "0987654321",
+                  "source_sheba": "IR120990000000000000000001",
+                  "destination_sheba": "IR330990000000000000000002",
                   "amount": 250000,
                   "currency": "IRR"
                 }

@@ -39,7 +39,8 @@ public class TransferRepository {
                    source_account_id, dest_account_id, amount, currency, status,
                    is_internal, description, idempotency_key, correlation_id,
                    risk_decision, risk_score, external_reference,
-                   request_hash, created_at, updated_at, version
+                   request_hash, created_at, updated_at, version,
+                   owner_id, risk_decision_id, review_reason, review_deadline_at, failure_reason
               FROM transfers
              WHERE id = ?
             """;
@@ -50,7 +51,8 @@ public class TransferRepository {
                    source_account_id, dest_account_id, amount, currency, status,
                    is_internal, description, idempotency_key, correlation_id,
                    risk_decision, risk_score, external_reference,
-                   request_hash, created_at, updated_at, version
+                   request_hash, created_at, updated_at, version,
+                   owner_id, risk_decision_id, review_reason, review_deadline_at, failure_reason
               FROM transfers
              WHERE idempotency_key = ?
             """;
@@ -61,8 +63,9 @@ public class TransferRepository {
                 id, source_account_number, dest_account_number, dest_iban,
                 source_account_id, dest_account_id, amount, currency, status,
                 is_internal, description, idempotency_key, correlation_id,
-                risk_decision, risk_score, external_reference, request_hash, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                risk_decision, risk_score, external_reference, request_hash, created_at, updated_at,
+                owner_id, risk_decision_id, review_reason, review_deadline_at, failure_reason
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (idempotency_key) DO NOTHING
             """;
 
@@ -79,6 +82,16 @@ public class TransferRepository {
             """
             UPDATE transfers
                SET risk_decision = ?, risk_score = ?, status = ?, updated_at = now()
+             WHERE id = ?
+               AND status = 'RISK_CHECKING'
+               AND version = ?
+            """;
+
+    private static final String SQL_UPDATE_INITIAL_RISK =
+            """
+            UPDATE transfers
+               SET risk_decision = ?, risk_decision_id = ?, status = ?,
+                   review_reason = ?, review_deadline_at = ?, failure_reason = NULL
              WHERE id = ?
                AND status = 'RISK_CHECKING'
                AND version = ?
@@ -131,6 +144,13 @@ public class TransferRepository {
 
     public Optional<Transfer> findById(UUID id) {
         return jdbc.query(SQL_FIND_BY_ID, TRANSFER_ROW_MAPPER, id).stream().findFirst();
+    }
+
+    /** Locks the transfer row while a human decision is validated and applied. */
+    @Transactional
+    public Optional<Transfer> findByIdForUpdate(UUID id) {
+        return jdbc.query(SQL_FIND_BY_ID + " FOR UPDATE", TRANSFER_ROW_MAPPER, id)
+                .stream().findFirst();
     }
 
     public Optional<Transfer> findByIdempotencyKey(String idempotencyKey) {
@@ -190,7 +210,12 @@ public class TransferRepository {
                 t.externalReference(),
                 t.requestHash(),
                 t.createdAt(),
-                t.updatedAt()
+                t.updatedAt(),
+                t.ownerId(),
+                t.riskDecisionId(),
+                t.reviewReason(),
+                t.reviewDeadlineAt(),
+                t.failureReason()
         );
         return findByIdempotencyKey(t.idempotencyKey()).orElseThrow(
                 () -> new IllegalStateException("Transfer insert completed but row could not be reloaded"));
@@ -219,6 +244,21 @@ public class TransferRepository {
         );
         log.debug("updateRiskAndStatus id={} decision={} score={} status={} rows={}",
                 id, riskDecision, riskScore, newStatus, rows);
+        return rows > 0;
+    }
+
+    @Transactional
+    public boolean updateInitialRiskAssessment(UUID id,
+                                               UUID decisionId,
+                                               String decision,
+                                               TransferStatus newStatus,
+                                               String reviewReason,
+                                               OffsetDateTime reviewDeadlineAt,
+                                               long expectedVersion) {
+        int rows = jdbc.update(SQL_UPDATE_INITIAL_RISK, decision, decisionId, newStatus.name(),
+                reviewReason, reviewDeadlineAt, id, expectedVersion);
+        log.debug("updateInitialRiskAssessment id={} decision={} decisionId={} status={} rows={}",
+                id, decision, decisionId, newStatus, rows);
         return rows > 0;
     }
 
@@ -269,6 +309,56 @@ public class TransferRepository {
                     "Kafka message_id was reused for a different transfer: " + messageId);
         }
         return false;
+    }
+
+    /**
+     * Serialize at-least-once deliveries globally by delivery_id, including the
+     * malformed case where a caller reuses one delivery_id across transfers.
+     * The lock is transaction-scoped and held until the callback transaction
+     * commits or rolls back.
+     */
+    @Transactional
+    public void lockReviewDelivery(UUID deliveryId) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+                (rs, rowNum) -> null,
+                "s4-review-delivery:" + deliveryId);
+    }
+
+    public Optional<ReviewDecisionRecord> findReviewDecisionByDeliveryId(UUID deliveryId) {
+        return jdbc.query("""
+                SELECT delivery_id, decision_id, transaction_id, decision, evaluated_at,
+                       reasons::text, payload_hash, application_status, received_at
+                  FROM review_decisions
+                 WHERE delivery_id = ?
+                """, TransferRepository::mapReviewDecisionRow, deliveryId).stream().findFirst();
+    }
+
+    public Optional<ReviewDecisionRecord> findReviewDecisionByDecisionId(UUID decisionId) {
+        return jdbc.query("""
+                SELECT delivery_id, decision_id, transaction_id, decision, evaluated_at,
+                       reasons::text, payload_hash, application_status, received_at
+                  FROM review_decisions
+                 WHERE decision_id = ?
+                 ORDER BY CASE application_status
+                              WHEN 'APPLIED' THEN 0
+                              WHEN 'LATE' THEN 1
+                              ELSE 2
+                          END, received_at ASC
+                 LIMIT 1
+                """, TransferRepository::mapReviewDecisionRow, decisionId).stream().findFirst();
+    }
+
+    @Transactional
+    public void saveReviewDecision(ReviewDecisionRecord record) {
+        jdbc.update("""
+                INSERT INTO review_decisions
+                    (delivery_id, decision_id, transaction_id, decision, evaluated_at,
+                     reasons, payload_hash, application_status)
+                VALUES (?, ?, ?, ?, ?, ?::jsonb, ?, ?)
+                """,
+                record.deliveryId(), record.decisionId(), record.transactionId(),
+                record.decision(), record.evaluatedAt(), record.reasonsJson(),
+                record.payloadHash(), record.applicationStatus());
     }
 
     @Transactional
@@ -328,7 +418,26 @@ public class TransferRepository {
                 rs.getString("external_reference"),
                 toOffsetDateTime(rs, "created_at"),
                 toOffsetDateTime(rs, "updated_at"),
-                rs.getLong("version")
+                rs.getLong("version"),
+                rs.getObject("owner_id", UUID.class),
+                rs.getObject("risk_decision_id", UUID.class),
+                rs.getString("review_reason"),
+                toOffsetDateTime(rs, "review_deadline_at"),
+                rs.getString("failure_reason")
+        );
+    }
+
+    private static ReviewDecisionRecord mapReviewDecisionRow(ResultSet rs, int rowNum) throws SQLException {
+        return new ReviewDecisionRecord(
+                rs.getObject("delivery_id", UUID.class),
+                rs.getObject("decision_id", UUID.class),
+                rs.getObject("transaction_id", UUID.class),
+                rs.getString("decision"),
+                toOffsetDateTime(rs, "evaluated_at"),
+                rs.getString("reasons"),
+                rs.getString("payload_hash"),
+                rs.getString("application_status"),
+                toOffsetDateTime(rs, "received_at")
         );
     }
 

@@ -3,10 +3,12 @@ info:
   title: Proposed LabBank S4 → S3 human-review decision event
   version: 0.1.0-proposal
   description: >-
-    PROPOSAL ONLY — NOT AN APPROVED INTER-SERVICE CONTRACT. This document
-    captures the proposed final human-review decision event for discussion
-    under KAN-25. S4 approval is required before implementation or production
-    use. Open decisions include topic ownership, review_id lifecycle,
+    SUPERSEDED PROPOSAL — NOT THE ACTIVE CONTRACT. S4-RSK has provided
+    First-Contract OpenAPI 1.1.0 defining US-07 as an outbound HTTP delivery to
+    S3-PAY. The active consumer contract is openapi/neighbors/s3_pay.yaml and
+    the S4 REST exception is documented in docs/adr/ADR-0003-s4-rest-first-contract.md.
+    This Kafka proposal is retained only for traceability. Do not implement or
+    enable this topic unless S4 and S3 explicitly replace the HTTP First-Contract. Open decisions include topic ownership, review_id lifecycle,
     UNKNOWN/timeout semantics, deadline handling, authentication, signature
     headers and conflicting-decision policy.
 

@@ -19,14 +19,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TransferStatusTest {
 
     /**
-     * The S3 saga defines exactly 10 lifecycle states. Adding or removing a
+     * The S3 saga defines exactly 12 lifecycle states. Adding or removing a
      * state is a contract change — fail loudly here if the count drifts.
      */
     @Test
-    void transferStatusHasExactlyTenValues() {
+    void transferStatusHasExactlyTwelveValues() {
         TransferStatus[] values = TransferStatus.values();
-        assertEquals(10, values.length,
-                "TransferStatus must define exactly 10 lifecycle states");
+        assertEquals(12, values.length,
+                "TransferStatus must define exactly 12 lifecycle states");
     }
 
     /**
@@ -39,11 +39,13 @@ class TransferStatusTest {
         Set<TransferStatus> expected = EnumSet.of(
                 TransferStatus.PENDING,
                 TransferStatus.RISK_CHECKING,
+                TransferStatus.RISK_APPROVED,
                 TransferStatus.RISK_REJECTED,
                 TransferStatus.RISK_MANUAL_REVIEW,
                 TransferStatus.HOLDING,
                 TransferStatus.HOLD_FAILED,
                 TransferStatus.EXECUTING,
+                TransferStatus.COMPENSATING,
                 TransferStatus.SETTLED,
                 TransferStatus.FAILED,
                 TransferStatus.REVERSED
@@ -84,14 +86,14 @@ class TransferStatusTest {
     }
 
     /**
-     * The {@code transfer_events} append-only log discriminates on 11 event
+     * The {@code transfer_events} append-only log discriminates on 15 event
      * types. Drift here would break the event-sourcing replay contract.
      */
     @Test
-    void transferEventTypeHasExactlyElevenValues() {
+    void transferEventTypeHasExactlyFifteenValues() {
         TransferEventType[] values = TransferEventType.values();
-        assertEquals(11, values.length,
-                "TransferEventType must define exactly 11 event types");
+        assertEquals(15, values.length,
+                "TransferEventType must define exactly 15 event types");
     }
 
     @Test
@@ -101,6 +103,10 @@ class TransferStatusTest {
                 TransferEventType.RISK_ASSESSMENT_REQUESTED,
                 TransferEventType.AUTHORIZATION_CHECKED,
                 TransferEventType.RISK_ASSESSED,
+                TransferEventType.RISK_REVIEW_DECISION_RECEIVED,
+                TransferEventType.RISK_REVIEW_DECISION_LATE,
+                TransferEventType.RISK_REVIEW_DECISION_CONFLICT,
+                TransferEventType.COMPENSATION_STUCK,
                 TransferEventType.FUNDS_HELD,
                 TransferEventType.FUNDS_CAPTURED,
                 TransferEventType.FUNDS_RELEASED,

@@ -1,16 +1,17 @@
 package edu.softwarelab.starter.domain;
 
 /**
- * Event types recorded in the {@code transfer_events} append-only log.
- *
- * <p>Each transition of a {@link Transfer} produces exactly one event; the event
- * payload is the JSON snapshot of relevant fields at the time of the transition.
+ * Event types recorded in the append-only transfer audit log.
  */
 public enum TransferEventType {
     CREATED,
     RISK_ASSESSMENT_REQUESTED,
     AUTHORIZATION_CHECKED,
     RISK_ASSESSED,
+    RISK_REVIEW_DECISION_RECEIVED,
+    RISK_REVIEW_DECISION_LATE,
+    RISK_REVIEW_DECISION_CONFLICT,
+    COMPENSATION_STUCK,
     FUNDS_HELD,
     FUNDS_CAPTURED,
     FUNDS_RELEASED,

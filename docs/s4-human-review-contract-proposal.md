@@ -1,3 +1,9 @@
+> **SUPERSEDED BY THE S4-RSK FIRST-CONTRACT (OpenAPI 1.1.0).**
+> The active human-review delivery is HTTP from S4-RSK to S3-PAY as documented
+> in `openapi/neighbors/s3_pay.yaml` and ADR-0003. This historical proposal is
+> retained for traceability only; do not implement its Kafka topic or payload
+> unless both service teams formally replace the HTTP contract.
+
 # قرارداد پیشنهادی بررسی انسانی S4 ↔ S3
 
 - وضعیت: **پیشنهاد برای توافق؛ هنوز قرارداد تأییدشده نیست**

@@ -64,9 +64,23 @@ public class S1AccountClient {
         } catch (RestClientException ex) {
             throw new S1UnavailableException("S1 transfer-check request failed", ex);
         }
-        if (response == null || response.source() == null || response.source().limit() == null
+        if (response == null || response.source() == null
+                || response.source().account_id() == null
+                || response.source().limit() == null
+                || response.source().limit().amount() <= 0
+                || !"IRR".equals(response.source().limit().currency())
                 || response.destination() == null) {
             throw new S1UnavailableException("S1 returned an incomplete transfer-check response");
+        }
+        if (response.destination().found()
+                && (response.destination().account_id() == null
+                    || response.destination().active() == null)) {
+            throw new S1UnavailableException("S1 marked destination found without account identity/state");
+        }
+        if (!response.destination().found()
+                && (response.destination().account_id() != null
+                    || response.destination().active() != null)) {
+            throw new S1UnavailableException("S1 returned inconsistent not-found destination fields");
         }
         return response;
     }

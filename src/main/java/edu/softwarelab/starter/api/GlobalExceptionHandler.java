@@ -23,6 +23,8 @@ import org.springframework.web.context.request.WebRequest;
 import edu.softwarelab.starter.integration.s1.S1AccountClient;
 import edu.softwarelab.starter.integration.s1.S1TransferAccountCheckService;
 import edu.softwarelab.starter.service.TransferService.IdempotencyKeyReusedException;
+import edu.softwarelab.starter.service.S4ManualRiskDecisionService;
+import edu.softwarelab.starter.api.TransferController.CustomerAuthenticationRequiredException;
 
 /** Maps application and upstream exceptions to the public Problem Details contract. */
 @RestControllerAdvice
@@ -75,6 +77,13 @@ public class GlobalExceptionHandler {
                 "The transfer is not allowed for the supplied accounts or amount");
     }
 
+    @ExceptionHandler(CustomerAuthenticationRequiredException.class)
+    public ResponseEntity<ProblemDetail> handleMissingCustomerToken(
+            CustomerAuthenticationRequiredException ex) {
+        return problem(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Authentication required",
+                "A valid S1 customer Bearer token is required");
+    }
+
     @ExceptionHandler(S1AccountClient.S1AuthenticationException.class)
     public ResponseEntity<ProblemDetail> handleS1Authentication(
             S1AccountClient.S1AuthenticationException ex) {
@@ -106,6 +115,14 @@ public class GlobalExceptionHandler {
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
                 "Upstream service unavailable",
                 "A required service is temporarily unavailable");
+    }
+
+    @ExceptionHandler(S4ManualRiskDecisionService.IdempotencyKeyReusedException.class)
+    public ResponseEntity<ProblemDetail> handleS4DeliveryKeyReused(
+            S4ManualRiskDecisionService.IdempotencyKeyReusedException ex) {
+        return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED",
+                "Idempotency key reused",
+                "The delivery id was already used with a different callback payload");
     }
 
     @ExceptionHandler(IdempotencyKeyReusedException.class)

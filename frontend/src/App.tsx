@@ -20,8 +20,11 @@ export default function App() {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
 
+  const [customerToken, setCustomerToken] = useState('')
   const [sourceAccount, setSourceAccount] = useState('001200456789')
+  const [sourceSheba, setSourceSheba] = useState('IR120990000000000000000001')
   const [destAccount, setDestAccount] = useState('001200987654')
+  const [destinationSheba, setDestinationSheba] = useState('IR330990000000000000000002')
   const [destIban, setDestIban] = useState('')
   const [amount, setAmount] = useState('2500000')
   const [isExternal, setIsExternal] = useState(false)
@@ -36,19 +39,34 @@ export default function App() {
     setTransfer(null)
 
     try {
-      const idempotencyKey = `web-${Date.now()}`
+      if (!customerToken.trim()) {
+        throw new Error('An active S1 customer access token is required.')
+      }
+      if (!/^IR[0-9]{24}$/.test(sourceSheba)) {
+        throw new Error('Source Sheba must be IR followed by 24 digits.')
+      }
+      if (isExternal && !/^IR[0-9]{24}$/.test(destIban)) {
+        throw new Error('Destination IBAN must be IR followed by 24 digits.')
+      }
+      if (!isExternal && !/^IR[0-9]{24}$/.test(destinationSheba)) {
+        throw new Error('Destination Sheba must be IR followed by 24 digits.')
+      }
+
+      const idempotencyKey = crypto.randomUUID()
       const correlationId = crypto.randomUUID()
 
       const body: Record<string, unknown> = {
         source_account_number: sourceAccount,
+        source_sheba: sourceSheba,
         amount: Number(amount),
         currency: 'IRR',
       }
 
-      if (isExternal && destIban) {
+      if (isExternal) {
         body.dest_iban = destIban
-      } else if (destAccount) {
+      } else {
         body.dest_account_number = destAccount
+        body.destination_sheba = destinationSheba
       }
 
       const { data, error: apiError } = await api.POST('/transfers', {
@@ -58,6 +76,9 @@ export default function App() {
             'X-Correlation-ID': correlationId,
           },
         },
+        headers: {
+          Authorization: `Bearer ${customerToken.trim()}`,
+        },
         body: body as never,
       })
 
@@ -66,7 +87,7 @@ export default function App() {
         setError(`${problem.code ?? 'ERROR'}: ${problem.title ?? ''} — ${problem.detail ?? ''}`)
       } else if (data) {
         setTransfer(data as unknown as Transfer)
-        setMessage('Transfer created successfully.')
+        setMessage('Transfer created and queued for risk assessment.')
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Request failed')
@@ -113,17 +134,37 @@ export default function App() {
       }}
     >
       <h1>S3 — Payment Orchestration</h1>
-      <p>Frontend connected to <code>openapi/payment.yaml</code> via openapi-fetch.</p>
+      <p>Frontend connected to <code>openapi/Payment.yaml</code> via openapi-fetch.</p>
 
       <hr style={{ margin: '24px 0' }} />
 
       <h2>Create Transfer</h2>
       <div style={{ display: 'grid', gap: 8, marginBottom: 16 }}>
         <label>
+          S1 customer access token:
+          <input
+            type="password"
+            autoComplete="off"
+            value={customerToken}
+            onChange={(e) => setCustomerToken(e.target.value)}
+            placeholder="Paste an active S1 access token"
+            style={{ width: '100%', padding: 6 }}
+          />
+        </label>
+        <label>
           Source account number:
           <input
             value={sourceAccount}
             onChange={(e) => setSourceAccount(e.target.value)}
+            style={{ width: '100%', padding: 6 }}
+          />
+        </label>
+        <label>
+          Source Sheba:
+          <input
+            value={sourceSheba}
+            onChange={(e) => setSourceSheba(e.target.value.toUpperCase())}
+            placeholder="IR + 24 digits"
             style={{ width: '100%', padding: 6 }}
           />
         </label>
@@ -140,25 +181,38 @@ export default function App() {
             Destination IBAN:
             <input
               value={destIban}
-              onChange={(e) => setDestIban(e.target.value)}
+              onChange={(e) => setDestIban(e.target.value.toUpperCase())}
               placeholder="IR430120000000000000000001"
               style={{ width: '100%', padding: 6 }}
             />
           </label>
         ) : (
-          <label>
-            Destination account number:
-            <input
-              value={destAccount}
-              onChange={(e) => setDestAccount(e.target.value)}
-              style={{ width: '100%', padding: 6 }}
-            />
-          </label>
+          <>
+            <label>
+              Destination account number:
+              <input
+                value={destAccount}
+                onChange={(e) => setDestAccount(e.target.value)}
+                style={{ width: '100%', padding: 6 }}
+              />
+            </label>
+            <label>
+              Destination Sheba:
+              <input
+                value={destinationSheba}
+                onChange={(e) => setDestinationSheba(e.target.value.toUpperCase())}
+                placeholder="IR + 24 digits"
+                style={{ width: '100%', padding: 6 }}
+              />
+            </label>
+          </>
         )}
         <label>
           Amount (IRR):
           <input
             type="number"
+            min="1"
+            step="1"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             style={{ width: '100%', padding: 6 }}

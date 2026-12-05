@@ -72,10 +72,6 @@ services:
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s5.command.transfer.external.v3 --partitions 3 --replication-factor 1
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s5.command.transfer.inquire.v3 --partitions 3 --replication-factor 1
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s5.s3.event.operation-result.v3 --partitions 3 --replication-factor 1
-        kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s4.command.risk.assess.v1 --partitions 3 --replication-factor 1
-        kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s4.s3.event.operation-result.v1 --partitions 3 --replication-factor 1
-        # PROPOSAL ONLY: pre-create the proposed human-review topic locally; this does not mean S4 has approved its contract.
-        kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s4.s3.event.review-decision.v1 --partitions 3 --replication-factor 1
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s1.command.authorization.check.v2 --partitions 3 --replication-factor 1
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s1.s3.event.operation-result.v2 --partitions 3 --replication-factor 1
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.funds.hold.v3 --partitions 3 --replication-factor 1
@@ -113,10 +109,19 @@ services:
       S3_AUTH_ENABLED: ${S3_AUTH_ENABLED:-false}
       S3_JWT_SECRET: ${S3_JWT_SECRET:-xx}
       S3_OWNER_CLAIM: ${S3_OWNER_CLAIM:-xx}
-      # Human-review values are placeholders until S4 approves KAN-25.
-      S4_REVIEW_SHARED_SECRET: ${S4_REVIEW_SHARED_SECRET:-xx}
-      S3_REVIEW_TIMEOUT_HOURS: ${S3_REVIEW_TIMEOUT_HOURS:-xx}
-      S3_RISK_ASSESSMENT_TIMEOUT_SECONDS: ${S3_RISK_ASSESSMENT_TIMEOUT_SECONDS:-xx}
+      # S4-RSK First-Contract REST integration. Set URL to http://risk:8084 on labbank-platform.
+      S4_RSK_BASE_URL: ${S4_RSK_BASE_URL:-http://host.docker.internal:8084}
+      S4_RSK_USERNAME: ${S4_RSK_USERNAME:-}
+      S4_RSK_PASSWORD: ${S4_RSK_PASSWORD:-}
+      # S4 -> S3 callback JWT profile is proposed and must be confirmed by S4 before production.
+      S4_CALLBACK_JWT_SECRET: ${S4_CALLBACK_JWT_SECRET:-}
+      S4_CALLBACK_JWT_ISSUER: ${S4_CALLBACK_JWT_ISSUER:-labbank-s4-rsk}
+      S4_CALLBACK_JWT_AUDIENCE: ${S4_CALLBACK_JWT_AUDIENCE:-s3-payment-service}
+      S3_REVIEW_TIMEOUT_HOURS: ${S3_REVIEW_TIMEOUT_HOURS:-24}
+      S3_RISK_ASSESSMENT_TIMEOUT_SECONDS: ${S3_RISK_ASSESSMENT_TIMEOUT_SECONDS:-10}
+      S4_KAFKA_LEGACY_ENABLED: ${S4_KAFKA_LEGACY_ENABLED:-false}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "${APP_PORT:-8083}:8083"
 
