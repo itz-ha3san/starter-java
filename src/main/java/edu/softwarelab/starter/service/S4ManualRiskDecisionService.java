@@ -126,7 +126,7 @@ public class S4ManualRiskDecisionService {
         }
 
         TransferStatus nextStatus = "APPROVE".equals(request.decision())
-                ? TransferStatus.HOLDING
+                ? TransferStatus.RISK_APPROVED
                 : TransferStatus.RISK_REJECTED;
 
         // Persist delivery identity and transfer state in the same DB
