@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,6 +31,8 @@ import edu.softwarelab.starter.messaging.S5ExternalTransferProducer;
 import edu.softwarelab.starter.messaging.MessageEnvelope;
 import edu.softwarelab.starter.messaging.dto.AssessRiskData;
 import edu.softwarelab.starter.messaging.dto.ExecuteExternalTransferData;
+import edu.softwarelab.starter.integration.s1.S1TransferAccountCheckService;
+import edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient;
 
 /**
  * Orchestrates the payment saga for the S3 service.
@@ -57,13 +60,24 @@ public class TransferService {
     private final TransferRepository transferRepository;
     private final OutboxRepository outboxRepository;
     private final ObjectMapper objectMapper;
+    private final S1TransferAccountCheckService s1TransferAccountCheckService;
 
+    /** Backward-compatible constructor for isolated legacy service tests. */
     public TransferService(TransferRepository transferRepository,
                            OutboxRepository outboxRepository,
                            ObjectMapper objectMapper) {
+        this(transferRepository, outboxRepository, objectMapper, null);
+    }
+
+    @Autowired
+    public TransferService(TransferRepository transferRepository,
+                           OutboxRepository outboxRepository,
+                           ObjectMapper objectMapper,
+                           S1TransferAccountCheckService s1TransferAccountCheckService) {
         this.transferRepository = transferRepository;
         this.outboxRepository = outboxRepository;
         this.objectMapper = objectMapper;
+        this.s1TransferAccountCheckService = s1TransferAccountCheckService;
     }
 
     /* -----------------------------------------------------------------
@@ -76,8 +90,17 @@ public class TransferService {
             String destIban,
             long amount,
             String currency,
-            String description
+            String description,
+            String sourceSheba,
+            String destinationSheba
     ) {
+        public CreateTransferRequest(String sourceAccountNumber, String destAccountNumber,
+                                     String destIban, long amount, String currency,
+                                     String description) {
+            this(sourceAccountNumber, destAccountNumber, destIban, amount, currency,
+                    description, null, null);
+        }
+
         public boolean isExternal() {
             return destIban != null && !destIban.isBlank();
         }
@@ -120,10 +143,59 @@ public class TransferService {
      * Transfer is returned untouched (no new events are appended, no new
      * Kafka command is sent).
      */
+    /**
+     * Legacy entry point retained for existing component/unit tests only.
+     * The public controller does not use this method: production requests must
+     * go through the S1-authorized overload below so S3 never fabricates
+     * ledger account identifiers.
+     */
+    @Deprecated(forRemoval = false)
     @Transactional
     public Transfer createTransfer(CreateTransferRequest req,
                                    String idempotencyKey,
                                    UUID correlationId) {
+        return createTransferInternal(req, idempotencyKey, correlationId, null, false);
+    }
+
+    /**
+     * Production entry point. S1 validates the customer's Sheba ownership,
+     * account state and transfer limit before S3 persists the transfer. Real
+     * account UUIDs returned by S1 are sent to S4's REST First-Contract.
+     */
+    @Transactional
+    public Transfer createTransfer(CreateTransferRequest req,
+                                   String idempotencyKey,
+                                   UUID correlationId,
+                                   String customerBearerToken) {
+        validate(req);
+        if (s1TransferAccountCheckService == null) {
+            throw new IllegalStateException("S1 account-check integration is not configured");
+        }
+        if (req.sourceSheba() == null || !req.sourceSheba().matches("^IR[0-9]{24}$")) {
+            throw new IllegalArgumentException("source_sheba must be IR followed by 24 ASCII digits");
+        }
+        String destinationSheba = req.isExternal() ? req.destIban() : req.destinationSheba();
+        if (destinationSheba == null || !destinationSheba.matches("^IR[0-9]{24}$")) {
+            throw new IllegalArgumentException("destination_sheba must be IR followed by 24 ASCII digits");
+        }
+        S1TransferAccountCheckService.CheckedAccounts checked = req.isExternal()
+                ? s1TransferAccountCheckService.checkExternal(
+                        req.sourceSheba(), destinationSheba, customerBearerToken,
+                        req.amount(), correlationId == null ? null : correlationId.toString())
+                : s1TransferAccountCheckService.check(
+                        req.sourceSheba(), destinationSheba, customerBearerToken,
+                        req.amount(), correlationId == null ? null : correlationId.toString());
+        if (!"IRR".equals(checked.currency())) {
+            throw new IllegalStateException("S1 returned an unsupported account currency");
+        }
+        return createTransferInternal(req, idempotencyKey, correlationId, checked, true);
+    }
+
+    private Transfer createTransferInternal(CreateTransferRequest req,
+                                            String idempotencyKey,
+                                            UUID correlationId,
+                                            S1TransferAccountCheckService.CheckedAccounts checkedAccounts,
+                                            boolean useS4RestContract) {
 
         validate(req);
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
@@ -156,8 +228,8 @@ public class TransferService {
                 req.sourceAccountNumber(),
                 isInternal ? req.destAccountNumber() : null,
                 isInternal ? null : req.destIban(),
-                null, // sourceAccountId — resolved by S1 (out of scope)
-                null, // destAccountId   — resolved by S1 (out of scope)
+                checkedAccounts == null ? null : checkedAccounts.sourceAccountId(),
+                checkedAccounts == null ? null : checkedAccounts.destinationAccountId(),
                 req.amount(),
                 req.currency() == null ? "IRR" : req.currency(),
                 TransferStatus.PENDING,
@@ -183,7 +255,16 @@ public class TransferService {
 
         // 3. Persist the S4 command in the transactional outbox. The transfer,
         // CREATED event, state transition, and outbound command commit atomically.
-        MessageEnvelope riskCommand = enqueueAssessRiskCommand(saved);
+        UUID riskMessageId;
+        String riskChannel;
+        if (useS4RestContract) {
+            riskMessageId = enqueueS4RiskAssessment(saved);
+            riskChannel = S4RiskAssessmentClient.OUTBOX_TOPIC;
+        } else {
+            MessageEnvelope riskCommand = enqueueAssessRiskCommand(saved);
+            riskMessageId = riskCommand.getMessageId();
+            riskChannel = S4RiskAssessmentProducer.TOPIC;
+        }
 
         boolean updated = transferRepository.updateStatus(saved.id(), TransferStatus.RISK_CHECKING, saved.version());
         if (!updated) {
@@ -197,9 +278,9 @@ public class TransferService {
                         "transition", "PENDING -> RISK_CHECKING",
                         "transfer_id", saved.id().toString(),
                         "correlation_id", correlation.toString(),
-                        "message_id", riskCommand.getMessageId().toString(),
-                        "operation_id", riskCommand.getOperationId().toString(),
-                        "topic", S4RiskAssessmentProducer.TOPIC
+                        "message_id", riskMessageId.toString(),
+                        "risk_channel", riskChannel,
+                        "topic", riskChannel
                 )
         );
 
@@ -244,16 +325,13 @@ public class TransferService {
      * Build and send the AssessRisk command to S4. The {@code operation_id}
      * is a fresh UUID — it doubles as S4's idempotency key for this command.
      *
-     * <p>NOTE: src_account_id and dest_account_id would normally be resolved
-     * by an S1 lookup. S1 is out of scope for this session, so we synthesize
-     * deterministic placeholder UUIDs (UUID v3 / name-based) from the account
-     * number / IBAN. This keeps the contract valid for end-to-end plumbing.
+     * <p>This legacy Kafka adapter is retained only for old tests and staged
+     * deployments. It uses persisted account IDs as-is and never synthesizes
+     * fake UUIDs. The production API uses the S4 REST First-Contract.
      */
     private MessageEnvelope enqueueAssessRiskCommand(Transfer transfer) {
-        UUID srcAccountId = nameUuid(transfer.sourceAccountNumber());
-        UUID destAccountId = transfer.isInternal()
-                ? nameUuid(transfer.destAccountNumber())
-                : nameUuid(transfer.destIban());
+        UUID srcAccountId = transfer.sourceAccountId();
+        UUID destAccountId = transfer.destAccountId();
 
         Map<String, Object> additional = Map.of(
                 "transfer_type", transfer.isInternal() ? "INTERNAL" : "EXTERNAL",
@@ -285,6 +363,40 @@ public class TransferService {
         log.info("AssessRisk queued in outbox transfer={} messageId={}",
                 transfer.id(), envelope.getMessageId());
         return envelope;
+    }
+
+    /**
+     * Persist the S4 First-Contract request in the same DB transaction as the
+     * transfer. The Outbox dispatcher sends it over HTTP and uses the outbox
+     * UUID as S4's stable Idempotency-Key.
+     */
+    private UUID enqueueS4RiskAssessment(Transfer transfer) {
+        UUID idempotencyId = UUID.nameUUIDFromBytes(
+                ("s4-risk-assessment:" + transfer.id()).getBytes(StandardCharsets.UTF_8));
+        S4RiskAssessmentClient.RiskAssessmentRequest request =
+                new S4RiskAssessmentClient.RiskAssessmentRequest(
+                        transfer.id(),
+                        transfer.isInternal() ? "INTERNAL" : "EXTERNAL",
+                        transfer.sourceAccountId(),
+                        transfer.isInternal() ? transfer.destAccountId() : null,
+                        transfer.isInternal() ? null : transfer.destIban(),
+                        transfer.amount(),
+                        transfer.currency(),
+                        transfer.createdAt());
+        try {
+            String payload = objectMapper.writeValueAsString(request);
+            outboxRepository.enqueue(
+                    idempotencyId,
+                    transfer.id(),
+                    S4RiskAssessmentClient.OUTBOX_TOPIC,
+                    transfer.id().toString(),
+                    payload);
+            log.info("S4 REST risk assessment queued transfer={} requestId={}",
+                    transfer.id(), idempotencyId);
+            return idempotencyId;
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Could not serialize S4 risk assessment for " + transfer.id(), ex);
+        }
     }
 
     private void enqueue(MessageEnvelope envelope, String topic, UUID transferId) {
@@ -534,14 +646,4 @@ public class TransferService {
         return Math.max(min, Math.min(max, v));
     }
 
-    /**
-     * Deterministic name-based UUID (RFC 4122 v3) from a string. Used as a
-     * placeholder for the S1 account-id lookup which is out of scope here.
-     */
-    private static UUID nameUuid(String name) {
-        if (name == null) {
-            return UUID.randomUUID();
-        }
-        return UUID.nameUUIDFromBytes(name.getBytes(StandardCharsets.UTF_8));
-    }
 }
