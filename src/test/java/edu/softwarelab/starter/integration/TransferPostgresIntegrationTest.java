@@ -173,25 +173,34 @@ class TransferPostgresIntegrationTest {
 
         UUID decisionId = UUID.fromString("0192f5a0-8a11-7b6c-8e4d-1a2b3c4d5e6f");
         UUID deliveryId = UUID.fromString("0192f5a0-7777-7aaa-8bbb-0123456789ab");
-        OffsetDateTime deadline = OffsetDateTime.now(ZoneOffset.UTC).plusHours(1);
-
-        // Simulate the committed initial S4 REVIEW response, exactly as the
-        // REST outbox's transactional result applier persists it.
-        int updated = jdbc.update("""
-                UPDATE transfers
-                   SET risk_decision = 'REVIEW',
-                       risk_decision_id = ?,
-                       status = 'RISK_MANUAL_REVIEW',
-                       review_reason = 'MANUAL_REVIEW',
-                       review_deadline_at = ?
-                 WHERE id = ?
-                   AND status = 'RISK_CHECKING'
-                """, decisionId, deadline, created.id());
-        assertEquals(1, updated);
 
         ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        TransferRepository transferRepository = new TransferRepository(jdbc);
+        S4RiskAssessmentService initialRiskService =
+                new S4RiskAssessmentService(transferRepository, mapper, 24L);
+        TransactionTemplate tx = new TransactionTemplate(
+                context.getBean(PlatformTransactionManager.class));
+
+        // Apply the actual S4 initial REVIEW response through the same
+        // transactional service called by the REST outbox dispatcher.
+        tx.execute(status -> {
+            initialRiskService.applyInitialAssessment(
+                    new S4RiskAssessmentClient.RiskAssessment(
+                            decisionId,
+                            created.id(),
+                            "REVIEW",
+                            OffsetDateTime.now(ZoneOffset.UTC),
+                            List.of(new S4RiskAssessmentClient.DecisionReason(
+                                    "MANUAL_REVIEW", "Manual operator review required", null, null))));
+            return null;
+        });
+        assertEquals("RISK_MANUAL_REVIEW", jdbc.queryForObject(
+                "SELECT status FROM transfers WHERE id = ?", String.class, created.id()));
+        assertEquals(decisionId, jdbc.queryForObject(
+                "SELECT risk_decision_id FROM transfers WHERE id = ?", UUID.class, created.id()));
+
         S4ManualRiskDecisionService callbackService =
-                new S4ManualRiskDecisionService(new TransferRepository(jdbc), mapper);
+                new S4ManualRiskDecisionService(transferRepository, mapper);
         S4ManualRiskDecisionRequest callback = new S4ManualRiskDecisionRequest(
                 decisionId,
                 created.id(),
@@ -200,8 +209,6 @@ class TransferPostgresIntegrationTest {
                 List.of(new S4ManualRiskDecisionRequest.DecisionReason(
                         "MANUAL_APPROVE", "Operator approved after manual review", null, null)));
 
-        TransactionTemplate tx = new TransactionTemplate(
-                context.getBean(PlatformTransactionManager.class));
         S4ManualRiskDecisionService.Outcome first =
                 tx.execute(status -> callbackService.receive(
                         created.id(), deliveryId, callback, created.correlationId().toString()));
@@ -212,7 +219,7 @@ class TransferPostgresIntegrationTest {
         assertEquals(S4ManualRiskDecisionService.Outcome.APPLIED, first);
         assertEquals(S4ManualRiskDecisionService.Outcome.DUPLICATE, retry);
         assertEquals(1, count("review_decisions"));
-        assertEquals(3, count("transfer_events"));
+        assertEquals(4, count("transfer_events"));
         assertEquals("RISK_APPROVED", jdbc.queryForObject(
                 "SELECT status FROM transfers WHERE id = ?", String.class, created.id()));
         assertEquals("REVIEW", jdbc.queryForObject(
