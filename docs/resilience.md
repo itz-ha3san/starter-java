@@ -48,7 +48,7 @@ For S2, processed_messages(consumer_name,message_id) is written in the same tran
 | Concern | Implementation | Automated test |
 |---|---|---|
 | Retry bounds/status allow-list/jitter/timeout classification | src/main/java/edu/softwarelab/starter/integration/OutboundHttpRetry.java | OutboundHttpRetryTest |
-| S1 has bounded timeouts and no unsafe retry | integration/s1/S1AccountClient.java | S1TransferAccountCheckServiceTest.delayedS1TransferCheckTimesOutWithinConfiguredBoundAndIsNotReplayed |
+| S1 has bounded timeouts and no unsafe retry | integration/s1/S1AccountClient.java | S1TransferAccountCheckServiceTest.delayedS1TransferCheckTimesOutWithinConfiguredBoundAndIsNotReplayed — WireMock delays 3,000 ms; configured read timeout is 350 ms; assertion is under 1,200 ms and exactly one POST |
 | S4 503 recovery with the same idempotency identity | integration/s4/S4RiskAssessmentClient.java | S4RiskAssessmentClientTest.retriesTransientAssessmentWithTheSameIdempotencyKeyAndCorrelationId |
 | S2 hold/unknown/duplicate/internal/compensation flows | service/S2SettlementResultService.java | S2SettlementResultServiceTest |
 | S5 duplicate, out-of-order, capture/release behavior | service/S5SettlementResultService.java | S5SettlementResultServiceTest |
