@@ -98,7 +98,7 @@ paths:
         required for idempotent API creation.
       tags: [transfers]
       security:
-        - bearerAuth: []
+        - s1CustomerBearerAuth: []
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/CorrelationId'
@@ -212,9 +212,15 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: >-
-        Customer JWT. Token signing algorithm, issuer, key material and owner
-        claim are configured through the S1/S3 authentication agreement; no
-        client-supplied owner identifier is accepted.
+        S3 customer/owner token for owner-scoped read APIs. Token signing,
+        issuer and owner claim are configured through the S1/S3 agreement.
+    s1CustomerBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        Customer access token issued by S1. S3 forwards this token to S1's
+        transfer-check endpoint and does not use it as an S4 service credential.
   parameters:
     TransferId:
       name: id
