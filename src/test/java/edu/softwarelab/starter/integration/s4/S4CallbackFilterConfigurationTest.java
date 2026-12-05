@@ -1,0 +1,35 @@
+package edu.softwarelab.starter.integration.s4;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.web.client.RestClient;
+
+/**
+ * Regression test for the production wiring failure found by the Docker
+ * Compose readiness check: S4RiskAssessmentClient requires a RestClient.Builder
+ * that spring-boot-starter-webmvc does not auto-register.
+ */
+class S4CallbackFilterConfigurationTest {
+
+    @Test
+    void registersRestClientBuilderAndCallbackFilterBeans() {
+        try (AnnotationConfigApplicationContext context =
+                     new AnnotationConfigApplicationContext()) {
+            context.registerBean(ObjectMapper.class, ObjectMapper::new);
+            context.registerBean(S4CallbackJwtVerifier.class,
+                    () -> new S4CallbackJwtVerifier(
+                            new ObjectMapper(),
+                            "0123456789abcdef0123456789abcdef",
+                            "labbank-s4-rsk",
+                            "s3-payment-service"));
+            context.register(S4CallbackFilterConfiguration.class);
+            context.refresh();
+
+            assertNotNull(context.getBean(RestClient.Builder.class));
+            assertNotNull(context.getBean(S4CallbackAuthenticationFilter.class));
+        }
+    }
+}
