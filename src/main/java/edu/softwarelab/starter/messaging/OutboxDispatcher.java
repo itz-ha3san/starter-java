@@ -18,9 +18,10 @@ import edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient;
 import edu.softwarelab.starter.service.S4RiskAssessmentService;
 
 /**
- * Publishes committed outbox records to Kafka. Delivery is at-least-once:
- * a crash after Kafka accepts a record but before the DB marks it published
- * can cause a resend. The stable message_id and consumer inbox make that safe.
+ * Dispatches committed outbox records to Kafka or the S4-RSK REST First-Contract.
+ * Delivery is at-least-once: the stable outbox UUID is the S4 Idempotency-Key;
+ * a replay after a remote 201 but before local commit therefore returns the
+ * same initial S4 decision. S2/S5 continue to use Kafka and their inboxes.
  */
 @Component
 public class OutboxDispatcher {
