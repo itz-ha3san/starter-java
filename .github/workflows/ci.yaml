@@ -32,11 +32,8 @@ jobs:
           java-version: "17"
           cache: maven
 
-      - name: Build, run unit/MVC/contract tests, and generate JaCoCo report
-        # Note: TransferPostgresIntegrationTest currently fails because V2__seed_neighbor_data.sql
-        # seeds 4 rows into `transfers` while the test asserts count == 0 / count == 1.
-        # Once that test is updated, add a PostgreSQL service container and remove -Dtest.
-        run: mvn -B verify -Dtest='!TransferPostgresIntegrationTest'
+      - name: Build, run unit/MVC/contract/PostgreSQL integration tests, and generate JaCoCo report
+        run: mvn -B verify
 
       - name: Upload Surefire test reports
         if: always()
