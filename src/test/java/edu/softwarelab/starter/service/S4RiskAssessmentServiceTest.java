@@ -42,14 +42,14 @@ class S4RiskAssessmentServiceTest {
         when(repository.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
         when(repository.updateInitialRiskAssessment(
                 eq(TRANSFER_ID), eq(DECISION_ID), eq("APPROVE"),
-                eq(TransferStatus.HOLDING), isNull(), isNull(), eq(3L)))
+                eq(TransferStatus.RISK_APPROVED), isNull(), isNull(), eq(3L)))
                 .thenReturn(true);
 
         service.applyInitialAssessment(assessment("APPROVE"));
 
         verify(repository).updateInitialRiskAssessment(
                 TRANSFER_ID, DECISION_ID, "APPROVE",
-                TransferStatus.HOLDING, null, null, 3L);
+                TransferStatus.RISK_APPROVED, null, null, 3L);
         verify(repository).saveEvent(any(TransferEvent.class));
     }
 
