@@ -619,6 +619,8 @@ public class TransferService {
         appendCanonicalField(canonical, Long.toString(req.amount()));
         appendCanonicalField(canonical, req.currency() == null ? "IRR" : req.currency());
         appendCanonicalField(canonical, req.description());
+        appendCanonicalField(canonical, req.sourceSheba());
+        appendCanonicalField(canonical, req.destinationSheba());
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(canonical.toString().getBytes(StandardCharsets.UTF_8));
