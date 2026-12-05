@@ -10,6 +10,7 @@ package edu.softwarelab.starter.domain;
 public enum TransferStatus {
     PENDING,
     RISK_CHECKING,
+    RISK_APPROVED,
     RISK_REJECTED,
     RISK_MANUAL_REVIEW,
     HOLDING,
