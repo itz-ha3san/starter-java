@@ -8,7 +8,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Kafka adapter for S5 settlement results. HTTP Webhook and Kafka deliveries
@@ -29,7 +28,6 @@ public class S5ResultConsumer {
 
     @KafkaListener(topics = TOPIC, groupId = GROUP_ID,
             containerFactory = "kafkaListenerContainerFactory")
-    @Transactional
     public void onExternalTransferResult(MessageEnvelope envelope, Acknowledgment ack) {
         UUID eventId = envelope == null ? null : envelope.getMessageId();
         S5SettlementResultService.Outcome outcome = settlementResults.receive(eventId, envelope);
