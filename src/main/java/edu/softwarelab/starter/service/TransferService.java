@@ -387,18 +387,37 @@ public class TransferService {
         if (req == null) {
             throw new IllegalArgumentException("Request body is required");
         }
-        if (req.sourceAccountNumber() == null || req.sourceAccountNumber().isBlank()) {
-            throw new IllegalArgumentException("source_account_number is required");
-        }
-        if (req.amount <= 0) {
-            throw new IllegalArgumentException("amount must be a positive integer");
-        }
-        if (req.currency() != null && !"IRR".equals(req.currency())) {
-            throw new IllegalArgumentException("currency must be IRR");
-        }
-        if (req.destAccountNumber() != null && req.destIban() != null) {
+        if (req.sourceAccountNumber() == null
+                || !req.sourceAccountNumber().matches("^[0-9]{10,12}$")) {
             throw new IllegalArgumentException(
-                    "dest_account_number and dest_iban are mutually exclusive");
+                    "source_account_number must contain 10-12 ASCII digits");
+        }
+        if (req.amount() <= 0) {
+            throw new IllegalArgumentException("amount must be a positive signed 64-bit integer");
+        }
+        if (!"IRR".equals(req.currency())) {
+            throw new IllegalArgumentException("currency is required and must be IRR");
+        }
+
+        boolean hasInternalDestination = req.destAccountNumber() != null
+                && !req.destAccountNumber().isBlank();
+        boolean hasExternalDestination = req.destIban() != null && !req.destIban().isBlank();
+        if (hasInternalDestination == hasExternalDestination) {
+            throw new IllegalArgumentException(
+                    "exactly one of dest_account_number or dest_iban must be provided");
+        }
+        if (hasInternalDestination) {
+            if (!req.destAccountNumber().matches("^[0-9]{10,12}$")) {
+                throw new IllegalArgumentException(
+                        "dest_account_number must contain 10-12 ASCII digits");
+            }
+            if (req.sourceAccountNumber().equals(req.destAccountNumber())) {
+                throw new IllegalArgumentException(
+                        "source_account_number and dest_account_number must be different");
+            }
+        }
+        if (hasExternalDestination && !req.destIban().matches("^IR[0-9]{24}$")) {
+            throw new IllegalArgumentException("dest_iban must be IR followed by 24 ASCII digits");
         }
     }
 

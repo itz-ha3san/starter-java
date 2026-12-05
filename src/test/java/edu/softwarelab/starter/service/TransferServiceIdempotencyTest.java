@@ -7,10 +7,13 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -79,6 +82,41 @@ class TransferServiceIdempotencyTest {
                 eq(first.id().toString()),
                 anyString()
         );
+    }
+
+    @Test
+    void invalidRequestsAreRejectedBeforeIdempotencyLookupOrFinancialSideEffects() {
+        List<TransferService.CreateTransferRequest> invalidRequests = List.of(
+                new TransferService.CreateTransferRequest(
+                        "123", "0987654321", null, 1L, "IRR", null),
+                new TransferService.CreateTransferRequest(
+                        "1234567890", "09876A4321", null, 1L, "IRR", null),
+                new TransferService.CreateTransferRequest(
+                        "1234567890", null, "IR1234", 1L, "IRR", null),
+                new TransferService.CreateTransferRequest(
+                        "1234567890", null, null, 1L, "IRR", null),
+                new TransferService.CreateTransferRequest(
+                        "1234567890", "1234567890", null, 1L, "IRR", null),
+                new TransferService.CreateTransferRequest(
+                        "1234567890", "0987654321", null, 1L, null, null),
+                new TransferService.CreateTransferRequest(
+                        "1234567890", "0987654321", null, 0L, "IRR", null),
+                new TransferService.CreateTransferRequest(
+                        "1234567890", "0987654321", "IR123456789012345678901234",
+                        1L, "IRR", null)
+        );
+
+        int index = 0;
+        for (TransferService.CreateTransferRequest request : invalidRequests) {
+            String idempotencyKey = "invalid-service-" + index++;
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.createTransfer(request, idempotencyKey, UUID.randomUUID()));
+        }
+
+        verify(transferRepository, never()).findByIdempotencyKey(anyString());
+        verify(transferRepository, never()).save(any(Transfer.class));
+        verifyNoInteractions(outboxRepository);
     }
 
     @Test

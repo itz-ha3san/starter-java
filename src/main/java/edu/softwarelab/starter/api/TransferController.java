@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -25,11 +26,14 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.service.TransferService;
+import edu.softwarelab.starter.api.StrictLongDeserializer;
 
 /**
  * REST entry points for the S3 Payment service.
@@ -75,11 +79,13 @@ public class TransferController {
             String destIban,
 
             @JsonProperty("amount")
+            @JsonDeserialize(using = StrictLongDeserializer.class)
             @NotNull(message = "amount is required")
             @Positive(message = "amount must be a positive integer")
             Long amount,
 
             @JsonProperty("currency")
+            @NotBlank(message = "currency is required")
             @Pattern(regexp = "^IRR$", message = "currency must be IRR")
             String currency,
 
@@ -87,6 +93,21 @@ public class TransferController {
             @Size(max = 256, message = "description must be at most 256 characters")
             String description
     ) {
+        /**
+         * Request-level invariants that span multiple fields. The service repeats
+         * these checks so callers outside HTTP cannot bypass the policy.
+         */
+        @JsonIgnore
+        @AssertTrue(message = "exactly one destination is required and an internal transfer cannot target its source")
+        public boolean isDestinationCombinationValid() {
+            boolean hasInternalDestination = destAccountNumber != null && !destAccountNumber.isBlank();
+            boolean hasExternalDestination = destIban != null && !destIban.isBlank();
+            if (hasInternalDestination == hasExternalDestination) {
+                return false;
+            }
+            return !hasInternalDestination || (sourceAccountNumber != null && !sourceAccountNumber.equals(destAccountNumber));
+        }
+
         public TransferService.CreateTransferRequest toServiceRequest() {
             return new TransferService.CreateTransferRequest(
                     sourceAccountNumber,

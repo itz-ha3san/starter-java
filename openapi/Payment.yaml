@@ -480,4 +480,16 @@ components:
         correlation_id:
           type: string
           format: uuid
+        errors:
+          type: array
+          description: Optional field-level validation violations.
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+            required: [field, message]
       required: [type, title, status, code, detail, correlation_id]
