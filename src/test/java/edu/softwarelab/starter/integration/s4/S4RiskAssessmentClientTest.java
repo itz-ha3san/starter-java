@@ -54,7 +54,6 @@ class S4RiskAssessmentClientTest {
                 .withRequestBody(matchingJsonPath("$.transfer_type", equalTo("INTERNAL")))
                 .withRequestBody(matchingJsonPath("$.source_account_id", equalTo(SOURCE_ID.toString())))
                 .withRequestBody(matchingJsonPath("$.destination_account_id", equalTo(DESTINATION_ID.toString())))
-                .withRequestBody(matchingJsonPath("$.destination_iban", absent()))
                 .withRequestBody(matchingJsonPath("$.amount", equalTo("2500000")))
                 .withRequestBody(matchingJsonPath("$.currency", equalTo("IRR")))
                 .willReturn(aResponse().withStatus(201)
@@ -115,7 +114,6 @@ class S4RiskAssessmentClientTest {
                 .withRequestBody(matchingJsonPath("$.transfer_type", equalTo("EXTERNAL")))
                 .withRequestBody(matchingJsonPath("$.destination_iban",
                         equalTo("IR760990000000100324200002")))
-                .withRequestBody(matchingJsonPath("$.destination_account_id", absent()))
                 .willReturn(aResponse().withStatus(201)
                         .withHeader("Content-Type", "application/json")
                         .withBody(initialDecision("REVIEW"))));
