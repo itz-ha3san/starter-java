@@ -389,7 +389,7 @@ public class TransferService {
                     idempotencyId,
                     transfer.id(),
                     S4RiskAssessmentClient.OUTBOX_TOPIC,
-                    transfer.id().toString(),
+                    transfer.correlationId().toString(),
                     payload);
             log.info("S4 REST risk assessment queued transfer={} requestId={}",
                     transfer.id(), idempotencyId);
