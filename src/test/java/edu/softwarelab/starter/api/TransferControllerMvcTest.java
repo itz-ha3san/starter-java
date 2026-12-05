@@ -197,6 +197,11 @@ class TransferControllerMvcTest {
                 """
                 {"source_account_number":"1234567890","dest_iban":"IR1234",
                  "amount":1,"currency":"IRR"}
+                """,
+                // Amount must fit signed int64 even when the JSON token is an integer.
+                """
+                {"source_account_number":"1234567890","dest_account_number":"0987654321",
+                 "amount":9223372036854775808,"currency":"IRR"}
                 """
         );
 

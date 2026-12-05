@@ -1,5 +1,6 @@
 package edu.softwarelab.starter.api;
 
+import java.math.BigDecimal;
 import java.net.URI;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -7,6 +8,8 @@ import java.util.UUID;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -29,7 +32,6 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.service.TransferService;
@@ -79,10 +81,11 @@ public class TransferController {
             String destIban,
 
             @JsonProperty("amount")
-            @JsonDeserialize(using = StrictLongDeserializer.class)
             @NotNull(message = "amount is required")
             @Positive(message = "amount must be a positive integer")
-            Long amount,
+            @Digits(integer = 19, fraction = 0, message = "amount must be an integer")
+            @DecimalMax(value = "9223372036854775807", message = "amount exceeds the signed 64-bit range")
+            BigDecimal amount,
 
             @JsonProperty("currency")
             @NotBlank(message = "currency is required")
@@ -113,7 +116,7 @@ public class TransferController {
                     sourceAccountNumber,
                     destAccountNumber,
                     destIban,
-                    amount == null ? 0L : amount,
+                    amount == null ? 0L : amount.longValueExact(),
                     currency,
                     description
             );
