@@ -1,9 +1,14 @@
 asyncapi: 3.0.0
 info:
   title: LabBank S3 ↔ S4 — risk assessment request/reply
-  version: 1.0.0
+  version: 1.0.0-legacy
   description: >-
-    S3 perspective. Final v1.0 contract for the Session 04 ring Consumer side.
+    DEPRECATED — LEGACY KAFKA CONTRACT. Do not use for the active S4 integration.
+    S4-RSK First-Contract OpenAPI 1.1.0 and ADR-0003 supersede this Kafka
+    assessment request/reply. Retained only as historical context for the
+    earlier Session 04 implementation.
+
+    S3 perspective. Historical v1.0 contract for the Session 04 ring Consumer side.
     S3 (Payment Orchestration) asks S4 (Risk & Fraud) to assess a transfer
     before any money moves. S3 produces the AssessRisk command; S4 produces
     exactly one AssessmentResult reply on the shared result topic. This is the
@@ -12,7 +17,7 @@ info:
     transaction_id, amount, additional_data, state) come from api.txt; the
     envelope, typed error model, decision enum and reply mapping are S3/S4
     agreement for v1.0. Professor-approved Kafka-over-REST substitution is
-    documented in ADR-0001.
+    documented in ADR-0001; the later S4-specific exception is documented in ADR-0003.
 defaultContentType: application/json
 servers:
   local:
