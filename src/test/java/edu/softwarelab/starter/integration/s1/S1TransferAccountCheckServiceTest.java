@@ -195,6 +195,27 @@ class S1TransferAccountCheckServiceTest {
         s1Stub.verify(0, postRequestedFor(urlEqualTo(S1AccountClient.TRANSFER_CHECK_PATH)));
     }
 
+    @Test
+    void delayedS1TransferCheckTimesOutWithinConfiguredBoundAndIsNotReplayed() {
+        S1AccountClient shortTimeoutClient = new S1AccountClient(s1Stub.baseUrl(), 250, 350);
+        S1TransferAccountCheckService shortTimeoutService =
+                new S1TransferAccountCheckService(shortTimeoutClient);
+        s1Stub.stubFor(post(urlEqualTo(S1AccountClient.TRANSFER_CHECK_PATH))
+                .willReturn(aResponse().withFixedDelay(1_500).withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(destinationFoundResponse())));
+
+        long startedAt = System.nanoTime();
+        assertThrows(S1AccountClient.S1TimeoutException.class,
+                () -> shortTimeoutService.check(
+                        SOURCE_SHEBA, DESTINATION_SHEBA, TOKEN, 1_000L, CORRELATION_ID));
+        long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(
+                System.nanoTime() - startedAt);
+
+        assertTrue(elapsedMs < 1_200, "S1 timeout must be bounded by configured read timeout");
+        s1Stub.verify(1, postRequestedFor(urlEqualTo(S1AccountClient.TRANSFER_CHECK_PATH)));
+    }
+
     private static String problem(int status, String code) {
         return "{\"type\":\"about:blank\",\"title\":\"S1 error\",\"status\":"
                 + status + ",\"code\":\"" + code + "\",\"detail\":\"S1 test error\"}";
