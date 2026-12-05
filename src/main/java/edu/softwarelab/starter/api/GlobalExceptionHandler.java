@@ -23,6 +23,7 @@ import org.springframework.web.context.request.WebRequest;
 import edu.softwarelab.starter.integration.s1.S1AccountClient;
 import edu.softwarelab.starter.integration.s1.S1TransferAccountCheckService;
 import edu.softwarelab.starter.service.TransferService.IdempotencyKeyReusedException;
+import edu.softwarelab.starter.service.S4ManualRiskDecisionService;
 
 /** Maps application and upstream exceptions to the public Problem Details contract. */
 @RestControllerAdvice
@@ -106,6 +107,14 @@ public class GlobalExceptionHandler {
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
                 "Upstream service unavailable",
                 "A required service is temporarily unavailable");
+    }
+
+    @ExceptionHandler(S4ManualRiskDecisionService.IdempotencyKeyReusedException.class)
+    public ResponseEntity<ProblemDetail> handleS4DeliveryKeyReused(
+            S4ManualRiskDecisionService.IdempotencyKeyReusedException ex) {
+        return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED",
+                "Idempotency key reused",
+                "The delivery id was already used with a different callback payload");
     }
 
     @ExceptionHandler(IdempotencyKeyReusedException.class)
