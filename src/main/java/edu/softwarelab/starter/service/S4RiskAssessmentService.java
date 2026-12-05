@@ -81,7 +81,7 @@ public class S4RiskAssessmentService {
         }
 
         TransferStatus nextStatus = switch (decision) {
-            case "APPROVE" -> TransferStatus.HOLDING;
+            case "APPROVE" -> TransferStatus.RISK_APPROVED;
             case "REJECT" -> TransferStatus.RISK_REJECTED;
             case "REVIEW" -> TransferStatus.RISK_MANUAL_REVIEW;
             default -> throw new IllegalStateException("Unreachable decision state");
