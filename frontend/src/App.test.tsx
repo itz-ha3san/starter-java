@@ -39,7 +39,7 @@ describe('Create Transfer component', () => {
       amount: 2500000,
       currency: 'IRR',
     })
-    expect(options.params.header['Idempotency-Key']).toMatch(/^web-\d+$/)
+    expect(options.params.header['Idempotency-Key']).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
     expect(options.params.header['X-Correlation-ID']).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
     )
