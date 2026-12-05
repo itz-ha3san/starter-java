@@ -35,7 +35,9 @@ For S2, processed_messages(consumer_name,message_id) is written in the same tran
 
 - S4 APPROVE starts the S2 hold step; it does not itself reserve funds.
 - S3 HOLDING means the HoldFunds command is durably queued. FUNDS_RESERVED is reached only after S2 says HELD.
-- S5 ACCEPTED/PROCESSING means S3 stays in CLEARING, not COMPLETED.
+- After S2 confirms HELD, S3 durably queues ExecuteExternalTransfer.v3 and enters CLEARING in the same DB transaction. A 10-second S5 delay therefore does not hold the create request open or leave the transfer in FUNDS_RESERVED.
+- S5 ACCEPTED/PROCESSING keeps S3 in CLEARING, not COMPLETED.
+- The first definitive S5 result (SETTLED or FAILED/REJECTED) is claimed once in append-only `s5_final_decisions`. A later distinct event with the same decision is a no-op; a contradictory/out-of-order final event is audited and ignored. This prevents one transfer from queueing both CaptureFunds and ReleaseFunds.
 - S5 SETTLED queues S2 CaptureFunds. Only S2 CAPTURED finalizes the transfer.
 - S5 FAILED/REJECTED queues S2 ReleaseFunds. S3 remains COMPENSATING until S2 confirms RELEASED.
 - S2/S5 UNKNOWN or PENDING is not proof of failure. No automatic release, resubmission as a new transfer, or approval follows an unknown outcome.
