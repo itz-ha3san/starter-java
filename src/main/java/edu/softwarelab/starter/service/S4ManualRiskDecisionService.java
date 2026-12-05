@@ -76,6 +76,14 @@ public class S4ManualRiskDecisionService {
             return Outcome.CONFLICT;
         }
 
+        // S4 may deliver its callback immediately after the 201 response,
+        // before the REST outbox worker has committed that response locally.
+        // Do not poison delivery_id in this transient race: 503 asks S4 to retry.
+        if (transfer.status() == TransferStatus.RISK_CHECKING
+                && transfer.riskDecisionId() == null) {
+            return Outcome.NOT_READY;
+        }
+
         boolean matchingAssessment = request.decisionId().equals(transfer.riskDecisionId())
                 && ("REVIEW".equals(transfer.riskDecision())
                     || "MANUAL_REVIEW".equals(transfer.riskDecision()));
@@ -174,7 +182,7 @@ public class S4ManualRiskDecisionService {
         };
     }
 
-    public enum Outcome { APPLIED, DUPLICATE, LATE, CONFLICT }
+    public enum Outcome { APPLIED, DUPLICATE, LATE, CONFLICT, NOT_READY }
 
     public static class IdempotencyKeyReusedException extends RuntimeException { }
 }
