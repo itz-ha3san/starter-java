@@ -1,6 +1,8 @@
 package edu.softwarelab.starter.api;
 
 import java.net.URI;
+import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 
@@ -72,11 +74,21 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ProblemDetail> handleValidation(MethodArgumentNotValidException ex) {
-        String detail = ex.getBindingResult().getFieldErrors().stream()
+        List<Map<String, String>> errors = ex.getBindingResult().getFieldErrors().stream()
+                .map(error -> Map.of(
+                        "field", error.getField(),
+                        "message", error.getDefaultMessage() == null
+                                ? "Invalid value"
+                                : error.getDefaultMessage()))
+                .toList();
+        String detail = errors.stream()
                 .findFirst()
-                .map(fe -> fe.getField() + ": " + fe.getDefaultMessage())
+                .map(error -> error.get("field") + ": " + error.get("message"))
                 .orElse("Validation failed");
-        return problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Invalid request", detail);
+        ResponseEntity<ProblemDetail> response = problem(
+                HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Invalid request", detail);
+        response.getBody().setProperty("errors", errors);
+        return response;
     }
 
     @ExceptionHandler(NoSuchElementException.class)

@@ -3,6 +3,8 @@ package edu.softwarelab.starter.api;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -158,6 +160,63 @@ class TransferControllerMvcTest {
                 .andExpect(jsonPath("$.next_cursor").value("cursor-2"));
 
         verify(transferService).getTransferEvents(TRANSFER_ID, "cursor-1", 10);
+    }
+
+    @Test
+    void createTransferRejectsCrossFieldAndStrictTypeViolationsBeforeCallingService() throws Exception {
+        List<String> invalidRequests = List.of(
+                // Neither destination.
+                """
+                {"source_account_number":"1234567890","amount":1,"currency":"IRR"}
+                """,
+                // Both destinations.
+                """
+                {"source_account_number":"1234567890","dest_account_number":"0987654321",
+                 "dest_iban":"IR123456789012345678901234","amount":1,"currency":"IRR"}
+                """,
+                // Same source and destination.
+                """
+                {"source_account_number":"1234567890","dest_account_number":"1234567890",
+                 "amount":1,"currency":"IRR"}
+                """,
+                // Missing currency.
+                """
+                {"source_account_number":"1234567890","dest_account_number":"0987654321","amount":1}
+                """,
+                // Decimal JSON number must not be coerced to Long.
+                """
+                {"source_account_number":"1234567890","dest_account_number":"0987654321",
+                 "amount":1.5,"currency":"IRR"}
+                """,
+                // Invalid destination account format.
+                """
+                {"source_account_number":"1234567890","dest_account_number":"09876A4321",
+                 "amount":1,"currency":"IRR"}
+                """,
+                // Iranian IBAN must have IR + exactly 24 ASCII digits.
+                """
+                {"source_account_number":"1234567890","dest_iban":"IR1234",
+                 "amount":1,"currency":"IRR"}
+                """,
+                // Amount must fit signed int64 even when the JSON token is an integer.
+                """
+                {"source_account_number":"1234567890","dest_account_number":"0987654321",
+                 "amount":9223372036854775808,"currency":"IRR"}
+                """
+        );
+
+        int index = 0;
+        for (String request : invalidRequests) {
+            mockMvc.perform(post("/api/v1/transfers")
+                            .header("Idempotency-Key", "invalid-" + index++)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(request))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        }
+
+        verify(transferService, never()).createTransfer(any(), anyString(), any());
     }
 
     private static String validInternalTransferJson() {

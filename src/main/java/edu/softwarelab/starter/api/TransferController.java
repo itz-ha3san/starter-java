@@ -1,11 +1,15 @@
 package edu.softwarelab.starter.api;
 
+import java.math.BigDecimal;
 import java.net.URI;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -25,6 +29,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
@@ -77,9 +82,12 @@ public class TransferController {
             @JsonProperty("amount")
             @NotNull(message = "amount is required")
             @Positive(message = "amount must be a positive integer")
-            Long amount,
+            @Digits(integer = 19, fraction = 0, message = "amount must be an integer")
+            @DecimalMax(value = "9223372036854775807", message = "amount exceeds the signed 64-bit range")
+            BigDecimal amount,
 
             @JsonProperty("currency")
+            @NotBlank(message = "currency is required")
             @Pattern(regexp = "^IRR$", message = "currency must be IRR")
             String currency,
 
@@ -87,12 +95,27 @@ public class TransferController {
             @Size(max = 256, message = "description must be at most 256 characters")
             String description
     ) {
+        /**
+         * Request-level invariants that span multiple fields. The service repeats
+         * these checks so callers outside HTTP cannot bypass the policy.
+         */
+        @JsonIgnore
+        @AssertTrue(message = "exactly one destination is required and an internal transfer cannot target its source")
+        public boolean isDestinationCombinationValid() {
+            boolean hasInternalDestination = destAccountNumber != null && !destAccountNumber.isBlank();
+            boolean hasExternalDestination = destIban != null && !destIban.isBlank();
+            if (hasInternalDestination == hasExternalDestination) {
+                return false;
+            }
+            return !hasInternalDestination || (sourceAccountNumber != null && !sourceAccountNumber.equals(destAccountNumber));
+        }
+
         public TransferService.CreateTransferRequest toServiceRequest() {
             return new TransferService.CreateTransferRequest(
                     sourceAccountNumber,
                     destAccountNumber,
                     destIban,
-                    amount == null ? 0L : amount,
+                    amount == null ? 0L : amount.longValueExact(),
                     currency,
                     description
             );
