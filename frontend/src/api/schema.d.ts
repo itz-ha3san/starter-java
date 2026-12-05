@@ -155,10 +155,10 @@ export interface components {
             }
         );
         /**
-         * @description PENDING: just created. RISK_CHECKING: AssessRisk sent to S4. RISK_REJECTED: S4 said REJECTED. RISK_MANUAL_REVIEW: S4 said MANUAL_REVIEW or timed out. HOLDING: HoldFunds sent to S2. HOLD_FAILED: S2 hold failed. EXECUTING: command sent to S2 (internal) or S5 (external). SETTLED: success. FAILED: terminal failure. REVERSED: compensating reversal applied.
+         * @description PENDING: just created. RISK_CHECKING: S4 REST assessment pending. RISK_APPROVED: S4 approved; waiting for the Saga's S2 HoldFunds step. RISK_REJECTED: S4 said REJECTED. RISK_MANUAL_REVIEW: S4 said MANUAL_REVIEW or timed out. HOLDING: HoldFunds sent to S2. HOLD_FAILED: S2 hold failed. EXECUTING: command sent to S2 (internal) or S5 (external). SETTLED: success. FAILED: terminal failure. REVERSED: compensating reversal applied.
          * @enum {string}
          */
-        TransferStatus: "PENDING" | "RISK_CHECKING" | "RISK_REJECTED" | "RISK_MANUAL_REVIEW" | "HOLDING" | "HOLD_FAILED" | "EXECUTING" | "COMPENSATING" | "SETTLED" | "FAILED" | "REVERSED";
+        TransferStatus: "PENDING" | "RISK_CHECKING" | "RISK_APPROVED" | "RISK_REJECTED" | "RISK_MANUAL_REVIEW" | "HOLDING" | "HOLD_FAILED" | "EXECUTING" | "COMPENSATING" | "SETTLED" | "FAILED" | "REVERSED";
         Transfer: {
             /** Format: uuid */
             id: string;
