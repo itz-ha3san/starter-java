@@ -114,12 +114,20 @@ export default function App() {
     setError('')
     setMessage('')
 
+    let currentSubmission: TransferSubmission
     try {
-      const currentSubmission = submission ?? {
+      currentSubmission = submission ?? {
         idempotencyKey,
         correlationId,
         body: buildTransferBody(),
       }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Invalid transfer request')
+      setLoading(false)
+      return
+    }
+
+    try {
       if (!submission) setSubmission(currentSubmission)
 
       const { data, error: apiError } = await api.POST('/transfers', {
