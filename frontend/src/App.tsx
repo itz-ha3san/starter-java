@@ -170,7 +170,7 @@ export default function App() {
         setCompleted(true)
         setMessage(`Transfer created. Current state: ${displayStatus(created.status)}.`)
       }
-    } catch (e) {
+    } catch {
       // A network failure has the same ambiguity as HTTP 504: the server may
       // have committed before the response was lost. Keep the original key/body.
       setUnknownOutcome(true)
