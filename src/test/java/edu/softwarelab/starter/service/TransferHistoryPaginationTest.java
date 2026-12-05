@@ -75,7 +75,7 @@ class TransferHistoryPaginationTest {
         assertThrows(IllegalArgumentException.class,
                 () -> TransferHistoryPagination.fromFetchedRows(List.of("row"), 0, value -> value));
         assertThrows(NullPointerException.class,
-                () -> TransferHistoryPagination.fromFetchedRows(null, 1, value -> value));
+                () -> TransferHistoryPagination.<String>fromFetchedRows(null, 1, value -> value));
         assertThrows(NullPointerException.class,
                 () -> TransferHistoryPagination.fromFetchedRows(List.of("row"), 1, null));
     }
