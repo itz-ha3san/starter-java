@@ -50,7 +50,7 @@ class S4RiskAssessmentServiceTest {
 
         verify(repository).updateInitialRiskAssessment(
                 TRANSFER_ID, DECISION_ID, "APPROVE",
-                TransferStatus.RISK_APPROVED, null, null, 3L);
+                TransferStatus.RISK_APPROVED, "NO_RULE_MATCHED", null, 3L);
         verify(repository).saveEvent(any(TransferEvent.class));
     }
 
