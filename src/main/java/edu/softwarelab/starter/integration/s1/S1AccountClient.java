@@ -25,6 +25,10 @@ public class S1AccountClient {
         this(RestClient.builder(), baseUrl, 500, 2_000);
     }
 
+    public S1AccountClient(String baseUrl, int connectTimeoutMs, int readTimeoutMs) {
+        this(RestClient.builder(), baseUrl, connectTimeoutMs, readTimeoutMs);
+    }
+
     @Autowired
     public S1AccountClient(
             RestClient.Builder builder,
