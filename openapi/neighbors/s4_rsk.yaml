@@ -155,7 +155,8 @@ components:
     IdempotencyKey:
       name: Idempotency-Key
       in: header
-      required: true
+      required: false
+      description: Optional in the provider schema; S3 always sends a stable UUID so outbox retries replay the first 201 response.
       schema:
         type: string
         format: uuid
@@ -217,6 +218,32 @@ components:
         occurred_at:
           type: string
           format: date-time
+      allOf:
+        - if:
+            properties:
+              transfer_type:
+                const: INTERNAL
+            required: [transfer_type]
+          then:
+            required: [destination_account_id]
+            properties:
+              destination_account_id:
+                type: string
+                format: uuid
+              destination_iban:
+                type: 'null'
+        - if:
+            properties:
+              transfer_type:
+                const: EXTERNAL
+            required: [transfer_type]
+          then:
+            required: [destination_iban]
+            properties:
+              destination_iban:
+                $ref: '#/components/schemas/Iban'
+              destination_account_id:
+                type: 'null'
     DecisionReason:
       type: object
       required: [code, message]
@@ -225,6 +252,9 @@ components:
         message: {type: string}
         rule_id: {type: [string, 'null'], format: uuid}
         rule_revision: {type: [integer, 'null'], minimum: 1}
+        rule_snapshot:
+          type: object
+          additionalProperties: true
     RiskAssessment:
       type: object
       required: [decision_id, transaction_id, decision, evaluated_at, reasons]
