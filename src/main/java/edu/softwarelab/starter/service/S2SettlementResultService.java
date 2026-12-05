@@ -144,10 +144,22 @@ public class S2SettlementResultService {
                     Map.of("command_message_id", commandId, "operation_id",
                             commands.operationId("s2-internal-transfer", transfer.id())));
         } else {
+            // The S5 instruction is durable in the outbox before we expose CLEARING.
+            // From this point the result is asynchronous; an S5 delay must not keep
+            // the transfer in FUNDS_RESERVED or cause the HTTP request to wait.
             UUID commandId = commands.enqueueExternalTransfer(transfer);
+            Transfer reserved = transfers.findByIdForUpdate(transfer.id())
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Transfer disappeared after S2 HELD confirmation: " + transfer.id()));
+            if (!transfers.updateStatus(
+                    reserved.id(), TransferStatus.CLEARING, reserved.version())) {
+                throw new IllegalStateException(
+                        "Could not persist CLEARING after queuing the S5 settlement command");
+            }
             audit(transfer.id(), TransferEventType.TRANSFER_EXECUTION_REQUESTED, envelope,
-                    Map.of("command_message_id", commandId, "operation_id",
-                            commands.operationId("s5-external-transfer", transfer.id())));
+                    Map.of("command_message_id", commandId,
+                            "operation_id", commands.operationId("s5-external-transfer", transfer.id()),
+                            "next_status", TransferStatus.CLEARING.name()));
         }
     }
 
