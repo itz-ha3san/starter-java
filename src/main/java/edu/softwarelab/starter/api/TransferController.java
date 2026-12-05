@@ -35,7 +35,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.service.TransferService;
-import edu.softwarelab.starter.api.StrictLongDeserializer;
 
 /**
  * REST entry points for the S3 Payment service.
