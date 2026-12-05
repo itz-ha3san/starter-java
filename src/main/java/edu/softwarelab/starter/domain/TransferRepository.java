@@ -320,7 +320,7 @@ public class TransferRepository {
     @Transactional
     public void lockReviewDelivery(UUID deliveryId) {
         jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
-                rs -> { if (rs.next()) { rs.getLong(1); } return null; },
+                (rs, rowNum) -> null,
                 "s4-review-delivery:" + deliveryId);
     }
 
