@@ -140,6 +140,14 @@ public class GlobalExceptionHandler {
                 "The delivery id was already used with a different callback payload");
     }
 
+    @ExceptionHandler(edu.softwarelab.starter.domain.TransferRepository.EventIdReusedException.class)
+    public ResponseEntity<ProblemDetail> handleWebhookEventIdReused(
+            edu.softwarelab.starter.domain.TransferRepository.EventIdReusedException ex) {
+        return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED",
+                "Webhook event id reused",
+                "The event id was already used with a different transfer or payload");
+    }
+
     @ExceptionHandler(IdempotencyKeyReusedException.class)
     public ResponseEntity<ProblemDetail> handleIdempotencyKeyReused(
             IdempotencyKeyReusedException ex) {
