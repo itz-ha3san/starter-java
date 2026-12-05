@@ -23,10 +23,10 @@ class TransferStatusTest {
      * state is a contract change — fail loudly here if the count drifts.
      */
     @Test
-    void transferStatusHasExactlyTenValues() {
+    void transferStatusHasExactlyTwelveValues() {
         TransferStatus[] values = TransferStatus.values();
         assertEquals(12, values.length,
-                "TransferStatus must define exactly 10 lifecycle states");
+                "TransferStatus must define exactly 12 lifecycle states");
     }
 
     /**
@@ -86,11 +86,11 @@ class TransferStatusTest {
     }
 
     /**
-     * The {@code transfer_events} append-only log discriminates on 11 event
+     * The {@code transfer_events} append-only log discriminates on 15 event
      * types. Drift here would break the event-sourcing replay contract.
      */
     @Test
-    void transferEventTypeHasExactlyElevenValues() {
+    void transferEventTypeHasExactlyFifteenValues() {
         TransferEventType[] values = TransferEventType.values();
         assertEquals(15, values.length,
                 "TransferEventType must define exactly 15 event types");
