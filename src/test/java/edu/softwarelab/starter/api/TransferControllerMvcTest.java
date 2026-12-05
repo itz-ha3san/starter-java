@@ -163,8 +163,41 @@ class TransferControllerMvcTest {
     }
 
     @Test
-    void createTransferRejectsCrossFieldAndStrictTypeViolationsBeforeCallingService() throws Exception {
+    void createTransferRejectsEveryBoundaryAndCrossFieldViolationBeforeCallingService() throws Exception {
         List<String> invalidRequests = List.of(
+                // Zero amount.
+                """
+                {"source_account_number":"1234567890","dest_account_number":"0987654321",
+                 "amount":0,"currency":"IRR"}
+                """,
+                // Negative amount.
+                """
+                {"source_account_number":"1234567890","dest_account_number":"0987654321",
+                 "amount":-1,"currency":"IRR"}
+                """,
+                // Decimal JSON number must not be coerced to an integer.
+                """
+                {"source_account_number":"1234567890","dest_account_number":"0987654321",
+                 "amount":1.5,"currency":"IRR"}
+                """,
+                // Integer token outside signed int64 range.
+                """
+                {"source_account_number":"1234567890","dest_account_number":"0987654321",
+                 "amount":9223372036854775808,"currency":"IRR"}
+                """,
+                // Missing amount.
+                """
+                {"source_account_number":"1234567890","dest_account_number":"0987654321",
+                 "currency":"IRR"}
+                """,
+                // Missing source account.
+                """
+                {"dest_account_number":"0987654321","amount":1,"currency":"IRR"}
+                """,
+                // Missing currency.
+                """
+                {"source_account_number":"1234567890","dest_account_number":"0987654321","amount":1}
+                """,
                 // Neither destination.
                 """
                 {"source_account_number":"1234567890","amount":1,"currency":"IRR"}
@@ -174,34 +207,20 @@ class TransferControllerMvcTest {
                 {"source_account_number":"1234567890","dest_account_number":"0987654321",
                  "dest_iban":"IR123456789012345678901234","amount":1,"currency":"IRR"}
                 """,
-                // Same source and destination.
+                // Same source and destination account.
                 """
                 {"source_account_number":"1234567890","dest_account_number":"1234567890",
                  "amount":1,"currency":"IRR"}
                 """,
-                // Missing currency.
-                """
-                {"source_account_number":"1234567890","dest_account_number":"0987654321","amount":1}
-                """,
-                // Decimal JSON number must not be coerced to Long.
-                """
-                {"source_account_number":"1234567890","dest_account_number":"0987654321",
-                 "amount":1.5,"currency":"IRR"}
-                """,
-                // Invalid destination account format.
+                // Invalid internal destination format.
                 """
                 {"source_account_number":"1234567890","dest_account_number":"09876A4321",
                  "amount":1,"currency":"IRR"}
                 """,
-                // Iranian IBAN must have IR + exactly 24 ASCII digits.
+                // Invalid Iranian IBAN structure (not IR + 24 ASCII digits).
                 """
                 {"source_account_number":"1234567890","dest_iban":"IR1234",
                  "amount":1,"currency":"IRR"}
-                """,
-                // Amount must fit signed int64 even when the JSON token is an integer.
-                """
-                {"source_account_number":"1234567890","dest_account_number":"0987654321",
-                 "amount":9223372036854775808,"currency":"IRR"}
                 """
         );
 
@@ -216,6 +235,7 @@ class TransferControllerMvcTest {
                     .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
         }
 
+        // Invalid HTTP requests must never enter orchestration, reservation, or persistence.
         verify(transferService, never()).createTransfer(any(), anyString(), any());
     }
 
