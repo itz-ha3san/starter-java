@@ -113,6 +113,7 @@ class TransferPostgresIntegrationTest {
         assertEquals(0, count("idempotency_responses"));
         assertEquals(0, count("review_decisions"));
         assertEquals(0, count("saga_steps"));
+        assertEquals(0, count("s5_final_decisions"));
 
         context = new AnnotationConfigApplicationContext();
         context.register(TxConfiguration.class);
@@ -290,6 +291,40 @@ class TransferPostgresIntegrationTest {
                 deliveryId));
         assertEquals(1, count("review_decisions"),
                 "the append-only trigger must reject attempts to mutate a decision");
+    }
+
+    @Test
+    void postgresAllowsOnlyOneImmutableFinalS5DecisionPerTransfer() {
+        TransferService service = context.getBean("normalService", TransferService.class);
+        Transfer external = service.createTransfer(
+                new TransferService.CreateTransferRequest(
+                        "001200456789", null, "IR430120000000000000000001",
+                        2_500_000L, "IRR", "S5 final-decision integration"),
+                "pg-s5-final-idem-1", UUID.randomUUID());
+
+        TransferRepository repository = new TransferRepository(jdbc);
+        UUID firstEvent = UUID.fromString("0192f5a0-8111-7aaa-8bbb-0123456789ab");
+        UUID secondEvent = UUID.fromString("0192f5a0-8222-7aaa-8bbb-0123456789ab");
+        String payloadHash = "c".repeat(64);
+
+        assertEquals(TransferRepository.S5FinalDecisionRegistration.RECORDED,
+                repository.registerS5FinalDecision(
+                        external.id(), "SETTLED", firstEvent, payloadHash));
+        assertEquals(TransferRepository.S5FinalDecisionRegistration.ALREADY_RECORDED,
+                repository.registerS5FinalDecision(
+                        external.id(), "SETTLED", secondEvent, "d".repeat(64)));
+        assertEquals(TransferRepository.S5FinalDecisionRegistration.CONFLICTING_DECISION,
+                repository.registerS5FinalDecision(
+                        external.id(), "FAILED", secondEvent, "e".repeat(64)));
+
+        assertEquals(1, count("s5_final_decisions"));
+        assertEquals("SETTLED", jdbc.queryForObject(
+                "SELECT decision FROM s5_final_decisions WHERE transfer_id = ?",
+                String.class, external.id()));
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE s5_final_decisions SET decision = 'FAILED' WHERE transfer_id = ?",
+                external.id()));
+        assertEquals(1, count("s5_final_decisions"));
     }
 
     @Test
