@@ -60,10 +60,12 @@ public class OutboxDispatcher {
     public void dispatch() {
         List<OutboxMessage> batch = outboxRepository.claimBatch(batchSize);
         for (OutboxMessage item : batch) {
+            String correlationId = "-";
             try {
                 if (S4RiskAssessmentClient.OUTBOX_TOPIC.equals(item.topic())) {
+                    correlationId = item.messageKey();
                     log.info("outbox_dispatch target=S4-REST attempt={} message_id={} correlation_id={}",
-                            item.attempts(), item.id(), item.messageKey());
+                            item.attempts(), item.id(), correlationId);
                     S4RiskAssessmentClient.RiskAssessmentRequest request =
                             objectMapper.readValue(item.payload(),
                                     S4RiskAssessmentClient.RiskAssessmentRequest.class);
@@ -81,7 +83,7 @@ public class OutboxDispatcher {
                 } else {
                     MessageEnvelope envelope =
                             objectMapper.readValue(item.payload(), MessageEnvelope.class);
-                    String correlationId = envelope.getCorrelationId() == null
+                    correlationId = envelope.getCorrelationId() == null
                             ? "-" : envelope.getCorrelationId().toString();
                     log.info("outbox_dispatch target=KAFKA:{} attempt={} message_id={} correlation_id={}",
                             item.topic(), item.attempts(), item.id(), correlationId);
@@ -95,7 +97,7 @@ public class OutboxDispatcher {
                 Thread.currentThread().interrupt();
                 outboxRepository.markFailed(item.id(), ex.toString());
                 log.error("outbox_dispatch result=interrupted message_id={} target={} attempt={} correlation_id={}",
-                        item.id(), item.topic(), item.attempts(), item.messageKey(), ex);
+                        item.id(), item.topic(), item.attempts(), correlationId, ex);
                 return;
             } catch (Exception ex) {
                 outboxRepository.markFailed(item.id(), ex.toString());
