@@ -10,6 +10,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.transaction.TransactionSystemException;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
@@ -154,6 +156,20 @@ public class GlobalExceptionHandler {
         return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED",
                 "Idempotency key reused",
                 "The idempotency key was already used for a different request");
+    }
+
+    @ExceptionHandler(DataAccessResourceFailureException.class)
+    public ResponseEntity<ProblemDetail> handleDatabaseUnavailable(DataAccessResourceFailureException ex) {
+        log.error("Database resource unavailable; webhook effect could not be confirmed", ex);
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
+                "Service unavailable", "The event could not be durably committed; retry the identical event");
+    }
+
+    @ExceptionHandler(TransactionSystemException.class)
+    public ResponseEntity<ProblemDetail> handleTransactionOutcomeUnknown(TransactionSystemException ex) {
+        log.error("Database transaction outcome could not be confirmed", ex);
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
+                "Service unavailable", "The event outcome could not be confirmed; retry the identical event");
     }
 
     @ExceptionHandler(NoSuchElementException.class)
