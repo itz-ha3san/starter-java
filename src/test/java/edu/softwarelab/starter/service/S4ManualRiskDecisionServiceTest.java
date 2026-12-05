@@ -61,7 +61,7 @@ class S4ManualRiskDecisionServiceTest {
                 record.deliveryId().equals(DELIVERY_ID)
                         && record.decisionId().equals(INITIAL_DECISION_ID)
                         && record.applicationStatus().equals("APPLIED")));
-        verify(repository).updateStatus(TRANSFER_ID, TransferStatus.HOLDING, 4L);
+        verify(repository).updateStatus(TRANSFER_ID, TransferStatus.RISK_APPROVED, 4L);
         verify(repository).saveEvent(argThat(event ->
                 event.eventType().name().equals("RISK_REVIEW_DECISION_RECEIVED")));
     }
