@@ -10,7 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
-import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.DataAccessException;
 import org.springframework.transaction.TransactionSystemException;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -158,8 +158,8 @@ public class GlobalExceptionHandler {
                 "The idempotency key was already used for a different request");
     }
 
-    @ExceptionHandler(DataAccessResourceFailureException.class)
-    public ResponseEntity<ProblemDetail> handleDatabaseUnavailable(DataAccessResourceFailureException ex) {
+    @ExceptionHandler(DataAccessException.class)
+    public ResponseEntity<ProblemDetail> handleDatabaseUnavailable(DataAccessException ex) {
         log.error("Database resource unavailable; webhook effect could not be confirmed", ex);
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
                 "Service unavailable", "The event could not be durably committed; retry the identical event");
