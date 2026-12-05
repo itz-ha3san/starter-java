@@ -133,6 +133,7 @@ class TransferControllerMvcTest {
     void createTransferRejectsMalformedCorrelationId() throws Exception {
         mockMvc.perform(post("/api/v1/transfers")
                         .header("Idempotency-Key", "idem-003")
+                        .header("Authorization", "Bearer customer-token")
                         .header("X-Correlation-ID", "not-a-uuid")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validInternalTransferJson()))
