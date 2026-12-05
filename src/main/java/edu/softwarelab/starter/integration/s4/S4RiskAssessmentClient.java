@@ -54,7 +54,7 @@ public class S4RiskAssessmentClient {
     /** Create an assessment; the same idempotency key must be reused on retries. */
     public RiskAssessment assess(RiskAssessmentRequest request, UUID idempotencyKey,
                                  String correlationId) {
-        if (request == null || request.transactionId() == null) {
+        if (request == null || request.transaction_id() == null) {
             throw new IllegalArgumentException("S4 risk assessment request and transaction_id are required");
         }
         if (idempotencyKey == null) {
