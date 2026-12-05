@@ -30,6 +30,7 @@ public class S4RiskAssessmentClient {
     private static final String TOKEN_PATH = "/api/v1/auth/token/";
     private static final String REFRESH_PATH = "/api/v1/auth/token/refresh/";
     private static final String ASSESS_PATH = "/api/v1/risk-assessments";
+    public static final String OUTBOX_TOPIC = "http.s4.risk-assessments";
     private static final long ACCESS_TOKEN_LIFETIME_SECONDS = 270L;
 
     private final RestClient restClient;
