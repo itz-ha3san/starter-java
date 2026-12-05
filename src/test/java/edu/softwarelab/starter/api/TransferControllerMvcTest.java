@@ -31,6 +31,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferStatus;
 import edu.softwarelab.starter.service.TransferService;
+import edu.softwarelab.starter.integration.s4.S4CallbackJwtVerifier;
 
 @WebMvcTest(controllers = TransferController.class)
 @AutoConfigureMockMvc(addFilters = false)
@@ -41,6 +42,9 @@ class TransferControllerMvcTest {
 
     @MockitoBean
     private TransferService transferService;
+
+    @MockitoBean
+    private S4CallbackJwtVerifier callbackJwtVerifier;
 
     private static final UUID TRANSFER_ID = UUID.fromString("0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11");
     private static final UUID CORRELATION_ID = UUID.fromString("0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c21");
