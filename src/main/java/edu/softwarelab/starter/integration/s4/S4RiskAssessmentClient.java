@@ -8,6 +8,7 @@ import java.util.UUID;
 import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.JsonNode;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -288,7 +289,11 @@ public class S4RiskAssessmentClient {
             @JsonProperty("code") String code,
             @JsonProperty("message") String message,
             @JsonProperty("rule_id") UUID ruleId,
-            @JsonProperty("rule_revision") Integer ruleRevision) {
+            @JsonProperty("rule_revision") Integer ruleRevision,
+            @JsonProperty("rule_snapshot") JsonNode ruleSnapshot) {
+        public DecisionReason(String code, String message, UUID ruleId, Integer ruleRevision) {
+            this(code, message, ruleId, ruleRevision, null);
+        }
     }
 
     public static class S4ConfigurationException extends RuntimeException {
