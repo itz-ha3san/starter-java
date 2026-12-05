@@ -111,6 +111,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Validate Docker Compose configuration
+        run: docker compose --env-file env.example config --quiet
+
       - name: Set up Node.js 20
         uses: actions/setup-node@v4
         with:
