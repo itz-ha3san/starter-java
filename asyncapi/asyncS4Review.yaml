@@ -9,6 +9,14 @@ info:
     use. Open decisions include topic ownership, review_id lifecycle,
     UNKNOWN/timeout semantics, deadline handling, authentication, signature
     headers and conflicting-decision policy.
+
+    Open confirmations remain xx until S4 signs off:
+    - review-decision topic and partition key: xx
+    - review_id creation and lifecycle: xx
+    - whether UNKNOWN/no response is distinct from a real MANUAL_REVIEW: xx
+    - deadline ownership and late-decision behavior: xx
+    - SASL_SSL/ACL and optional HMAC headers/key rotation: xx
+    - reason_code allowlist and conflicting-decision policy: xx
 defaultContentType: application/json
 servers:
   local:
