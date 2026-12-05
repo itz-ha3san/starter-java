@@ -4,6 +4,9 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.List;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -268,18 +271,18 @@ public class S4RiskAssessmentClient {
     }
 
     public record RiskAssessment(
-            UUID decisionId,
-            UUID transactionId,
-            String decision,
-            OffsetDateTime evaluatedAt,
-            java.util.List<DecisionReason> reasons) {
+            @JsonProperty("decision_id") UUID decisionId,
+            @JsonProperty("transaction_id") UUID transactionId,
+            @JsonProperty("decision") String decision,
+            @JsonProperty("evaluated_at") OffsetDateTime evaluatedAt,
+            @JsonProperty("reasons") List<DecisionReason> reasons) {
     }
 
     public record DecisionReason(
-            String code,
-            String message,
-            UUID ruleId,
-            Integer ruleRevision) {
+            @JsonProperty("code") String code,
+            @JsonProperty("message") String message,
+            @JsonProperty("rule_id") UUID ruleId,
+            @JsonProperty("rule_revision") Integer ruleRevision) {
     }
 
     public static class S4ConfigurationException extends RuntimeException {
