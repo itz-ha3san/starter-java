@@ -50,7 +50,7 @@ class S4ManualRiskDecisionServiceTest {
                 TransferStatus.RISK_MANUAL_REVIEW, INITIAL_DECISION_ID,
                 OffsetDateTime.now(ZoneOffset.UTC).plusHours(2));
         when(repository.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
-        when(repository.updateStatus(TRANSFER_ID, TransferStatus.HOLDING, 4L)).thenReturn(true);
+        when(repository.updateStatus(TRANSFER_ID, TransferStatus.RISK_APPROVED, 4L)).thenReturn(true);
 
         var outcome = service.receive(
                 TRANSFER_ID, DELIVERY_ID, request(INITIAL_DECISION_ID, "APPROVE"),
