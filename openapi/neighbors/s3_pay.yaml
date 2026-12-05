@@ -40,8 +40,8 @@ paths:
         S4 calls this after its review queue item is decided. S3 verifies the
         service JWT, checks the transfer and original decision IDs, records the
         delivery and appends an immutable audit event in one database
-        transaction. APPROVE moves the transfer to HOLDING; REJECT moves it to
-        RISK_REJECTED. This endpoint does not itself execute a hold, capture,
+        transaction. APPROVE moves the transfer to RISK_APPROVED (waiting for the Saga's S2
+        hold step); REJECT moves it to RISK_REJECTED. This endpoint does not itself execute a hold, capture,
         transfer, release or settlement command.
 
         Delivery is at-least-once. S4 MUST reuse the same delivery_id as
