@@ -19,6 +19,7 @@ import jakarta.validation.constraints.Size;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -93,7 +94,16 @@ public class TransferController {
 
             @JsonProperty("description")
             @Size(max = 256, message = "description must be at most 256 characters")
-            String description
+            String description,
+
+            @JsonProperty("source_sheba")
+            @NotBlank(message = "source_sheba is required for S1 account ownership validation")
+            @Pattern(regexp = "^IR[0-9]{24}$", message = "source_sheba must be IR followed by 24 digits")
+            String sourceSheba,
+
+            @JsonProperty("destination_sheba")
+            @Pattern(regexp = "^IR[0-9]{24}$", message = "destination_sheba must be IR followed by 24 digits")
+            String destinationSheba
     ) {
         /**
          * Request-level invariants that span multiple fields. The service repeats
@@ -107,7 +117,16 @@ public class TransferController {
             if (hasInternalDestination == hasExternalDestination) {
                 return false;
             }
-            return !hasInternalDestination || (sourceAccountNumber != null && !sourceAccountNumber.equals(destAccountNumber));
+            if (sourceSheba == null || !sourceSheba.matches("^IR[0-9]{24}$")) return false;
+            if (hasInternalDestination) {
+                return sourceAccountNumber != null
+                        && !sourceAccountNumber.equals(destAccountNumber)
+                        && destinationSheba != null
+                        && destinationSheba.matches("^IR[0-9]{24}$");
+            }
+            // For an external transfer, dest_iban is also the destination
+            // Sheba passed to S1; a separate destination_sheba is not accepted.
+            return destinationSheba == null;
         }
 
         public TransferService.CreateTransferRequest toServiceRequest() {
@@ -117,7 +136,9 @@ public class TransferController {
                     destIban,
                     amount == null ? 0L : amount.longValueExact(),
                     currency,
-                    description
+                    description,
+                    sourceSheba,
+                    destinationSheba
             );
         }
     }
@@ -188,14 +209,21 @@ public class TransferController {
     public ResponseEntity<TransferDto> createTransfer(
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @RequestHeader(value = "X-Correlation-ID", required = false) String correlationIdHeader,
+            @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization,
             @Valid @RequestBody CreateTransferRequestDto body
     ) {
+        if (authorization == null || !authorization.startsWith("Bearer ")
+                || authorization.length() <= "Bearer ".length()) {
+            throw new IllegalArgumentException("Authorization Bearer customer token is required");
+        }
         UUID correlationId = parseCorrelationId(correlationIdHeader);
         log.info("POST /transfers idempotencyKey={} correlationId={} amount={}",
                 idempotencyKey, correlationId, body.amount());
 
         TransferService.CreateTransferRequest serviceReq = body.toServiceRequest();
-        Transfer created = transferService.createTransfer(serviceReq, idempotencyKey, correlationId);
+        Transfer created = transferService.createTransfer(
+                serviceReq, idempotencyKey, correlationId,
+                authorization.substring("Bearer ".length()).trim());
 
         URI location = ServletUriComponentsBuilder
                 .fromCurrentRequest()
