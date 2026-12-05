@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 class S5SettlementResultServiceTest {
     private static final UUID TRANSFER_ID = UUID.fromString("0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8b");
     private static final UUID EVENT_ID = UUID.fromString("0192f5a0-8a11-7b6c-8e4d-1a2b3c4d5e6f");
+    private static final UUID SECOND_EVENT_ID = UUID.fromString("0192f5a0-8a11-7b6c-8e4d-1a2b3c4d5e6a");
     private static final UUID CORRELATION_ID = UUID.fromString("f18c2e22-80c8-4e1f-bc73-1ccfc21d1c9f");
     private static final String IBAN = "IR430120000000000000000001";
     private TransferRepository transfers;
@@ -62,6 +63,8 @@ class S5SettlementResultServiceTest {
         when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
         when(transfers.registerProcessedEvent(eq("S5"), eq(EVENT_ID), eq(TRANSFER_ID), anyString()))
                 .thenReturn(true);
+        when(transfers.registerS5FinalDecision(eq(TRANSFER_ID), eq("SETTLED"), eq(EVENT_ID), anyString()))
+                .thenReturn(TransferRepository.S5FinalDecisionRegistration.RECORDED);
         when(transfers.updateExternalReferenceAndStatus(
                 eq(TRANSFER_ID), eq("S5-REF-001"), eq(TransferStatus.CLEARING), eq(4L))).thenReturn(true);
 
@@ -95,7 +98,7 @@ class S5SettlementResultServiceTest {
                 .thenReturn(true);
 
         var rejected = MessageEnvelope.builder()
-                .messageId(EVENT_ID).schemaVersion("3.0").transactionId(TRANSFER_ID)
+                .messageId(eventId).schemaVersion("3.0").transactionId(TRANSFER_ID)
                 .correlationId(CORRELATION_ID).causationId(commands.messageId("s5-external-transfer", TRANSFER_ID))
                 .occurredAt(OffsetDateTime.now(ZoneOffset.UTC)).producer("S5-STL")
                 .messageType("ExecuteExternalTransferResult.v3")
@@ -116,6 +119,8 @@ class S5SettlementResultServiceTest {
         when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
         when(transfers.registerProcessedEvent(eq("S5"), eq(EVENT_ID), eq(TRANSFER_ID), anyString()))
                 .thenReturn(true);
+        when(transfers.registerS5FinalDecision(eq(TRANSFER_ID), eq("FAILED"), eq(EVENT_ID), anyString()))
+                .thenReturn(TransferRepository.S5FinalDecisionRegistration.RECORDED);
         when(transfers.updateStatus(TRANSFER_ID, TransferStatus.COMPENSATING, 4L)).thenReturn(true);
 
         assertEquals(S5SettlementResultService.Outcome.APPLIED,
@@ -128,6 +133,53 @@ class S5SettlementResultServiceTest {
     }
 
     @Test
+    void settledThenConflictingFailedWebhookQueuesCaptureOnlyOnce() {
+        Transfer transfer = transfer(TransferStatus.CLEARING);
+        when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
+        when(transfers.registerProcessedEvent(eq("S5"), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(true);
+        when(transfers.registerS5FinalDecision(eq(TRANSFER_ID), eq("SETTLED"), eq(EVENT_ID), anyString()))
+                .thenReturn(TransferRepository.S5FinalDecisionRegistration.RECORDED);
+        when(transfers.registerS5FinalDecision(eq(TRANSFER_ID), eq("FAILED"), eq(SECOND_EVENT_ID), anyString()))
+                .thenReturn(TransferRepository.S5FinalDecisionRegistration.CONFLICTING_DECISION);
+        when(transfers.updateExternalReferenceAndStatus(
+                eq(TRANSFER_ID), eq("S5-REF-001"), eq(TransferStatus.CLEARING), eq(4L))).thenReturn(true);
+
+        assertEquals(S5SettlementResultService.Outcome.APPLIED,
+                service.receive(EVENT_ID, envelope(EVENT_ID, "APPLIED", "SETTLED", Map.of())));
+        assertEquals(S5SettlementResultService.Outcome.IGNORED,
+                service.receive(SECOND_EVENT_ID, envelope(SECOND_EVENT_ID, "APPLIED", "FAILED", Map.of())));
+
+        verify(outbox, times(1)).enqueue(any(UUID.class), eq(TRANSFER_ID),
+                eq(SagaCommandService.S2_CAPTURE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
+        verify(outbox, never()).enqueue(any(UUID.class), eq(TRANSFER_ID),
+                eq(SagaCommandService.S2_RELEASE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
+    }
+
+    @Test
+    void failedThenOutOfOrderSettledWebhookQueuesReleaseOnlyOnce() {
+        Transfer transfer = transfer(TransferStatus.CLEARING);
+        when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
+        when(transfers.registerProcessedEvent(eq("S5"), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(true);
+        when(transfers.registerS5FinalDecision(eq(TRANSFER_ID), eq("FAILED"), eq(EVENT_ID), anyString()))
+                .thenReturn(TransferRepository.S5FinalDecisionRegistration.RECORDED);
+        when(transfers.registerS5FinalDecision(eq(TRANSFER_ID), eq("SETTLED"), eq(SECOND_EVENT_ID), anyString()))
+                .thenReturn(TransferRepository.S5FinalDecisionRegistration.CONFLICTING_DECISION);
+        when(transfers.updateStatus(TRANSFER_ID, TransferStatus.COMPENSATING, 4L)).thenReturn(true);
+
+        assertEquals(S5SettlementResultService.Outcome.APPLIED,
+                service.receive(EVENT_ID, envelope(EVENT_ID, "APPLIED", "FAILED", Map.of())));
+        assertEquals(S5SettlementResultService.Outcome.IGNORED,
+                service.receive(SECOND_EVENT_ID, envelope(SECOND_EVENT_ID, "APPLIED", "SETTLED", Map.of())));
+
+        verify(outbox, times(1)).enqueue(any(UUID.class), eq(TRANSFER_ID),
+                eq(SagaCommandService.S2_RELEASE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
+        verify(outbox, never()).enqueue(any(UUID.class), eq(TRANSFER_ID),
+                eq(SagaCommandService.S2_CAPTURE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
+    }
+
+    @Test
     void eventIdMustEqualEnvelopeMessageId() {
         MessageEnvelope body = envelope("APPLIED", "SETTLED", Map.of());
         assertThrows(IllegalArgumentException.class,
@@ -136,6 +188,11 @@ class S5SettlementResultServiceTest {
     }
 
     private MessageEnvelope envelope(String outcome, String status, Map<String, Object> extra) {
+        return envelope(EVENT_ID, outcome, status, extra);
+    }
+
+    private MessageEnvelope envelope(UUID eventId, String outcome, String status,
+                                     Map<String, Object> extra) {
         Map<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("dest_iban", IBAN);
         data.put("amount", 2_500_000L);
