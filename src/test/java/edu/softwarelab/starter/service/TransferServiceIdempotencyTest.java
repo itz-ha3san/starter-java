@@ -102,6 +102,8 @@ class TransferServiceIdempotencyTest {
                 new TransferService.CreateTransferRequest(
                         "1234567890", "0987654321", null, 0L, "IRR", null),
                 new TransferService.CreateTransferRequest(
+                        "1234567890", "0987654321", null, -1L, "IRR", null),
+                new TransferService.CreateTransferRequest(
                         "1234567890", "0987654321", "IR123456789012345678901234",
                         1L, "IRR", null),
                 new TransferService.CreateTransferRequest(
@@ -120,9 +122,10 @@ class TransferServiceIdempotencyTest {
                     () -> service.createTransfer(request, idempotencyKey, UUID.randomUUID()));
         }
 
+        // Validation must run before even reading idempotency state.
         verify(transferRepository, never()).findByIdempotencyKey(anyString());
-        verify(transferRepository, never()).save(any(Transfer.class));
-        verifyNoInteractions(outboxRepository);
+        // No transfer row/event may be written and no outbox message may be created.
+        verifyNoInteractions(transferRepository, outboxRepository);
     }
 
     @Test
