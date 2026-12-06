@@ -391,4 +391,58 @@ class TransferPostgresIntegrationTest {
         assertEquals(0, count("outbox_messages"));
         assertEquals(0, count("idempotency_responses"));
     }
+
+    @Test
+    void s2CommandsPersistStableOperationAndPayloadThroughTransactionalOutbox() throws Exception {
+        TransferService transferService = context.getBean("normalService", TransferService.class);
+        Transfer transfer = transferService.createTransfer(
+                request(), "pg-s2-command-idem-1", UUID.randomUUID());
+
+        edu.softwarelab.starter.domain.SagaStepRepository steps =
+                new edu.softwarelab.starter.domain.SagaStepRepository(jdbc);
+        OutboxRepository outbox = new OutboxRepository(jdbc);
+        edu.softwarelab.starter.service.S2CommandPublisher publisher =
+                new edu.softwarelab.starter.service.S2CommandPublisher(
+                        steps, outbox, new ObjectMapper().findAndRegisterModules());
+
+        UUID firstMessageId = publisher.publishHoldFunds(transfer);
+        String firstPayload = jdbc.queryForObject(
+                "SELECT payload::text FROM outbox_messages WHERE id = ?",
+                String.class, firstMessageId);
+        UUID firstOperationId = jdbc.queryForObject(
+                "SELECT operation_id FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
+                UUID.class, transfer.id());
+
+        UUID replayMessageId = publisher.publishHoldFunds(transfer);
+        String replayPayload = jdbc.queryForObject(
+                "SELECT payload::text FROM outbox_messages WHERE id = ?",
+                String.class, replayMessageId);
+        UUID replayOperationId = jdbc.queryForObject(
+                "SELECT operation_id FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
+                UUID.class, transfer.id());
+
+        assertEquals(firstMessageId, replayMessageId);
+        assertEquals(firstOperationId, replayOperationId);
+        assertEquals(firstPayload, replayPayload);
+        assertEquals(1, count("outbox_messages"));
+        assertEquals(1, count("saga_steps"));
+
+        publisher.publishExecuteInternalTransfer(transfer);
+        publisher.publishCaptureFunds(transfer);
+        publisher.publishReleaseFunds(transfer);
+        publisher.publishReverseTransfer(transfer);
+        publisher.publishInquireLedgerOperation(transfer);
+
+        assertEquals(6, count("outbox_messages"));
+        assertEquals(6, count("saga_steps"));
+
+        var command = new ObjectMapper().readTree(firstPayload);
+        assertEquals("3.0", command.path("schema_version").asText());
+        assertEquals("HoldFunds.v3", command.path("message_type").asText());
+        assertEquals(firstOperationId.toString(), command.path("operation_id").asText());
+        assertEquals("001200456789", command.path("data").path("src_account_id").asText());
+        assertEquals(2_500_000L, command.path("data").path("amount").asLong());
+        assertEquals("IRR", command.path("data").path("currency").asText());
+    }
+
 }
