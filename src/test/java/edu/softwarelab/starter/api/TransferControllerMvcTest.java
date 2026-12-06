@@ -61,6 +61,7 @@ class TransferControllerMvcTest {
     @Test
     void createTransferReturns201LocationAndSnakeCaseBody() throws Exception {
         Transfer transfer = sampleTransfer();
+        when(ownerResolver.isEnabled()).thenReturn(true);
         when(ownerResolver.resolveOwnerId("Bearer customer-token")).thenReturn(Optional.of(OWNER_ID));
         when(transferService.createTransfer(
                 any(), eq("idem-001"), eq(CORRELATION_ID), eq("customer-token"), eq(OWNER_ID)))
@@ -171,8 +172,28 @@ class TransferControllerMvcTest {
     }
 
     @Test
+    void legacyTransferDetailAndEventsRemainAvailableWhenOwnerAuthIsDisabled() throws Exception {
+        when(ownerResolver.isEnabled()).thenReturn(false);
+        when(transferService.getTransfer(TRANSFER_ID)).thenReturn(sampleTransfer());
+        when(transferService.getTransferEvents(TRANSFER_ID, null, null))
+                .thenReturn(new TransferService.EventPage(List.of(), null));
+
+        mockMvc.perform(get("/api/v1/transfers/{id}", TRANSFER_ID))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(TRANSFER_ID.toString()));
+
+        mockMvc.perform(get("/api/v1/transfers/{id}/events", TRANSFER_ID))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isArray());
+
+        verify(transferService).getTransfer(TRANSFER_ID);
+        verify(transferService).getTransferEvents(TRANSFER_ID, null, null);
+    }
+
+    @Test
     void listTransfersRequiresAnAuthenticatedOwnerAndReturnsCursorPage() throws Exception {
         TransferHistoryFilter filter = new TransferHistoryFilter(null, null, Set.of());
+        when(ownerResolver.isEnabled()).thenReturn(true);
         when(ownerResolver.resolveOwnerId("Bearer owner-token")).thenReturn(Optional.of(OWNER_ID));
         when(transferService.getTransferHistory(eq(OWNER_ID), eq(filter), org.mockito.ArgumentMatchers.isNull(), eq(10)))
                 .thenReturn(new TransferHistoryPage<>(List.of(sampleTransfer()), "next-cursor"));
@@ -203,6 +224,7 @@ class TransferControllerMvcTest {
 
     @Test
     void getTransferReturnsTransferDto() throws Exception {
+        when(ownerResolver.isEnabled()).thenReturn(true);
         when(ownerResolver.resolveOwnerId("Bearer owner-token")).thenReturn(Optional.of(OWNER_ID));
         when(transferService.getTransfer(TRANSFER_ID, OWNER_ID)).thenReturn(sampleTransfer());
 
@@ -216,6 +238,7 @@ class TransferControllerMvcTest {
 
     @Test
     void getTransferMapsMissingResourceTo404Problem() throws Exception {
+        when(ownerResolver.isEnabled()).thenReturn(true);
         when(ownerResolver.resolveOwnerId("Bearer owner-token")).thenReturn(Optional.of(OWNER_ID));
         when(transferService.getTransfer(TRANSFER_ID, OWNER_ID))
                 .thenThrow(new NoSuchElementException("Transfer not found: " + TRANSFER_ID));
@@ -235,6 +258,7 @@ class TransferControllerMvcTest {
                 "CREATED",
                 "{}",
                 OffsetDateTime.parse("2026-11-08T10:15:30Z"));
+        when(ownerResolver.isEnabled()).thenReturn(true);
         when(ownerResolver.resolveOwnerId("Bearer owner-token")).thenReturn(Optional.of(OWNER_ID));
         when(transferService.getTransferEvents(TRANSFER_ID, "cursor-1", 10, OWNER_ID))
                 .thenReturn(new TransferService.EventPage(List.of(event), "cursor-2"));
