@@ -5,6 +5,9 @@ import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.UUID;
 import java.util.Objects;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -133,17 +136,24 @@ public class S2SettlementResultService {
                 return;
             }
         }
-        if (!transfers.registerProcessedMessage("S2", envelope.getMessageId(), transferId)) {
-            log.info("Duplicate S2 result ignored transfer={} message_id={}",
-                    transferId, envelope.getMessageId());
-            return;
-        }
-
         String resultJson;
         try {
             resultJson = objectMapper.writeValueAsString(envelope);
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Could not serialize S2 result", ex);
+        }
+        TransferRepository.S2ResultInboxRegistration inboxResult =
+                transfers.registerS2ResultMessage(envelope.getMessageId(), envelope.getOperationId(),
+                        transferId, sha256(resultJson));
+        if (inboxResult == TransferRepository.S2ResultInboxRegistration.DUPLICATE) {
+            log.info("Duplicate S2 result ignored transfer={} message_id={}",
+                    transferId, envelope.getMessageId());
+            return;
+        }
+        if (inboxResult == TransferRepository.S2ResultInboxRegistration.CONFLICT) {
+            log.warn("Ignoring S2 message_id reuse with a different operation or payload message_id={}",
+                    envelope.getMessageId());
+            return;
         }
         if (!steps.recordResult(transferId, expectedStep, outcome, resultJson)) {
             audit(transferId, TransferEventType.S2_RESULT_UNKNOWN, envelope,
@@ -318,6 +328,16 @@ public class S2SettlementResultService {
                 new TypeReference<Map<String, Object>>() { });
         Object value = data.get("status");
         return value instanceof String text ? text : null;
+    }
+
+    private static String sha256(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 is unavailable", ex);
+        }
     }
 
     private boolean validateCausation(MessageEnvelope envelope, SagaStep sagaStep) {
