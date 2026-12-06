@@ -247,7 +247,7 @@ class TransferPostgresIntegrationTest {
         OutboxRepository outbox = new OutboxRepository(jdbc);
         TransactionTemplate tx = new TransactionTemplate(
                 context.getBean(PlatformTransactionManager.class));
-        assertEquals(1, tx.execute(status -> outbox.claimBatch(10).size()));
+        assertEquals(Integer.valueOf(1), tx.execute(status -> outbox.claimBatch(10).size()));
 
         OffsetDateTime firstAttempt = jdbc.queryForObject(
                 "SELECT first_attempted_at FROM outbox_messages WHERE id = ?",
@@ -259,7 +259,7 @@ class TransferPostgresIntegrationTest {
                    SET status = 'PENDING', locked_until = NULL, available_at = now()
                  WHERE id = ?
                 """, outboxId);
-        assertEquals(1, tx.execute(status -> outbox.claimBatch(10).size()));
+        assertEquals(Integer.valueOf(1), tx.execute(status -> outbox.claimBatch(10).size()));
 
         OffsetDateTime retryAttempt = jdbc.queryForObject(
                 "SELECT first_attempted_at FROM outbox_messages WHERE id = ?",
