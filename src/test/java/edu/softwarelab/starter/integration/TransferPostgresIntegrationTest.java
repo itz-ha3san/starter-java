@@ -411,6 +411,20 @@ class TransferPostgresIntegrationTest {
                 service.getTransferHistory(ownerB, filter, null, 10);
         assertEquals(List.of(bNewest.id()), otherOwner.data().stream().map(Transfer::id).toList());
 
+        TransferHistoryFilter byTimeAndStatus = new TransferHistoryFilter(
+                now.minusHours(6), null, Set.of(TransferStatus.PENDING));
+        TransferHistoryPage<Transfer> filtered =
+                service.getTransferHistory(ownerA, byTimeAndStatus, null, 10);
+        assertEquals(List.of(aNew.id()), filtered.data().stream().map(Transfer::id).toList());
+
+        TransferHistoryFilter noMatchingStatus = new TransferHistoryFilter(
+                null, null, Set.of(TransferStatus.RISK_CHECKING));
+        assertTrue(service.getTransferHistory(ownerA, noMatchingStatus, null, 10).data().isEmpty());
+
+        assertThrows(java.util.NoSuchElementException.class,
+                () -> service.getTransfer(aNew.id(), ownerB),
+                "a transfer detail lookup must also enforce the owner predicate");
+
         assertThrows(IllegalArgumentException.class,
                 () -> service.getTransferHistory(ownerB, filter, first.cursorNext(), 1),
                 "a cursor created for another owner must be rejected");
