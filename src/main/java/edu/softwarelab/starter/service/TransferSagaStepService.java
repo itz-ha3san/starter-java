@@ -24,11 +24,11 @@ public class TransferSagaStepService {
     private static final Logger log = LoggerFactory.getLogger(TransferSagaStepService.class);
 
     private final TransferRepository transferRepository;
-    private final SagaCommandService commands;
+    private final S2CommandPublisher commands;
     private final ObjectMapper objectMapper;
 
     public TransferSagaStepService(TransferRepository transferRepository,
-                                   SagaCommandService commands,
+                                   S2CommandPublisher commands,
                                    ObjectMapper objectMapper) {
         this.transferRepository = transferRepository;
         this.commands = commands;
@@ -41,14 +41,14 @@ public class TransferSagaStepService {
                 .orElseThrow(() -> new NoSuchElementException("Transfer not found: " + transferId));
         if (transfer.status() != TransferStatus.RISK_APPROVED) return false;
 
-        UUID commandId = commands.enqueueHoldFunds(transfer);
+        UUID commandId = commands.publishHoldFunds(transfer);
         if (!transferRepository.updateStatus(transfer.id(), TransferStatus.HOLDING, transfer.version())) {
             throw new IllegalStateException("Could not atomically start S2 hold for " + transferId);
         }
         appendEvent(transfer.id(), TransferEventType.FUNDS_HOLD_REQUESTED, Map.of(
                 "command_message_id", commandId,
                 "operation_id", commands.operationId("s2-hold", transfer.id()),
-                "topic", SagaCommandService.S2_HOLD_TOPIC,
+                "topic", S2CommandPublisher.HOLD_TOPIC,
                 "correlation_id", transfer.correlationId()));
         log.info("S2 HoldFunds queued transfer={} message_id={} correlation_id={}",
                 transfer.id(), commandId, transfer.correlationId());

@@ -12,6 +12,7 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.domain.OutboxRepository;
+import edu.softwarelab.starter.domain.SagaStepRepository;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
@@ -27,6 +28,8 @@ class S2SettlementResultServiceTest {
     private TransferRepository transfers;
     private OutboxRepository outbox;
     private SagaCommandService commands;
+    private SagaStepRepository steps;
+    private S2CommandPublisher s2Commands;
     private S2SettlementResultService service;
 
     @BeforeEach
@@ -34,7 +37,18 @@ class S2SettlementResultServiceTest {
         transfers = mock(TransferRepository.class);
         outbox = mock(OutboxRepository.class);
         commands = new SagaCommandService(outbox, new ObjectMapper().findAndRegisterModules());
-        service = new S2SettlementResultService(transfers, commands, new ObjectMapper().findAndRegisterModules());
+        steps = mock(SagaStepRepository.class);
+        when(steps.ensureStep(any(UUID.class), anyString())).thenAnswer(invocation -> {
+            UUID transferId = invocation.getArgument(0);
+            String step = invocation.getArgument(1);
+            return new SagaStepRepository.SagaStep(UUID.randomUUID(), transferId, step,
+                    commands.operationId(step, transferId), "PENDING", 0, null, null, null);
+        });
+        when(steps.persistCommandPayload(any(UUID.class), anyString(), anyString()))
+                .thenAnswer(invocation -> invocation.getArgument(2));
+        s2Commands = new S2CommandPublisher(steps, outbox, new ObjectMapper().findAndRegisterModules());
+        service = new S2SettlementResultService(
+                transfers, commands, s2Commands, new ObjectMapper().findAndRegisterModules());
     }
 
     @Test
@@ -104,7 +118,7 @@ class S2SettlementResultServiceTest {
 
         verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.COMPENSATING, 4L);
         verify(outbox).enqueue(any(UUID.class), eq(TRANSFER_ID),
-                eq(SagaCommandService.S2_RELEASE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
+                eq(S2CommandPublisher.RELEASE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
         verify(transfers, never()).updateStatus(TRANSFER_ID, TransferStatus.FAILED, 4L);
     }
 
