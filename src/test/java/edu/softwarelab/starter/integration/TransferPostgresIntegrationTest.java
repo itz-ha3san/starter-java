@@ -259,6 +259,21 @@ class TransferPostgresIntegrationTest {
                 "SELECT status FROM transfers WHERE id = ?", String.class, created.id()));
         assertEquals(decisionId, jdbc.queryForObject(
                 "SELECT risk_decision_id FROM transfers WHERE id = ?", UUID.class, created.id()));
+        assertEquals("MANUAL_REVIEW", jdbc.queryForObject(
+                "SELECT review_reason FROM transfers WHERE id = ?", String.class, created.id()));
+
+        OffsetDateTime reviewDeadline = jdbc.queryForObject(
+                "SELECT review_deadline_at FROM transfers WHERE id = ?",
+                OffsetDateTime.class, created.id());
+        assertNotNull(reviewDeadline);
+        assertTrue(reviewDeadline.isAfter(OffsetDateTime.now(ZoneOffset.UTC).plusHours(23)),
+                "manual-review deadline must be set using the configured S3-owned timeout");
+
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM saga_steps WHERE transfer_id = ?", Integer.class, created.id()),
+                "manual review must not start a financial Saga step before human approval");
+        assertEquals(1, count("outbox_messages"),
+                "only the initial S4 risk-assessment request may be queued before approval");
 
         S4ManualRiskDecisionService callbackService =
                 new S4ManualRiskDecisionService(transferRepository, mapper);
