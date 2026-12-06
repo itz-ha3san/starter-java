@@ -123,6 +123,45 @@ class S2SettlementResultServiceTest {
         verify(transfers, never()).updateStatus(TRANSFER_ID, TransferStatus.FAILED, 4L);
     }
 
+    @Test
+    void pendingResultIsRecordedWithoutTreatingItAsSuccess() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
+        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(true);
+
+        service.apply(envelope("HoldFundsResult.v3", "s2-hold", "PENDING", null));
+
+        verify(steps).recordResult(eq(TRANSFER_ID), eq("s2-hold"), eq("PENDING"), anyString());
+        verify(transfers, never()).updateStatus(any(), any(), anyLong());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void terminalSagaStepCannotBeOverwrittenByLateResult() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.SETTLED, true)));
+        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(true);
+        when(steps.recordResult(TRANSFER_ID, "s2-internal-transfer", "APPLIED", anyString()))
+                .thenReturn(false);
+
+        service.apply(envelope("ExecuteInternalTransferResult.v3",
+                "s2-internal-transfer", "APPLIED", "INTERNAL_TRANSFERRED"));
+
+        verify(transfers, never()).updateStatus(any(), any(), anyLong());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void mismatchedTransactionIdIsIgnoredBeforeInboxRegistration() {
+        MessageEnvelope valid = envelope("HoldFundsResult.v3", "s2-hold", "APPLIED", "HELD");
+        valid.setTransactionId(UUID.randomUUID());
+
+        service.apply(valid);
+
+        verify(transfers, never()).registerProcessedMessage(anyString(), any(), any());
+        verify(transfers, never()).updateStatus(any(), any(), anyLong());
+    }
+
     private MessageEnvelope envelope(String messageType, String step, String outcome, String ledgerStatus) {
         Object data = ledgerStatus == null ? null : Map.of("status", ledgerStatus);
         String commandType = switch (messageType) {
