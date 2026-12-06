@@ -57,7 +57,7 @@ public class SagaStepRepository {
 
     @Transactional
     public void recordResult(UUID transferId, String step, String status, String resultJson) {
-        if (!java.util.Set.of("APPLIED", "REJECTED", "UNKNOWN", "COMPENSATING", "FAILED")
+        if (!java.util.Set.of("PENDING", "APPLIED", "REJECTED", "UNKNOWN", "COMPENSATING", "FAILED")
                 .contains(status)) {
             throw new IllegalArgumentException("Unsupported saga step result status: " + status);
         }
