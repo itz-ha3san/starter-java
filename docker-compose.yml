@@ -1,12 +1,11 @@
 services:
-  # Main application database
   db:
     image: postgres:16-alpine
     container_name: s3-db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_USER: ${DB_USER:?Set DB_USER in .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
       POSTGRES_DB: ${DB_NAME:-paymentdb}
     ports:
       - "${DB_PORT:-5432}:5432"
@@ -59,16 +58,11 @@ services:
       - -c
       - |
         set -e
-        # Wait up to 60s for kafka to actually accept connections, even after the
-        # healthcheck reports healthy (KRaft recovery can lag the listener).
         for i in $$(seq 1 60); do
-          if kafka-topics --bootstrap-server kafka:29092 --list >/dev/null 2>&1; then
-            break
-          fi
+          if kafka-topics --bootstrap-server kafka:29092 --list >/dev/null 2>&1; then break; fi
           echo "waiting for kafka broker... attempt $$i/60"
           sleep 1
         done
-
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s5.command.transfer.external.v3 --partitions 3 --replication-factor 1
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s5.command.transfer.inquire.v3 --partitions 3 --replication-factor 1
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s5.s3.event.operation-result.v3 --partitions 3 --replication-factor 1
@@ -81,7 +75,6 @@ services:
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.transfer.reverse.v3 --partitions 3 --replication-factor 1
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.operation.inquire.v3 --partitions 3 --replication-factor 1
         kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s2.s3.event.operation-result.v3 --partitions 3 --replication-factor 1
-
         echo 'All LabBank S3 topics created.'
     restart: "no"
 
@@ -98,28 +91,33 @@ services:
         condition: service_completed_successfully
     environment:
       DB_HOST: db
-      # DB_PORT in .env controls the host-published port only. Inside the Compose network,
-      # the app must always connect to PostgreSQL's internal port 5432.
+      # DB_PORT in .env is the host-published port; container-to-container stays on 5432.
       DB_PORT: 5432
       DB_NAME: ${DB_NAME:-paymentdb}
-      DB_USER: ${DB_USER:-postgres}
-      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      DB_USER: ${DB_USER:?Set DB_USER in .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
-      # Customer JWT auth stays disabled until S1 confirms algorithm, issuer, key and owner claim.
       S3_AUTH_ENABLED: ${S3_AUTH_ENABLED:-false}
-      S3_JWT_SECRET: ${S3_JWT_SECRET:-xx}
-      S3_OWNER_CLAIM: ${S3_OWNER_CLAIM:-xx}
-      # S4-RSK First-Contract REST integration. Set URL to http://risk:8084 on labbank-platform.
+      S3_JWT_SECRET: ${S3_JWT_SECRET:-}
+      S3_OWNER_CLAIM: ${S3_OWNER_CLAIM:-owner_id}
       S4_RSK_BASE_URL: ${S4_RSK_BASE_URL:-http://host.docker.internal:8084}
       S4_RSK_USERNAME: ${S4_RSK_USERNAME:-}
       S4_RSK_PASSWORD: ${S4_RSK_PASSWORD:-}
-      # S4 -> S3 callback JWT profile is proposed and must be confirmed by S4 before production.
       S4_CALLBACK_JWT_SECRET: ${S4_CALLBACK_JWT_SECRET:-}
       S4_CALLBACK_JWT_ISSUER: ${S4_CALLBACK_JWT_ISSUER:-labbank-s4-rsk}
       S4_CALLBACK_JWT_AUDIENCE: ${S4_CALLBACK_JWT_AUDIENCE:-s3-payment-service}
       S3_REVIEW_TIMEOUT_HOURS: ${S3_REVIEW_TIMEOUT_HOURS:-24}
       S3_RISK_ASSESSMENT_TIMEOUT_SECONDS: ${S3_RISK_ASSESSMENT_TIMEOUT_SECONDS:-10}
       S4_KAFKA_LEGACY_ENABLED: ${S4_KAFKA_LEGACY_ENABLED:-false}
+      S1_CONNECT_TIMEOUT_MS: ${S1_CONNECT_TIMEOUT_MS:-500}
+      S1_READ_TIMEOUT_MS: ${S1_READ_TIMEOUT_MS:-2000}
+      S4_RSK_CONNECT_TIMEOUT_MS: ${S4_RSK_CONNECT_TIMEOUT_MS:-500}
+      S4_RSK_READ_TIMEOUT_MS: ${S4_RSK_READ_TIMEOUT_MS:-2000}
+      S4_RSK_MAX_ATTEMPTS: ${S4_RSK_MAX_ATTEMPTS:-3}
+      S3_KAFKA_REQUEST_TIMEOUT_MS: ${S3_KAFKA_REQUEST_TIMEOUT_MS:-5000}
+      S3_KAFKA_DELIVERY_TIMEOUT_MS: ${S3_KAFKA_DELIVERY_TIMEOUT_MS:-10000}
+      S3_SAGA_POLL_INTERVAL_MS: ${S3_SAGA_POLL_INTERVAL_MS:-500}
+      S3_OUTBOX_KAFKA_SEND_TIMEOUT_MS: ${S3_OUTBOX_KAFKA_SEND_TIMEOUT_MS:-12000}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
@@ -147,16 +145,14 @@ services:
     ports:
       - "${FRONTEND_PORT:-3000}:80"
 
-  # Isolated PostgreSQL database used only by integration tests.
-  # Start it with: docker compose --profile test up -d db-test
   db-test:
     image: postgres:16-alpine
     container_name: s3-db-test
     profiles: ["test"]
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${TEST_DB_USER:-test_user}
-      POSTGRES_PASSWORD: ${TEST_DB_PASSWORD:-test_password}
+      POSTGRES_USER: ${TEST_DB_USER:?Set TEST_DB_USER in .env}
+      POSTGRES_PASSWORD: ${TEST_DB_PASSWORD:?Set TEST_DB_PASSWORD in .env}
       POSTGRES_DB: ${TEST_DB_NAME:-paymentdb_test}
     ports:
       - "${TEST_DB_PORT:-5433}:5432"
