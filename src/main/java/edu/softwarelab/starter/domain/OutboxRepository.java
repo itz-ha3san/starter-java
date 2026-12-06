@@ -60,6 +60,24 @@ public class OutboxRepository {
                 ), batchSize);
     }
 
+    /**
+     * Records the first actual dispatch start, not batch-claim time. The
+     * attempts predicate fences off a stale batch item after its lease was
+     * reclaimed by another dispatcher.
+     */
+    @Transactional
+    public boolean markDispatchStarted(UUID id, int expectedAttempt) {
+        int rows = jdbc.update("""
+                UPDATE outbox_messages
+                   SET first_attempted_at = COALESCE(first_attempted_at, clock_timestamp())
+                 WHERE id = ?
+                   AND status = 'PROCESSING'
+                   AND attempts = ?
+                   AND locked_until >= now()
+                """, id, expectedAttempt);
+        return rows == 1;
+    }
+
     @Transactional
     public void markPublished(UUID id) {
         jdbc.update("""

@@ -88,14 +88,14 @@ class TransferStatusTest {
     }
 
     /**
-     * The transfer_events append-only log discriminates on 22 event types, including
+     * The transfer_events append-only log discriminates on 24 event types, including
      * explicit hold, capture, release, uncertainty and webhook audit points. Drift here would break the event-sourcing replay contract.
      */
     @Test
-    void transferEventTypeHasExactlyTwentyTwoValues() {
+    void transferEventTypeHasExactlyTwentyFourValues() {
         TransferEventType[] values = TransferEventType.values();
-        assertEquals(22, values.length,
-                "TransferEventType must define exactly 22 event types");
+        assertEquals(24, values.length,
+                "TransferEventType must define exactly 24 event types");
     }
 
     @Test
@@ -105,6 +105,8 @@ class TransferStatusTest {
                 TransferEventType.RISK_ASSESSMENT_REQUESTED,
                 TransferEventType.AUTHORIZATION_CHECKED,
                 TransferEventType.RISK_ASSESSED,
+                TransferEventType.RISK_ASSESSMENT_TIMEOUT,
+                TransferEventType.RISK_REVIEW_EXPIRED,
                 TransferEventType.RISK_REVIEW_DECISION_RECEIVED,
                 TransferEventType.RISK_REVIEW_DECISION_LATE,
                 TransferEventType.RISK_REVIEW_DECISION_CONFLICT,

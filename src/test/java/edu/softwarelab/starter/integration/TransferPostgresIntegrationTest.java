@@ -5,11 +5,14 @@ import edu.softwarelab.starter.domain.OutboxRepository;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
+import edu.softwarelab.starter.domain.TransferEvent;
+import edu.softwarelab.starter.domain.TransferEventType;
 import edu.softwarelab.starter.api.S4ManualRiskDecisionRequest;
 import edu.softwarelab.starter.service.S4ManualRiskDecisionService;
 import edu.softwarelab.starter.service.S4RiskAssessmentService;
 import edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient;
 import edu.softwarelab.starter.service.TransferService;
+import edu.softwarelab.starter.service.RiskAssessmentTimeoutService;
 import edu.softwarelab.starter.service.TransferHistoryFilter;
 import edu.softwarelab.starter.service.TransferHistoryPage;
 import org.flywaydb.core.Flyway;
@@ -225,6 +228,243 @@ class TransferPostgresIntegrationTest {
             assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS),
                     "concurrent request workers must terminate");
         }
+    }
+
+    @Test
+    void outboxFirstAttemptTimestampIsStableAcrossRetries() {
+        TransferRepository transferRepository = new TransferRepository(jdbc);
+        Transfer transfer = deadlineFixture(
+                UUID.randomUUID(), "pg-outbox-first-attempt", TransferStatus.PENDING,
+                OffsetDateTime.now(ZoneOffset.UTC), null, null, null);
+        transferRepository.save(transfer);
+
+        UUID outboxId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO outbox_messages (
+                    id, aggregate_id, topic, message_key, payload, status, attempts, available_at
+                ) VALUES (?, ?, 'http.s4.risk-assessments', ?, '{}'::jsonb, 'PENDING', 0, now())
+                """, outboxId, transfer.id(), UUID.randomUUID().toString());
+
+        OutboxRepository outbox = new OutboxRepository(jdbc);
+        TransactionTemplate tx = new TransactionTemplate(
+                context.getBean(PlatformTransactionManager.class));
+        Integer firstClaimCount = tx.execute(status -> outbox.claimBatch(10).size());
+        assertEquals(Integer.valueOf(1), firstClaimCount);
+        assertNull(jdbc.queryForObject(
+                "SELECT first_attempted_at FROM outbox_messages WHERE id = ?",
+                OffsetDateTime.class, outboxId),
+                "claiming a batch alone must not start the remote response timeout");
+
+        assertTrue(outbox.markDispatchStarted(outboxId, 1));
+        OffsetDateTime firstAttempt = jdbc.queryForObject(
+                "SELECT first_attempted_at FROM outbox_messages WHERE id = ?",
+                OffsetDateTime.class, outboxId);
+        assertNotNull(firstAttempt);
+
+        jdbc.update("""
+                UPDATE outbox_messages
+                   SET status = 'PENDING', locked_until = NULL, available_at = now()
+                 WHERE id = ?
+                """, outboxId);
+        Integer retryClaimCount = tx.execute(status -> outbox.claimBatch(10).size());
+        assertEquals(Integer.valueOf(1), retryClaimCount);
+        assertTrue(outbox.markDispatchStarted(outboxId, 2));
+
+        OffsetDateTime retryAttempt = jdbc.queryForObject(
+                "SELECT first_attempted_at FROM outbox_messages WHERE id = ?",
+                OffsetDateTime.class, outboxId);
+        assertEquals(firstAttempt, retryAttempt,
+                "retries must not reset the S4 response timeout clock");
+    }
+
+    @Test
+    void riskTimeoutAndReviewExpiryAreAtomicAndNeverIssueFinancialCommands() {
+        TransferRepository repository = new TransferRepository(jdbc);
+        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+
+        UUID timedOutId = UUID.randomUUID();
+        OffsetDateTime requestTime = now.minusMinutes(2);
+        Transfer timedOut = deadlineFixture(
+                timedOutId, "pg-risk-timeout-1", TransferStatus.RISK_CHECKING,
+                requestTime, null, null, null);
+        repository.save(timedOut);
+        repository.saveEvent(new TransferEvent(
+                UUID.randomUUID(), timedOutId, TransferEventType.RISK_ASSESSMENT_REQUESTED,
+                "{}", requestTime));
+
+        jdbc.update("""
+                INSERT INTO outbox_messages (
+                    id, aggregate_id, topic, message_key, payload, status, attempts,
+                    first_attempted_at
+                ) VALUES (?, ?, 'http.s4.risk-assessments', ?, '{}'::jsonb, 'PROCESSING', 1, ?)
+                """, UUID.randomUUID(), timedOutId, UUID.randomUUID().toString(), requestTime);
+
+        // A PENDING request not yet claimed by OutboxDispatcher has no first
+        // attempt timestamp and must not enter manual review from queue delay.
+        UUID notDispatchedId = UUID.randomUUID();
+        repository.save(deadlineFixture(
+                notDispatchedId, "pg-risk-not-dispatched", TransferStatus.RISK_CHECKING,
+                requestTime, null, null, null));
+        repository.saveEvent(new TransferEvent(
+                UUID.randomUUID(), notDispatchedId, TransferEventType.RISK_ASSESSMENT_REQUESTED,
+                "{}", requestTime));
+        jdbc.update("""
+                INSERT INTO outbox_messages (
+                    id, aggregate_id, topic, message_key, payload, status, attempts,
+                    first_attempted_at
+                ) VALUES (?, ?, 'http.s4.risk-assessments', ?, '{}'::jsonb, 'PENDING', 0, NULL)
+                """, UUID.randomUUID(), notDispatchedId, UUID.randomUUID().toString());
+
+        UUID expiredId = UUID.randomUUID();
+        UUID initialDecisionId = UUID.randomUUID();
+        Transfer expired = deadlineFixture(
+                expiredId, "pg-review-expired-1", TransferStatus.RISK_MANUAL_REVIEW,
+                now.minusDays(2), initialDecisionId, "MANUAL_REVIEW", now.minusSeconds(1));
+        repository.save(expired);
+
+        RiskAssessmentTimeoutService timeoutService =
+                new RiskAssessmentTimeoutService(repository, mapper, 10, 24, 50);
+        TransactionTemplate tx = new TransactionTemplate(
+                context.getBean(PlatformTransactionManager.class));
+        RiskAssessmentTimeoutService.SweepResult result =
+                tx.execute(status -> timeoutService.sweepAt(now));
+
+        assertEquals(new RiskAssessmentTimeoutService.SweepResult(1, 1), result);
+        assertEquals("RISK_MANUAL_REVIEW", jdbc.queryForObject(
+                "SELECT status FROM transfers WHERE id = ?", String.class, timedOutId));
+        assertEquals("RISK_CHECKING", jdbc.queryForObject(
+                "SELECT status FROM transfers WHERE id = ?", String.class, notDispatchedId),
+                "a queued but not-yet-dispatched S4 request must not time out");
+        assertEquals("RISK_TIMEOUT", jdbc.queryForObject(
+                "SELECT review_reason FROM transfers WHERE id = ?", String.class, timedOutId));
+        OffsetDateTime timeoutDeadline = jdbc.queryForObject(
+                "SELECT review_deadline_at FROM transfers WHERE id = ?",
+                OffsetDateTime.class, timedOutId);
+        assertTrue(timeoutDeadline.isAfter(now.plusHours(23)));
+
+        assertEquals("FAILED", jdbc.queryForObject(
+                "SELECT status FROM transfers WHERE id = ?", String.class, expiredId));
+        assertEquals("REVIEW_EXPIRED", jdbc.queryForObject(
+                "SELECT failure_reason FROM transfers WHERE id = ?", String.class, expiredId));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM transfer_events
+                 WHERE transfer_id = ? AND event_type = 'RISK_ASSESSMENT_TIMEOUT'
+                """, Integer.class, timedOutId));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM transfer_events
+                 WHERE transfer_id = ? AND event_type = 'RISK_REVIEW_EXPIRED'
+                """, Integer.class, expiredId));
+        assertEquals(0, count("saga_steps"),
+                "timeouts and review expiry must not create financial Saga steps");
+        assertEquals(2, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM outbox_messages
+                 WHERE topic = 'http.s4.risk-assessments'
+                """, Integer.class),
+                "both S4 assessment requests are retained in the outbox");
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM outbox_messages
+                 WHERE topic <> 'http.s4.risk-assessments'
+                """, Integer.class),
+                "timeouts and review expiry must not enqueue financial commands");
+
+        // A late automated S4 answer cannot revive a transfer already moved to
+        // manual review by the timeout sweep.
+        S4RiskAssessmentService riskService = new S4RiskAssessmentService(repository, mapper, 24L);
+        UUID lateDecisionId = UUID.randomUUID();
+        tx.execute(status -> {
+            riskService.applyInitialAssessment(new S4RiskAssessmentClient.RiskAssessment(
+                    lateDecisionId, timedOutId, "APPROVE", now.minusSeconds(1), List.of()));
+            return null;
+        });
+        assertEquals("RISK_MANUAL_REVIEW", jdbc.queryForObject(
+                "SELECT status FROM transfers WHERE id = ?", String.class, timedOutId));
+        assertNull(jdbc.queryForObject(
+                "SELECT risk_decision_id FROM transfers WHERE id = ?", UUID.class, timedOutId));
+    }
+
+    @Test
+    void riskTimeoutClaimSkipsRowsAlreadyLockedByAnotherWorker() throws Exception {
+        TransferRepository repository = new TransferRepository(jdbc);
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        OffsetDateTime requestTime = now.minusMinutes(2);
+        UUID transferId = UUID.randomUUID();
+        repository.save(deadlineFixture(
+                transferId, "pg-risk-timeout-lock-1", TransferStatus.RISK_CHECKING,
+                requestTime, null, null, null));
+        repository.saveEvent(new TransferEvent(
+                UUID.randomUUID(), transferId, TransferEventType.RISK_ASSESSMENT_REQUESTED,
+                "{}", requestTime));
+        jdbc.update("""
+                INSERT INTO outbox_messages (
+                    id, aggregate_id, topic, message_key, payload, status, attempts,
+                    first_attempted_at
+                ) VALUES (?, ?, 'http.s4.risk-assessments', ?, '{}'::jsonb, 'PROCESSING', 1, ?)
+                """, UUID.randomUUID(), transferId, UUID.randomUUID().toString(), requestTime);
+
+        TransactionTemplate tx = new TransactionTemplate(
+                context.getBean(PlatformTransactionManager.class));
+        CountDownLatch rowLocked = new CountDownLatch(1);
+        CountDownLatch releaseLock = new CountDownLatch(1);
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> lockHolder = worker.submit(() -> tx.execute(status -> {
+                repository.findByIdForUpdate(transferId).orElseThrow();
+                rowLocked.countDown();
+                try {
+                    if (!releaseLock.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("test did not release row lock in time");
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+                return null;
+            }));
+            assertTrue(rowLocked.await(5, TimeUnit.SECONDS), "worker must acquire the row lock");
+            List<Transfer> claimed = tx.execute(status ->
+                    repository.lockTimedOutRiskChecks(now.minusSeconds(10), 50));
+            assertTrue(claimed.isEmpty(),
+                    "a concurrent timeout worker must skip a transfer already locked elsewhere");
+            releaseLock.countDown();
+            lockHolder.get(5, TimeUnit.SECONDS);
+        } finally {
+            releaseLock.countDown();
+            worker.shutdownNow();
+            assertTrue(worker.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    private Transfer deadlineFixture(UUID id, String idempotencyKey, TransferStatus status,
+                                     OffsetDateTime createdAt, UUID decisionId,
+                                     String reviewReason, OffsetDateTime reviewDeadline) {
+        boolean manualReview = status == TransferStatus.RISK_MANUAL_REVIEW;
+        return new Transfer(
+                id,
+                "001200456789",
+                "001200987654",
+                null,
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                1000L,
+                "IRR",
+                status,
+                true,
+                "deadline integration test",
+                idempotencyKey,
+                UUID.randomUUID(),
+                "e".repeat(64),
+                manualReview ? "REVIEW" : null,
+                null,
+                null,
+                createdAt,
+                createdAt,
+                0L,
+                null,
+                decisionId,
+                reviewReason,
+                reviewDeadline,
+                null);
     }
 
     @Test
