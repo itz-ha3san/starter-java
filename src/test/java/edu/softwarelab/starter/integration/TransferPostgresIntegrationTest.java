@@ -348,24 +348,34 @@ class TransferPostgresIntegrationTest {
     }
 
     @Test
-    void postgresAllowsOwnerAssignmentOnceAndRejectsReassignment() {
+    void postgresKeepsOwnerIdentityImmutableFromInsert() {
         TransferService service = context.getBean("normalService", TransferService.class);
-        Transfer created = service.createTransfer(
-                request(), "pg-owner-guard-1", UUID.randomUUID());
+        Transfer legacyTransfer = service.createTransfer(
+                request(), "pg-owner-null-guard-1", UUID.randomUUID());
         UUID ownerId = UUID.randomUUID();
-        UUID differentOwnerId = UUID.randomUUID();
 
-        // Existing legacy creation path may leave owner_id null; the owner can
-        // be bound once, after which the database prevents reassignment.
-        assertEquals(1, jdbc.update(
-                "UPDATE transfers SET owner_id = ? WHERE id = ?", ownerId, created.id()));
-        assertEquals(ownerId, jdbc.queryForObject(
-                "SELECT owner_id FROM transfers WHERE id = ?", UUID.class, created.id()));
+        // Legacy rows created without an owner remain unowned; owner-aware
+        // creation paths must include owner_id in the original INSERT.
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE transfers SET owner_id = ? WHERE id = ?", ownerId, legacyTransfer.id()));
+        assertNull(jdbc.queryForObject(
+                "SELECT owner_id FROM transfers WHERE id = ?", UUID.class, legacyTransfer.id()));
+
+        UUID ownedTransferId = UUID.randomUUID();
+        UUID differentOwnerId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO transfers (
+                    id, source_account_number, dest_account_number, amount, currency,
+                    status, is_internal, idempotency_key, correlation_id, owner_id
+                ) VALUES (?, '001200456789', '001200987654', 1000, 'IRR',
+                          'PENDING', TRUE, ?, ?, ?)
+                """,
+                ownedTransferId, "pg-owner-insert-guard-1", UUID.randomUUID(), ownerId);
 
         assertThrows(RuntimeException.class, () -> jdbc.update(
-                "UPDATE transfers SET owner_id = ? WHERE id = ?", differentOwnerId, created.id()));
+                "UPDATE transfers SET owner_id = ? WHERE id = ?", differentOwnerId, ownedTransferId));
         assertEquals(ownerId, jdbc.queryForObject(
-                "SELECT owner_id FROM transfers WHERE id = ?", UUID.class, created.id()));
+                "SELECT owner_id FROM transfers WHERE id = ?", UUID.class, ownedTransferId));
     }
 
     @Test
