@@ -46,13 +46,27 @@ public class SagaStepRepository {
                  WHERE transfer_id = ? AND step = ?
                    AND (command_payload IS NULL OR command_payload = ?::jsonb)
                 """, payloadJson, transferId, step, payloadJson);
-        return jdbc.query("""
+        String canonical = jdbc.query("""
                 SELECT command_payload::text
                   FROM saga_steps
                  WHERE transfer_id = ? AND step = ?
                 """, (rs, rowNum) -> rs.getString(1), transferId, step).stream()
                 .findFirst().orElseThrow(() ->
-                        new IllegalStateException("Saga command payload conflicts with persisted step input"));
+                        new IllegalStateException("Saga command payload is missing for step " + step));
+        Boolean sameIntent = jdbc.queryForObject("""
+                SELECT command_payload->'data' = ?::jsonb->'data'
+                   AND command_payload->>'message_type' = ?::jsonb->>'message_type'
+                   AND command_payload->>'operation_id' = ?::jsonb->>'operation_id'
+                   AND command_payload->>'transaction_id' = ?::jsonb->>'transaction_id'
+                   AND command_payload->>'correlation_id' = ?::jsonb->>'correlation_id'
+                  FROM saga_steps
+                 WHERE transfer_id = ? AND step = ?
+                """, Boolean.class, payloadJson, payloadJson, payloadJson, payloadJson, payloadJson,
+                transferId, step);
+        if (!Boolean.TRUE.equals(sameIntent)) {
+            throw new IllegalStateException("Saga step was retried with different command inputs: " + step);
+        }
+        return canonical;
     }
 
     @Transactional
