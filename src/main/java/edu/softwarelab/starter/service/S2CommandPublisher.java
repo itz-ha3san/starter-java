@@ -64,17 +64,17 @@ public class S2CommandPublisher {
 
     @Transactional
     public UUID publishReleaseFunds(Transfer transfer) {
-        return publish(transfer, "s2-release", RELEASE_TOPIC, "ReleaseFunds.v3", Map.of());
+        return publish(transfer, "s2-release", RELEASE_TOPIC, "ReleaseFunds.v3", new S2CommandData.Empty());
     }
 
     @Transactional
     public UUID publishReverseTransfer(Transfer transfer) {
-        return publish(transfer, "s2-reverse", REVERSE_TOPIC, "ReverseTransfer.v3", Map.of());
+        return publish(transfer, "s2-reverse", REVERSE_TOPIC, "ReverseTransfer.v3", new S2CommandData.Empty());
     }
 
     @Transactional
     public UUID publishInquireLedgerOperation(Transfer transfer) {
-        return publish(transfer, "s2-inquiry", INQUIRY_TOPIC, "InquireLedgerOperation.v3", Map.of());
+        return publish(transfer, "s2-inquiry", INQUIRY_TOPIC, "InquireLedgerOperation.v3", new S2CommandData.Empty());
     }
 
     private UUID publish(Transfer transfer, String step, String topic, String messageType, Object data) {
