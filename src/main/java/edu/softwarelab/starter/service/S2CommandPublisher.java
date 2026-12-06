@@ -102,6 +102,11 @@ public class S2CommandPublisher {
         }
     }
 
+    public UUID operationId(String step, UUID transferId) {
+        return UUID.nameUUIDFromBytes(("labbank-saga-operation:" + step + ":" + transferId)
+                .getBytes(StandardCharsets.UTF_8));
+    }
+
     private static UUID messageId(String step, UUID transferId) {
         return UUID.nameUUIDFromBytes(("labbank-saga-message:" + step + ":" + transferId)
                 .getBytes(StandardCharsets.UTF_8));
