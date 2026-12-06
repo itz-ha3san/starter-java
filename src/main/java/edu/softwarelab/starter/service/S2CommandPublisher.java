@@ -3,7 +3,6 @@ package edu.softwarelab.starter.service;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.Map;
 import java.util.UUID;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -12,6 +11,7 @@ import edu.softwarelab.starter.domain.OutboxRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.messaging.MessageEnvelope;
+import edu.softwarelab.starter.messaging.dto.S2CommandData;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,10 +42,8 @@ public class S2CommandPublisher {
     @Transactional
     public UUID publishHoldFunds(Transfer transfer) {
         requireAccountNumber(transfer.sourceAccountNumber(), "source");
-        return publish(transfer, "s2-hold", HOLD_TOPIC, "HoldFunds.v3", Map.of(
-                "src_account_id", transfer.sourceAccountNumber(),
-                "amount", transfer.amount(),
-                "currency", transfer.currency()));
+        return publish(transfer, "s2-hold", HOLD_TOPIC, "HoldFunds.v3", new S2CommandData.HoldFunds(
+                transfer.sourceAccountNumber(), transfer.amount(), transfer.currency()));
     }
 
     @Transactional
@@ -54,16 +52,14 @@ public class S2CommandPublisher {
         requireAccountNumber(transfer.sourceAccountNumber(), "source");
         requireAccountNumber(transfer.destAccountNumber(), "destination");
         return publish(transfer, "s2-internal-transfer", INTERNAL_TRANSFER_TOPIC,
-                "ExecuteInternalTransfer.v3", Map.of(
-                        "src_account_id", transfer.sourceAccountNumber(),
-                        "dest_account_id", transfer.destAccountNumber(),
-                        "amount", transfer.amount(),
-                        "currency", transfer.currency()));
+                "ExecuteInternalTransfer.v3", new S2CommandData.ExecuteInternalTransfer(
+                        transfer.sourceAccountNumber(), transfer.destAccountNumber(),
+                        transfer.amount(), transfer.currency()));
     }
 
     @Transactional
     public UUID publishCaptureFunds(Transfer transfer) {
-        return publish(transfer, "s2-capture", CAPTURE_TOPIC, "CaptureFunds.v3", Map.of());
+        return publish(transfer, "s2-capture", CAPTURE_TOPIC, "CaptureFunds.v3", new S2CommandData.Empty());
     }
 
     @Transactional
