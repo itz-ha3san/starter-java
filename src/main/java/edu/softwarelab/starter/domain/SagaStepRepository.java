@@ -70,20 +70,6 @@ public class SagaStepRepository {
     }
 
     @Transactional
-    public void recordResult(UUID transferId, String step, String status, String resultJson) {
-        if (!java.util.Set.of("PENDING", "APPLIED", "REJECTED", "UNKNOWN", "COMPENSATING", "FAILED")
-                .contains(status)) {
-            throw new IllegalArgumentException("Unsupported saga step result status: " + status);
-        }
-        int changed = jdbc.update("""
-                UPDATE saga_steps
-                   SET status = ?, result_payload = ?::jsonb, last_error = NULL
-                 WHERE transfer_id = ? AND step = ?
-                """, status, resultJson, transferId, step);
-        if (changed != 1) throw new IllegalStateException("Saga step not found: " + step);
-    }
-
-    @Transactional
     public void recordFailure(UUID transferId, String step, String error) {
         int changed = jdbc.update("""
                 UPDATE saga_steps
@@ -99,7 +85,45 @@ public class SagaStepRepository {
                        command_payload::text, result_payload::text, last_error
                   FROM saga_steps
                  WHERE transfer_id = ? AND step = ?
-                """, (rs, rowNum) -> new SagaStep(
+                """, SagaStepRepository::mapRow, transferId, step).stream().findFirst();
+    }
+
+    /** Resolves a reply using the persisted logical operation identity. */
+    public Optional<SagaStep> findByOperationId(UUID operationId) {
+        return jdbc.query("""
+                SELECT id, transfer_id, step, operation_id, status, attempts,
+                       command_payload::text, result_payload::text, last_error
+                  FROM saga_steps
+                 WHERE operation_id = ?
+                """, SagaStepRepository::mapRow, operationId).stream().findFirst();
+    }
+
+    /**
+     * Records a result once. UNKNOWN/PENDING may be superseded by a definitive
+     * result, but APPLIED/REJECTED/FAILED are terminal and cannot be overwritten.
+     */
+    @Transactional
+    public boolean recordResult(UUID transferId, String step, String status, String resultJson) {
+        if (!java.util.Set.of("PENDING", "APPLIED", "REJECTED", "UNKNOWN", "COMPENSATING", "FAILED")
+                .contains(status)) {
+            throw new IllegalArgumentException("Unsupported saga step result status: " + status);
+        }
+        int changed = jdbc.update("""
+                UPDATE saga_steps
+                   SET status = ?, result_payload = ?::jsonb, last_error = NULL
+                 WHERE transfer_id = ? AND step = ?
+                   AND status NOT IN ('APPLIED', 'REJECTED', 'FAILED')
+                """, status, resultJson, transferId, step);
+        if (changed == 0) {
+            boolean exists = find(transferId, step).isPresent();
+            if (!exists) throw new IllegalStateException("Saga step not found: " + step);
+        }
+        return changed == 1;
+    }
+
+    private static SagaStep mapRow(java.sql.ResultSet rs, int rowNum)
+            throws java.sql.SQLException {
+        return new SagaStep(
                 rs.getObject("id", UUID.class),
                 rs.getObject("transfer_id", UUID.class),
                 rs.getString("step"),
@@ -108,7 +132,7 @@ public class SagaStepRepository {
                 rs.getInt("attempts"),
                 rs.getString("command_payload"),
                 rs.getString("result_payload"),
-                rs.getString("last_error")), transferId, step).stream().findFirst();
+                rs.getString("last_error"));
     }
 
     public record SagaStep(UUID id, UUID transferId, String step, UUID operationId,

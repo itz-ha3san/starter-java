@@ -47,8 +47,9 @@ class S2SettlementResultServiceTest {
         when(steps.persistCommandPayload(any(UUID.class), anyString(), anyString()))
                 .thenAnswer(invocation -> invocation.getArgument(2));
         s2Commands = new S2CommandPublisher(steps, outbox, new ObjectMapper().findAndRegisterModules());
+        when(steps.recordResult(any(UUID.class), anyString(), anyString(), anyString())).thenReturn(true);
         service = new S2SettlementResultService(
-                transfers, commands, s2Commands, new ObjectMapper().findAndRegisterModules());
+                transfers, steps, commands, s2Commands, new ObjectMapper().findAndRegisterModules());
     }
 
     @Test
@@ -56,7 +57,8 @@ class S2SettlementResultServiceTest {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)),
                         Optional.of(transfer(TransferStatus.FUNDS_RESERVED, false, 5L)));
-        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(true);
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
         when(transfers.updateStatus(TRANSFER_ID, TransferStatus.FUNDS_RESERVED, 4L)).thenReturn(true);
         when(transfers.updateStatus(TRANSFER_ID, TransferStatus.CLEARING, 5L)).thenReturn(true);
 
@@ -72,7 +74,8 @@ class S2SettlementResultServiceTest {
     void unknownHoldResultIsNotInterpretedAsFailedOrApproved() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
-        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(true);
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
 
         service.apply(envelope("HoldFundsResult.v3", "s2-hold", "UNKNOWN", null));
 
@@ -84,7 +87,8 @@ class S2SettlementResultServiceTest {
     void duplicateS2MessageIsAcknowledgedByNoOpWithoutAnotherEffect() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
-        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(false);
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.DUPLICATE);
 
         service.apply(envelope("HoldFundsResult.v3", "s2-hold", "APPLIED", "HELD"));
 
@@ -95,8 +99,9 @@ class S2SettlementResultServiceTest {
     @Test
     void successfulInternalLedgerOperationSettlesOnlyAfterS2TypedResult() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
-                .thenReturn(Optional.of(transfer(TransferStatus.FUNDS_RESERVED, true)));
-        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(true);
+                .thenReturn(Optional.of(transfer(TransferStatus.EXECUTING, true)));
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
         when(transfers.updateStatus(TRANSFER_ID, TransferStatus.SETTLED, 4L)).thenReturn(true);
 
         service.apply(envelope("ExecuteInternalTransferResult.v3",
@@ -110,7 +115,8 @@ class S2SettlementResultServiceTest {
     void rejectedInternalOperationQueuesReleaseAndRemainsCompensating() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.FUNDS_RESERVED, true)));
-        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(true);
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
         when(transfers.updateStatus(TRANSFER_ID, TransferStatus.COMPENSATING, 4L)).thenReturn(true);
 
         service.apply(envelope("ExecuteInternalTransferResult.v3",
@@ -122,13 +128,101 @@ class S2SettlementResultServiceTest {
         verify(transfers, never()).updateStatus(TRANSFER_ID, TransferStatus.FAILED, 4L);
     }
 
+    @Test
+    void appliedInternalHoldQueuesExecutionAndMovesToExecuting() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, true)),
+                        Optional.of(transfer(TransferStatus.FUNDS_RESERVED, true, 5L)));
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
+        when(transfers.updateStatus(TRANSFER_ID, TransferStatus.FUNDS_RESERVED, 4L)).thenReturn(true);
+        when(transfers.updateStatus(TRANSFER_ID, TransferStatus.EXECUTING, 5L)).thenReturn(true);
+
+        service.apply(envelope("HoldFundsResult.v3", "s2-hold", "APPLIED", "HELD"));
+
+        verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.FUNDS_RESERVED, 4L);
+        verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.EXECUTING, 5L);
+        verify(outbox).enqueue(any(UUID.class), eq(TRANSFER_ID),
+                eq(S2CommandPublisher.INTERNAL_TRANSFER_TOPIC), eq(TRANSFER_ID.toString()), anyString());
+    }
+
+    @Test
+    void rejectedHoldMovesTransferToHoldFailed() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
+        when(transfers.updateStatus(TRANSFER_ID, TransferStatus.HOLD_FAILED, 4L)).thenReturn(true);
+
+        service.apply(envelope("HoldFundsResult.v3", "s2-hold", "REJECTED", null));
+
+        verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.HOLD_FAILED, 4L);
+        verify(transfers, never()).updateStatus(TRANSFER_ID, TransferStatus.FAILED, 4L);
+    }
+
+    @Test
+    void pendingResultIsRecordedWithoutTreatingItAsSuccess() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
+
+        service.apply(envelope("HoldFundsResult.v3", "s2-hold", "PENDING", null));
+
+        verify(steps).recordResult(eq(TRANSFER_ID), eq("s2-hold"), eq("PENDING"), anyString());
+        verify(transfers, never()).updateStatus(any(), any(), anyLong());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void terminalSagaStepCannotBeOverwrittenByLateResult() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.SETTLED, true)));
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
+        when(steps.recordResult(eq(TRANSFER_ID), eq("s2-internal-transfer"), eq("APPLIED"), anyString()))
+                .thenReturn(false);
+
+        service.apply(envelope("ExecuteInternalTransferResult.v3",
+                "s2-internal-transfer", "APPLIED", "INTERNAL_TRANSFERRED"));
+
+        verify(transfers, never()).updateStatus(any(), any(), anyLong());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void mismatchedTransactionIdIsIgnoredBeforeInboxRegistration() {
+        MessageEnvelope valid = envelope("HoldFundsResult.v3", "s2-hold", "APPLIED", "HELD");
+        valid.setTransactionId(UUID.randomUUID());
+
+        service.apply(valid);
+
+        verify(transfers, never()).registerS2ResultMessage(any(), any(), any(), anyString());
+        verify(transfers, never()).updateStatus(any(), any(), anyLong());
+    }
+
     private MessageEnvelope envelope(String messageType, String step, String outcome, String ledgerStatus) {
         Object data = ledgerStatus == null ? null : Map.of("status", ledgerStatus);
+        String commandType = switch (messageType) {
+            case "HoldFundsResult.v3" -> "HoldFunds.v3";
+            case "ExecuteInternalTransferResult.v3" -> "ExecuteInternalTransfer.v3";
+            case "CaptureFundsResult.v3" -> "CaptureFunds.v3";
+            case "ReleaseFundsResult.v3" -> "ReleaseFunds.v3";
+            default -> throw new IllegalArgumentException("unsupported test result " + messageType);
+        };
+        UUID operationId = commands.operationId(step, TRANSFER_ID);
+        String commandPayload = "{\"message_id\":\"" + commands.messageId(step, TRANSFER_ID)
+                + "\",\"transaction_id\":\"" + TRANSFER_ID
+                + "\",\"operation_id\":\"" + operationId
+                + "\",\"message_type\":\"" + commandType + "\"}";
+        when(steps.findByOperationId(operationId)).thenReturn(Optional.of(
+                new SagaStepRepository.SagaStep(UUID.randomUUID(), TRANSFER_ID, step, operationId,
+                        "PENDING", 0, commandPayload, null, null)));
         return MessageEnvelope.builder()
                 .messageId(MESSAGE_ID).schemaVersion("3.0").transactionId(TRANSFER_ID)
                 .correlationId(CORRELATION_ID).causationId(UUID.randomUUID())
                 .occurredAt(OffsetDateTime.now(ZoneOffset.UTC)).producer("S2-LDG")
-                .messageType(messageType).operationId(commands.operationId(step, TRANSFER_ID))
+                .messageType(messageType).operationId(operationId)
                 .causationId(commands.messageId(step, TRANSFER_ID))
                 .data(data).outcome(outcome)
                 .error(("REJECTED".equals(outcome) || "UNKNOWN".equals(outcome))
