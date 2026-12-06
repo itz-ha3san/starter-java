@@ -166,6 +166,92 @@ public class TransferRepository {
         return jdbc.query(sql, TRANSFER_ROW_MAPPER, status.name(), boundedLimit);
     }
 
+    /**
+     * Claims timed-out S4 risk checks in the caller's transaction.
+     * SKIP LOCKED lets multiple scheduler instances work different transfers.
+     */
+    public List<Transfer> lockTimedOutRiskChecks(OffsetDateTime cutoff, int limit) {
+        if (cutoff == null) throw new IllegalArgumentException("timeout cutoff is required");
+        int boundedLimit = Math.max(1, Math.min(limit, 200));
+        return jdbc.query("""
+                SELECT t.id, t.source_account_number, t.dest_account_number, t.dest_iban,
+                       t.source_account_id, t.dest_account_id, t.amount, t.currency, t.status,
+                       t.is_internal, t.description, t.idempotency_key, t.correlation_id,
+                       t.risk_decision, t.risk_score, t.external_reference,
+                       t.request_hash, t.created_at, t.updated_at, t.version,
+                       t.owner_id, t.risk_decision_id, t.review_reason, t.review_deadline_at, t.failure_reason
+                  FROM transfers t
+                 WHERE t.status = 'RISK_CHECKING'
+                   AND t.risk_decision_id IS NULL
+                   AND EXISTS (
+                       SELECT 1
+                         FROM transfer_events e
+                        WHERE e.transfer_id = t.id
+                          AND e.event_type = 'RISK_ASSESSMENT_REQUESTED'
+                          AND e.occurred_at <= ?
+                   )
+                 ORDER BY t.created_at ASC, t.id ASC
+                 LIMIT ?
+                 FOR UPDATE OF t SKIP LOCKED
+                """, TRANSFER_ROW_MAPPER, cutoff, boundedLimit);
+    }
+
+    /**
+     * Claims expired manual reviews in the caller's transaction. A locked row
+     * is left for the instance currently applying a callback or another sweep.
+     */
+    public List<Transfer> lockExpiredManualReviews(OffsetDateTime now, int limit) {
+        if (now == null) throw new IllegalArgumentException("expiry instant is required");
+        int boundedLimit = Math.max(1, Math.min(limit, 200));
+        return jdbc.query("""
+                SELECT t.id, t.source_account_number, t.dest_account_number, t.dest_iban,
+                       t.source_account_id, t.dest_account_id, t.amount, t.currency, t.status,
+                       t.is_internal, t.description, t.idempotency_key, t.correlation_id,
+                       t.risk_decision, t.risk_score, t.external_reference,
+                       t.request_hash, t.created_at, t.updated_at, t.version,
+                       t.owner_id, t.risk_decision_id, t.review_reason, t.review_deadline_at, t.failure_reason
+                  FROM transfers t
+                 WHERE t.status = 'RISK_MANUAL_REVIEW'
+                   AND t.review_deadline_at IS NOT NULL
+                   AND t.review_deadline_at <= ?
+                 ORDER BY t.review_deadline_at ASC, t.id ASC
+                 LIMIT ?
+                 FOR UPDATE OF t SKIP LOCKED
+                """, TRANSFER_ROW_MAPPER, now, boundedLimit);
+    }
+
+    @Transactional
+    public boolean markRiskAssessmentTimedOut(UUID id, OffsetDateTime reviewDeadlineAt,
+                                              long expectedVersion) {
+        int rows = jdbc.update("""
+                UPDATE transfers
+                   SET status = 'RISK_MANUAL_REVIEW',
+                       review_reason = 'RISK_TIMEOUT',
+                       review_deadline_at = ?,
+                       failure_reason = NULL
+                 WHERE id = ?
+                   AND status = 'RISK_CHECKING'
+                   AND risk_decision_id IS NULL
+                   AND version = ?
+                """, reviewDeadlineAt, id, expectedVersion);
+        return rows > 0;
+    }
+
+    @Transactional
+    public boolean markManualReviewExpired(UUID id, OffsetDateTime now, long expectedVersion) {
+        int rows = jdbc.update("""
+                UPDATE transfers
+                   SET status = 'FAILED',
+                       failure_reason = 'REVIEW_EXPIRED'
+                 WHERE id = ?
+                   AND status = 'RISK_MANUAL_REVIEW'
+                   AND review_deadline_at IS NOT NULL
+                   AND review_deadline_at <= ?
+                   AND version = ?
+                """, id, now, expectedVersion);
+        return rows > 0;
+    }
+
 
 
     public Optional<String> findResponseSnapshotByIdempotencyKey(String idempotencyKey) {
