@@ -116,6 +116,7 @@ class TransferPostgresIntegrationTest {
         assertEquals(0, count("idempotency_responses"));
         assertEquals(0, count("review_decisions"));
         assertEquals(0, count("saga_steps"));
+        assertEquals(0, count("s2_result_inbox"));
         assertEquals(0, count("s5_final_decisions"));
 
         context = new AnnotationConfigApplicationContext();
@@ -628,6 +629,23 @@ class TransferPostgresIntegrationTest {
 
         assertEquals(outboxBefore + 7, count("outbox_messages"));
         assertEquals(sagaStepsBefore + 6, count("saga_steps"));
+
+        UUID secondOperationId = jdbc.queryForObject(
+                "SELECT operation_id FROM saga_steps WHERE transfer_id = ? AND step = 's2-internal-transfer'",
+                UUID.class, transfer.id());
+        TransferRepository transferRepository = new TransferRepository(jdbc);
+        UUID resultMessageId = UUID.randomUUID();
+        String resultHash = "a".repeat(64);
+        assertEquals(TransferRepository.S2ResultInboxRegistration.NEW,
+                tx.execute(status -> transferRepository.registerS2ResultMessage(
+                        resultMessageId, firstOperationId, transfer.id(), resultHash)));
+        assertEquals(TransferRepository.S2ResultInboxRegistration.DUPLICATE,
+                tx.execute(status -> transferRepository.registerS2ResultMessage(
+                        resultMessageId, firstOperationId, transfer.id(), resultHash)));
+        assertEquals(TransferRepository.S2ResultInboxRegistration.CONFLICT,
+                tx.execute(status -> transferRepository.registerS2ResultMessage(
+                        resultMessageId, secondOperationId, transfer.id(), resultHash)));
+        assertEquals(1, count("s2_result_inbox"));
 
         var command = new ObjectMapper().readTree(firstPayload);
         assertEquals("3.0", command.path("schema_version").asText());
