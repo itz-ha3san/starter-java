@@ -382,6 +382,42 @@ class TransferPostgresIntegrationTest {
     }
 
     @Test
+    void historyUsesUuidTieBreakerAndExcludesRowsInsertedAfterTheCursor() {
+        TransferRepository repository = new TransferRepository(jdbc);
+        TransferService service = new TransferService(
+                repository, new OutboxRepository(jdbc), new ObjectMapper().findAndRegisterModules());
+        UUID ownerId = UUID.randomUUID();
+        OffsetDateTime tiedAt = OffsetDateTime.now(ZoneOffset.UTC).minusDays(2);
+        UUID firstId = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID secondId = UUID.fromString("00000000-0000-0000-0000-000000000002");
+
+        repository.save(historyTransfer(firstId, "pg-history-tie-1", ownerId, tiedAt));
+        repository.save(historyTransfer(secondId, "pg-history-tie-2", ownerId, tiedAt));
+
+        TransferHistoryFilter filter = new TransferHistoryFilter(null, null, Set.of());
+        TransferHistoryPage<Transfer> firstPage = service.getTransferHistory(ownerId, filter, null, 1);
+        assertEquals(List.of(secondId), firstPage.data().stream().map(Transfer::id).toList());
+        assertNotNull(firstPage.cursorNext());
+
+        UUID laterArrivalId = UUID.randomUUID();
+        repository.save(historyTransfer(
+                laterArrivalId, "pg-history-tie-late", ownerId, OffsetDateTime.now(ZoneOffset.UTC)));
+
+        TransferHistoryPage<Transfer> secondPage =
+                service.getTransferHistory(ownerId, filter, firstPage.cursorNext(), 1);
+        assertEquals(List.of(firstId), secondPage.data().stream().map(Transfer::id).toList(),
+                "a later-arriving, newer row must not appear in the continuation page");
+        assertNull(secondPage.cursorNext());
+
+        Integer indexCount = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM pg_indexes
+                 WHERE schemaname = current_schema()
+                   AND indexname = 'idx_transfers_owner_history'
+                """, Integer.class);
+        assertEquals(1, indexCount, "owner history index must be installed by Flyway");
+    }
+
+    @Test
     void historyIsOwnerScopedAndUsesStableKeysetPagination() {
         TransferRepository repository = new TransferRepository(jdbc);
         TransferService service = new TransferService(
@@ -433,8 +469,13 @@ class TransferPostgresIntegrationTest {
     }
 
     private Transfer historyTransfer(String idempotencyKey, UUID ownerId, OffsetDateTime createdAt) {
+        return historyTransfer(UUID.randomUUID(), idempotencyKey, ownerId, createdAt);
+    }
+
+    private Transfer historyTransfer(UUID id, String idempotencyKey, UUID ownerId,
+                                     OffsetDateTime createdAt) {
         return new Transfer(
-                UUID.randomUUID(),
+                id,
                 "001200456789",
                 "001200987654",
                 null,
