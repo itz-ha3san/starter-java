@@ -446,7 +446,7 @@ class TransferPostgresIntegrationTest {
         assertEquals(2_500_000L, command.path("data").path("amount").asLong());
         assertEquals("IRR", command.path("data").path("currency").asText());
 
-        steps.recordResult(transfer.id(), "s2-hold", "PENDING", "{\\"outcome\\":\\"PENDING\\"}");
+        steps.recordResult(transfer.id(), "s2-hold", "PENDING", "{}");
         steps.recordFailure(transfer.id(), "s2-hold", "retryable delivery failure");
         var persistedStep = steps.find(transfer.id(), "s2-hold").orElseThrow();
         assertEquals("PENDING", persistedStep.status());
