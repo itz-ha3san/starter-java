@@ -447,7 +447,7 @@ class TransferPostgresIntegrationTest {
                 "history integration",
                 idempotencyKey,
                 UUID.randomUUID(),
-                "history-request-hash",
+                "d".repeat(64),
                 null,
                 null,
                 null,
