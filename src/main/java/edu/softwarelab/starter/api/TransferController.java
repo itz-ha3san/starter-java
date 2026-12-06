@@ -268,8 +268,7 @@ public class TransferController {
             @RequestParam(value = "cursor", required = false) String cursor,
             @RequestParam(value = "limit", required = false) Integer limit
     ) {
-        UUID ownerId = ownerResolver.resolveOwnerId(authorization)
-                .orElseThrow(OwnerResolver.AuthenticationException::new);
+        UUID ownerId = requireOwnerId(authorization);
         TransferHistoryFilter filter = TransferHistoryFilter.fromQueryParameters(from, to, statuses);
         TransferHistoryPage<Transfer> page =
                 transferService.getTransferHistory(ownerId, filter, cursor, limit);
@@ -277,19 +276,31 @@ public class TransferController {
     }
 
     @GetMapping("/transfers/{id}")
-    public ResponseEntity<TransferDto> getTransfer(@PathVariable UUID id) {
-        Transfer transfer = transferService.getTransfer(id);
+    public ResponseEntity<TransferDto> getTransfer(
+            @PathVariable UUID id,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization
+    ) {
+        UUID ownerId = requireOwnerId(authorization);
+        Transfer transfer = transferService.getTransfer(id, ownerId);
         return ResponseEntity.ok(TransferDto.from(transfer));
     }
 
     @GetMapping("/transfers/{id}/events")
     public ResponseEntity<EventPageDto> getTransferEvents(
             @PathVariable UUID id,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestParam(value = "cursor", required = false) String cursor,
             @RequestParam(value = "limit", required = false) Integer limit
     ) {
-        TransferService.EventPage page = transferService.getTransferEvents(id, cursor, limit);
+        UUID ownerId = requireOwnerId(authorization);
+        TransferService.EventPage page =
+                transferService.getTransferEvents(id, cursor, limit, ownerId);
         return ResponseEntity.ok(EventPageDto.from(page));
+    }
+
+    private UUID requireOwnerId(String authorization) {
+        return ownerResolver.resolveOwnerId(authorization)
+                .orElseThrow(OwnerResolver.AuthenticationException::new);
     }
 
     /* ----------------------------------------------------------------- */
