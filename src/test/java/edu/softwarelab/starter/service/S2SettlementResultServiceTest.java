@@ -74,7 +74,8 @@ class S2SettlementResultServiceTest {
     void unknownHoldResultIsNotInterpretedAsFailedOrApproved() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
-        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(true);
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
 
         service.apply(envelope("HoldFundsResult.v3", "s2-hold", "UNKNOWN", null));
 
@@ -160,7 +161,7 @@ class S2SettlementResultServiceTest {
 
         service.apply(valid);
 
-        verify(transfers, never()).registerProcessedMessage(anyString(), any(), any());
+        verify(transfers, never()).registerS2ResultMessage(any(), any(), any(), anyString());
         verify(transfers, never()).updateStatus(any(), any(), anyLong());
     }
 
