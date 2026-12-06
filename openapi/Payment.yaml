@@ -293,6 +293,33 @@ paths:
                 $ref: '#/components/schemas/TransferStatusSnapshot'
         '404':
           $ref: '#/components/responses/NotFound'
+  /customer/transfers/{id}/status:
+    get:
+      operationId: getCustomerTransferStatus
+      summary: Get the authenticated customer's public transfer status
+      description: >-
+        Read-only customer inquiry. The owner is resolved from the Bearer JWT
+        and enforced in the repository query using both transfer id and owner_id.
+        A missing transfer and a transfer owned by another customer return the
+        same 404 response. This endpoint is separate from the backward-compatible,
+        unauthenticated neighbor status endpoint.
+      tags: [transfers]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TransferId'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Customer-safe transfer status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerTransferStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
 components:
   securitySchemes:
     bearerAuth:
@@ -791,6 +818,32 @@ components:
         duplicate:
           type: boolean
       required: [event_id, result, duplicate]
+    CustomerTransferStatus:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        amount:
+          type: integer
+          format: int64
+        currency:
+          type: string
+          const: IRR
+        status:
+          type: string
+          enum: [PENDING, UNDER_REVIEW, UNKNOWN, SUCCEEDED, FAILED, REVERSED]
+        reason_code:
+          type: string
+          enum: [REVIEW_EXPIRED]
+        is_final:
+          type: boolean
+        last_updated_at:
+          type: string
+          format: date-time
+          pattern: Z$
+      required: [id, amount, currency, status, is_final]
     Problem:
       type: object
       additionalProperties: false

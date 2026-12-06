@@ -1,0 +1,109 @@
+package edu.softwarelab.starter.api;
+
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import java.time.OffsetDateTime;
+import java.util.Optional;
+import java.util.UUID;
+
+import edu.softwarelab.starter.domain.Transfer;
+import edu.softwarelab.starter.domain.TransferRepository;
+import edu.softwarelab.starter.domain.TransferStatus;
+import edu.softwarelab.starter.security.OwnerResolver;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+@WebMvcTest(controllers = CustomerTransferStatusController.class)
+@AutoConfigureMockMvc(addFilters = false)
+@Import(GlobalExceptionHandler.class)
+class CustomerTransferStatusControllerMvcTest {
+    @Autowired MockMvc mockMvc;
+    @MockitoBean TransferRepository transferRepository;
+    @MockitoBean OwnerResolver ownerResolver;
+
+    private static final UUID ID = UUID.fromString("0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11");
+    private static final UUID OWNER = UUID.fromString("0192f5a0-5555-7aaa-8bbb-0123456789ab");
+    private static final UUID OTHER = UUID.fromString("0192f5a0-5555-7aaa-8bbb-0123456789ac");
+
+    @Test
+    void returnsCustomerSafeStatusForOwner() throws Exception {
+        when(ownerResolver.resolveOwnerId("Bearer token")).thenReturn(Optional.of(OWNER));
+        when(transferRepository.findByIdAndOwnerId(ID, OWNER))
+                .thenReturn(Optional.of(transfer(TransferStatus.SETTLED)));
+
+        mockMvc.perform(get("/api/v1/customer/transfers/{id}/status", ID)
+                        .header("Authorization", "Bearer token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(ID.toString()))
+                .andExpect(jsonPath("$.amount").value(2500000))
+                .andExpect(jsonPath("$.currency").value("IRR"))
+                .andExpect(jsonPath("$.status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.is_final").value(true))
+                .andExpect(jsonPath("$.risk_score").doesNotExist())
+                .andExpect(jsonPath("$.risk_decision").doesNotExist());
+
+        verify(transferRepository).findByIdAndOwnerId(ID, OWNER);
+        verify(transferRepository, never()).findById(ID);
+    }
+
+    @Test
+    void missingOrInvalidBearerTokenIsUnauthorized() throws Exception {
+        when(ownerResolver.resolveOwnerId(null)).thenThrow(new OwnerResolver.AuthenticationException());
+
+        mockMvc.perform(get("/api/v1/customer/transfers/{id}/status", ID))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+        verifyNoInteractions(transferRepository);
+    }
+
+    @Test
+    void anotherOwnersTransferIsIndistinguishableFromMissingTransfer() throws Exception {
+        when(ownerResolver.resolveOwnerId("Bearer token")).thenReturn(Optional.of(OTHER));
+        when(transferRepository.findByIdAndOwnerId(ID, OTHER)).thenReturn(Optional.empty());
+
+        mockMvc.perform(get("/api/v1/customer/transfers/{id}/status", ID)
+                        .header("Authorization", "Bearer token"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    void manualReviewWithoutVerifiedReviewRecordRemainsUnknownAndNonFinal() throws Exception {
+        when(ownerResolver.resolveOwnerId("Bearer token")).thenReturn(Optional.of(OWNER));
+        when(transferRepository.findByIdAndOwnerId(ID, OWNER))
+                .thenReturn(Optional.of(transfer(TransferStatus.RISK_MANUAL_REVIEW)));
+
+        mockMvc.perform(get("/api/v1/customer/transfers/{id}/status", ID)
+                        .header("Authorization", "Bearer token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNKNOWN"))
+                .andExpect(jsonPath("$.is_final").value(false));
+    }
+
+    @Test
+    void compensationInProgressIsPendingAndNonFinal() throws Exception {
+        when(ownerResolver.resolveOwnerId("Bearer token")).thenReturn(Optional.of(OWNER));
+        when(transferRepository.findByIdAndOwnerId(ID, OWNER))
+                .thenReturn(Optional.of(transfer(TransferStatus.COMPENSATING)));
+
+        mockMvc.perform(get("/api/v1/customer/transfers/{id}/status", ID)
+                        .header("Authorization", "Bearer token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.is_final").value(false));
+    }
+
+    private static Transfer transfer(TransferStatus status) {
+        OffsetDateTime updated = OffsetDateTime.parse("2026-12-01T10:00:00Z");
+        return new Transfer(ID, "1234567890", "0987654321", null, null, null,
+                2_500_000L, "IRR", status, true, null, "idem", UUID.randomUUID(),
+                null, null, null, null, updated, updated, 1L, OWNER, null, null, null, null);
+    }
+}
