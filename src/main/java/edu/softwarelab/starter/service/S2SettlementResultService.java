@@ -58,10 +58,13 @@ public class S2SettlementResultService {
                 || envelope.getTransactionId() == null || envelope.getOperationId() == null
                 || envelope.getMessageType() == null || envelope.getOutcome() == null
                 || envelope.getCorrelationId() == null || envelope.getCausationId() == null) {
-            throw new IllegalArgumentException("S2 result envelope is incomplete");
+            log.warn("Ignoring incomplete S2 result envelope");
+            return;
         }
         if (!"3.0".equals(envelope.getSchemaVersion()) || !"S2-LDG".equals(envelope.getProducer())) {
-            throw new IllegalArgumentException("S2 result producer/schema_version does not match the S2 contract");
+            log.warn("Ignoring S2 result with unexpected producer/schema_version message_id={}",
+                    envelope.getMessageId());
+            return;
         }
 
         String expectedStep = expectedStep(envelope.getMessageType());
@@ -85,22 +88,30 @@ public class S2SettlementResultService {
                     envelope.getMessageType());
             return;
         }
-        validateCausation(envelope, sagaStep);
+        if (!validateCausation(envelope, sagaStep)) {
+            log.warn("Ignoring S2 result with mismatched causation or command identity message_id={}",
+                    envelope.getMessageId());
+            return;
+        }
 
         String outcome = envelope.getOutcome();
         boolean hasData = envelope.getData() != null;
         boolean hasError = envelope.getError() != null;
         if ("APPLIED".equals(outcome) && (!hasData || hasError)) {
-            throw new IllegalArgumentException("S2 APPLIED result requires data and must not contain error");
+            log.warn("Ignoring malformed APPLIED S2 result message_id={}", envelope.getMessageId());
+            return;
         }
         if (("REJECTED".equals(outcome) || "UNKNOWN".equals(outcome)) && (!hasError || hasData)) {
-            throw new IllegalArgumentException("S2 REJECTED/UNKNOWN result requires error and must not contain data");
+            log.warn("Ignoring malformed {} S2 result message_id={}", outcome, envelope.getMessageId());
+            return;
         }
         if ("PENDING".equals(outcome) && (hasData || hasError)) {
-            throw new IllegalArgumentException("S2 PENDING result must not contain data or error");
+            log.warn("Ignoring malformed PENDING S2 result message_id={}", envelope.getMessageId());
+            return;
         }
         if (!java.util.Set.of("APPLIED", "REJECTED", "UNKNOWN", "PENDING").contains(outcome)) {
-            throw new IllegalArgumentException("Unsupported S2 result outcome: " + outcome);
+            log.warn("Ignoring unsupported S2 result outcome={} message_id={}", outcome, envelope.getMessageId());
+            return;
         }
 
         Transfer transfer = transfers.findByIdForUpdate(transferId).orElse(null);
@@ -113,6 +124,14 @@ public class S2SettlementResultService {
             log.warn("Ignoring S2 result with mismatched correlation_id transfer={} message_id={}",
                     transferId, envelope.getMessageId());
             return;
+        }
+        if ("APPLIED".equals(outcome)) {
+            String requiredStatus = expectedDataStatus(envelope.getMessageType());
+            if (requiredStatus != null && !requiredStatus.equals(dataStatus(envelope))) {
+                log.warn("Ignoring S2 APPLIED result with unexpected data status type={} message_id={}",
+                        envelope.getMessageType(), envelope.getMessageId());
+                return;
+            }
         }
         if (!transfers.registerProcessedMessage("S2", envelope.getMessageId(), transferId)) {
             log.info("Duplicate S2 result ignored transfer={} message_id={}",
@@ -144,6 +163,12 @@ public class S2SettlementResultService {
             return;
         }
 
+        if ("ReverseTransferResult.v3".equals(envelope.getMessageType())
+                || "InquireLedgerOperationResult.v3".equals(envelope.getMessageType())) {
+            audit(transferId, TransferEventType.S2_RESULT_UNKNOWN, envelope,
+                    Map.of("reason", "result recorded; no transfer-state transition is defined for this operation"));
+            return;
+        }
         String status = dataStatus(envelope);
         switch (envelope.getMessageType()) {
             case "HoldFundsResult.v3" -> handleHoldApplied(transfer, envelope, status);
@@ -295,7 +320,7 @@ public class S2SettlementResultService {
         return value instanceof String text ? text : null;
     }
 
-    private void validateCausation(MessageEnvelope envelope, SagaStep sagaStep) {
+    private boolean validateCausation(MessageEnvelope envelope, SagaStep sagaStep) {
         if (sagaStep.commandPayload() == null) {
             throw new IllegalStateException("Saga command payload is missing for operation_id="
                     + sagaStep.operationId());
@@ -310,12 +335,22 @@ public class S2SettlementResultService {
                     || !commandId.equals(envelope.getCausationId().toString())
                     || !commandTransferId.equals(sagaStep.transferId().toString())
                     || !commandOperationId.equals(sagaStep.operationId().toString())) {
-                throw new IllegalArgumentException(
-                        "S2 result does not match the persisted command identity and type");
+                return false;
             }
+            return true;
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Could not read persisted S2 command payload", ex);
         }
+    }
+
+    private static String expectedDataStatus(String messageType) {
+        return switch (messageType) {
+            case "HoldFundsResult.v3" -> "HELD";
+            case "ExecuteInternalTransferResult.v3" -> "INTERNAL_TRANSFERRED";
+            case "CaptureFundsResult.v3" -> "CAPTURED";
+            case "ReleaseFundsResult.v3" -> "RELEASED";
+            default -> null;
+        };
     }
 
     private static String expectedCommandType(String resultType) {
