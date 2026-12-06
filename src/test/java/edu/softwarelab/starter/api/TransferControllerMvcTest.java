@@ -186,9 +186,11 @@ class TransferControllerMvcTest {
 
     @Test
     void getTransferReturnsTransferDto() throws Exception {
-        when(transferService.getTransfer(TRANSFER_ID)).thenReturn(sampleTransfer());
+        when(ownerResolver.resolveOwnerId("Bearer owner-token")).thenReturn(Optional.of(OWNER_ID));
+        when(transferService.getTransfer(TRANSFER_ID, OWNER_ID)).thenReturn(sampleTransfer());
 
-        mockMvc.perform(get("/api/v1/transfers/{id}", TRANSFER_ID))
+        mockMvc.perform(get("/api/v1/transfers/{id}", TRANSFER_ID)
+                        .header("Authorization", "Bearer owner-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(TRANSFER_ID.toString()))
                 .andExpect(jsonPath("$.source_account_number").value("1234567890"))
@@ -197,10 +199,12 @@ class TransferControllerMvcTest {
 
     @Test
     void getTransferMapsMissingResourceTo404Problem() throws Exception {
-        when(transferService.getTransfer(TRANSFER_ID))
+        when(ownerResolver.resolveOwnerId("Bearer owner-token")).thenReturn(Optional.of(OWNER_ID));
+        when(transferService.getTransfer(TRANSFER_ID, OWNER_ID))
                 .thenThrow(new NoSuchElementException("Transfer not found: " + TRANSFER_ID));
 
-        mockMvc.perform(get("/api/v1/transfers/{id}", TRANSFER_ID))
+        mockMvc.perform(get("/api/v1/transfers/{id}", TRANSFER_ID)
+                        .header("Authorization", "Bearer owner-token"))
                 .andExpect(status().isNotFound())
                 .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"));
@@ -214,17 +218,19 @@ class TransferControllerMvcTest {
                 "CREATED",
                 "{}",
                 OffsetDateTime.parse("2026-11-08T10:15:30Z"));
-        when(transferService.getTransferEvents(TRANSFER_ID, "cursor-1", 10))
+        when(ownerResolver.resolveOwnerId("Bearer owner-token")).thenReturn(Optional.of(OWNER_ID));
+        when(transferService.getTransferEvents(TRANSFER_ID, "cursor-1", 10, OWNER_ID))
                 .thenReturn(new TransferService.EventPage(List.of(event), "cursor-2"));
 
         mockMvc.perform(get("/api/v1/transfers/{id}/events", TRANSFER_ID)
+                        .header("Authorization", "Bearer owner-token")
                         .param("cursor", "cursor-1")
                         .param("limit", "10"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].eventType").value("CREATED"))
                 .andExpect(jsonPath("$.next_cursor").value("cursor-2"));
 
-        verify(transferService).getTransferEvents(TRANSFER_ID, "cursor-1", 10);
+        verify(transferService).getTransferEvents(TRANSFER_ID, "cursor-1", 10, OWNER_ID);
     }
 
     @Test
