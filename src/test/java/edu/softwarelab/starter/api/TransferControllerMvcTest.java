@@ -117,6 +117,7 @@ class TransferControllerMvcTest {
 
     @Test
     void createTransferRejectsBearerTokenWithoutResolvedOwner() throws Exception {
+        when(ownerResolver.isEnabled()).thenReturn(true);
         when(ownerResolver.resolveOwnerId("Bearer customer-token")).thenReturn(Optional.empty());
 
         mockMvc.perform(post("/api/v1/transfers")
@@ -130,6 +131,28 @@ class TransferControllerMvcTest {
 
         verify(transferService, never()).createTransfer(
                 any(), anyString(), any(), anyString(), any());
+    }
+
+    @Test
+    void createTransferKeepsLegacyCreationBehaviorWhenOwnerAuthIsDisabled() throws Exception {
+        Transfer transfer = sampleTransfer();
+        when(ownerResolver.isEnabled()).thenReturn(false);
+        when(transferService.createTransfer(
+                any(), eq("idem-legacy"), eq(CORRELATION_ID), eq("customer-token"),
+                org.mockito.ArgumentMatchers.isNull())).thenReturn(transfer);
+
+        mockMvc.perform(post("/api/v1/transfers")
+                        .header("Idempotency-Key", "idem-legacy")
+                        .header("X-Correlation-ID", CORRELATION_ID.toString())
+                        .header("Authorization", "Bearer customer-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validInternalTransferJson()))
+                .andExpect(status().isCreated());
+
+        verify(ownerResolver, never()).resolveOwnerId(any());
+        verify(transferService).createTransfer(
+                any(), eq("idem-legacy"), eq(CORRELATION_ID), eq("customer-token"),
+                org.mockito.ArgumentMatchers.isNull());
     }
 
     @Test
