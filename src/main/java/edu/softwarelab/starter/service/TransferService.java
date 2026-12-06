@@ -159,11 +159,6 @@ public class TransferService {
     }
 
     /**
-     * Production entry point. S1 validates the customer's Sheba ownership,
-     * account state and transfer limit before S3 persists the transfer. Real
-     * account UUIDs returned by S1 are sent to S4's REST First-Contract.
-     */
-    /**
      * Backward-compatible production entry point. Owner-aware HTTP paths use
      * the overload below; existing callers still provide the S1 customer token.
      */
@@ -480,6 +475,15 @@ public class TransferService {
                 .orElseThrow(() -> new NoSuchElementException("Transfer not found: " + id));
     }
 
+    /** Returns a transfer only within the authenticated owner's data scope. */
+    public Transfer getTransfer(UUID id, UUID ownerId) {
+        if (ownerId == null) {
+            throw new IllegalArgumentException("Authenticated owner id is required");
+        }
+        return transferRepository.findByIdAndOwnerId(id, ownerId)
+                .orElseThrow(() -> new NoSuchElementException("Transfer not found: " + id));
+    }
+
     /**
      * Retrieves owner-scoped transfer history. The authenticated owner and all
      * filters are applied by the repository before ordering and pagination.
@@ -516,9 +520,23 @@ public class TransferService {
      * @param limit      page size (clamped to 1..200)
      */
     public EventPage getTransferEvents(UUID transferId, String cursor, Integer limit) {
+        return getTransferEventsInternal(transferId, cursor, limit);
+    }
+
+    /** Returns events only after verifying that the transfer belongs to the owner. */
+    public EventPage getTransferEvents(UUID transferId, String cursor, Integer limit, UUID ownerId) {
+        if (ownerId == null) {
+            throw new IllegalArgumentException("Authenticated owner id is required");
+        }
+        if (transferRepository.findByIdAndOwnerId(transferId, ownerId).isEmpty()) {
+            throw new NoSuchElementException("Transfer not found: " + transferId);
+        }
+        return getTransferEventsInternal(transferId, cursor, limit);
+    }
+
+    private EventPage getTransferEventsInternal(UUID transferId, String cursor, Integer limit) {
         int pageSize = clamp(limit == null ? 50 : limit, 1, 200);
 
-        // Confirm the transfer exists (404 if not).
         if (transferRepository.findById(transferId).isEmpty()) {
             throw new NoSuchElementException("Transfer not found: " + transferId);
         }
@@ -531,7 +549,6 @@ public class TransferService {
         String nextCursor = null;
         List<TransferEvent> page;
         if (events.size() > pageSize) {
-            // There is a next page. Use the oldest event in THIS page as the cursor.
             page = events.subList(0, pageSize);
             TransferEvent oldestInPage = page.get(pageSize - 1);
             nextCursor = oldestInPage.occurredAt().toString() + "|" + oldestInPage.id();
