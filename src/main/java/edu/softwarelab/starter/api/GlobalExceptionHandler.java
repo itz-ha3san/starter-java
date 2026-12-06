@@ -5,42 +5,40 @@ import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.UUID;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
-import org.springframework.http.HttpStatus;
 import org.springframework.dao.DataAccessException;
-import org.springframework.transaction.TransactionSystemException;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.TransactionSystemException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
-
 import edu.softwarelab.starter.integration.s1.S1AccountClient;
 import edu.softwarelab.starter.integration.s1.S1TransferAccountCheckService;
 import edu.softwarelab.starter.service.TransferService.IdempotencyKeyReusedException;
 import edu.softwarelab.starter.service.S4ManualRiskDecisionService;
 import edu.softwarelab.starter.api.TransferController.CustomerAuthenticationRequiredException;
+import edu.softwarelab.starter.security.OwnerResolver;
 
 /** Maps application and upstream exceptions to the public Problem Details contract. */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
     private static final String PROBLEM_TYPE_BASE = "https://errors.labbank.example/problem";
-    private static final MediaType PROBLEM_JSON =
-            MediaType.parseMediaType("application/problem+json");
+    private static final MediaType PROBLEM_JSON = MediaType.parseMediaType("application/problem+json");
 
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ProblemDetail> handleIllegalArgument(IllegalArgumentException ex) {
         log.debug("Rejected invalid request: {}", ex.getMessage());
-        return problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR",
-                "Invalid request", "Request contains invalid or incomplete fields");
+        return problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Invalid request",
+                "Request contains invalid or incomplete fields");
     }
 
     @ExceptionHandler(MissingRequestHeaderException.class)
@@ -58,15 +56,14 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ProblemDetail> handleValidation(MethodArgumentNotValidException ex) {
         List<Map<String, String>> errors = ex.getBindingResult().getFieldErrors().stream()
-                .map(error -> Map.of("field", error.getField(),
-                        "message", error.getDefaultMessage() == null
-                                ? "Invalid value" : error.getDefaultMessage()))
+                .map(error -> Map.of("field", error.getField(), "message",
+                        error.getDefaultMessage() == null ? "Invalid value" : error.getDefaultMessage()))
                 .toList();
         String detail = errors.stream().findFirst()
                 .map(error -> error.get("field") + ": " + error.get("message"))
                 .orElse("Validation failed");
-        ResponseEntity<ProblemDetail> response = problem(
-                HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Invalid request", detail);
+        ResponseEntity<ProblemDetail> response = problem(HttpStatus.BAD_REQUEST,
+                "VALIDATION_ERROR", "Invalid request", detail);
         response.getBody().setProperty("errors", errors);
         return response;
     }
@@ -80,126 +77,125 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(CustomerAuthenticationRequiredException.class)
-    public ResponseEntity<ProblemDetail> handleMissingCustomerToken(
-            CustomerAuthenticationRequiredException ex) {
+    public ResponseEntity<ProblemDetail> handleMissingCustomerToken(CustomerAuthenticationRequiredException ignored) {
         return problem(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Authentication required",
                 "A valid S1 customer Bearer token is required");
     }
 
+    @ExceptionHandler(OwnerResolver.AuthenticationException.class)
+    public ResponseEntity<ProblemDetail> handleOwnerAuthentication(OwnerResolver.AuthenticationException ignored) {
+        return problem(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Authentication required",
+                "A valid owner Bearer token is required");
+    }
+
+    @ExceptionHandler(OwnerResolver.ConfigurationException.class)
+    public ResponseEntity<ProblemDetail> handleOwnerAuthenticationConfiguration(
+            OwnerResolver.ConfigurationException ex) {
+        log.error("Owner authentication is enabled without a valid secret/claim configuration");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Authentication unavailable",
+                "Owner authentication is not configured");
+    }
+
     @ExceptionHandler(S1AccountClient.S1AuthenticationException.class)
-    public ResponseEntity<ProblemDetail> handleS1Authentication(
-            S1AccountClient.S1AuthenticationException ex) {
+    public ResponseEntity<ProblemDetail> handleS1Authentication(S1AccountClient.S1AuthenticationException ex) {
         log.warn("S1 rejected the customer authentication token", ex);
         return problem(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Authentication failed",
                 "The customer authentication token was rejected");
     }
 
     @ExceptionHandler(S1AccountClient.S1SourceAccountNotFoundException.class)
-    public ResponseEntity<ProblemDetail> handleS1SourceNotFound(
-            S1AccountClient.S1SourceAccountNotFoundException ex) {
-        return problem(HttpStatus.NOT_FOUND, "NOT_FOUND", "Source account not found",
-                "The source account was not found");
+    public ResponseEntity<ProblemDetail> handleS1SourceNotFound(S1AccountClient.S1SourceAccountNotFoundException ex) {
+        return problem(HttpStatus.NOT_FOUND, "NOT_FOUND", "Source account not found", "The source account was not found");
     }
 
     @ExceptionHandler(S1AccountClient.S1RequestRejectedException.class)
-    public ResponseEntity<ProblemDetail> handleS1RequestRejected(
-            S1AccountClient.S1RequestRejectedException ex) {
+    public ResponseEntity<ProblemDetail> handleS1RequestRejected(S1AccountClient.S1RequestRejectedException ex) {
         log.error("S1 rejected the transfer-check request", ex);
-        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
-                "Upstream service unavailable",
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Upstream service unavailable",
                 "A required service could not process the request");
     }
 
     @ExceptionHandler(S1AccountClient.S1TimeoutException.class)
     public ResponseEntity<ProblemDetail> handleS1Timeout(S1AccountClient.S1TimeoutException ex) {
         log.warn("S1 transfer-check exceeded the configured timeout", ex);
-        return problem(HttpStatus.GATEWAY_TIMEOUT, "UPSTREAM_TIMEOUT",
-                "Upstream timeout", "The account-check dependency did not respond before the deadline");
+        return problem(HttpStatus.GATEWAY_TIMEOUT, "UPSTREAM_TIMEOUT", "Upstream timeout",
+                "The account-check dependency did not respond before the deadline");
     }
 
     @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4TimeoutException.class)
     public ResponseEntity<ProblemDetail> handleS4Timeout(
             edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4TimeoutException ex) {
         log.warn("S4 risk assessment exceeded the configured timeout", ex);
-        return problem(HttpStatus.GATEWAY_TIMEOUT, "UPSTREAM_TIMEOUT",
-                "Upstream timeout", "The risk dependency did not respond before the deadline");
+        return problem(HttpStatus.GATEWAY_TIMEOUT, "UPSTREAM_TIMEOUT", "Upstream timeout",
+                "The risk dependency did not respond before the deadline");
     }
 
     @ExceptionHandler(S1AccountClient.S1UnavailableException.class)
-    public ResponseEntity<ProblemDetail> handleS1Unavailable(
-            S1AccountClient.S1UnavailableException ex) {
+    public ResponseEntity<ProblemDetail> handleS1Unavailable(S1AccountClient.S1UnavailableException ex) {
         log.error("S1 transfer-check dependency is unavailable", ex);
-        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
-                "Upstream service unavailable",
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Upstream service unavailable",
                 "A required service is temporarily unavailable");
     }
 
     @ExceptionHandler(S4ManualRiskDecisionService.IdempotencyKeyReusedException.class)
     public ResponseEntity<ProblemDetail> handleS4DeliveryKeyReused(
             S4ManualRiskDecisionService.IdempotencyKeyReusedException ex) {
-        return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED",
-                "Idempotency key reused",
+        return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED", "Idempotency key reused",
                 "The delivery id was already used with a different callback payload");
     }
 
     @ExceptionHandler(edu.softwarelab.starter.domain.TransferRepository.EventIdReusedException.class)
     public ResponseEntity<ProblemDetail> handleWebhookEventIdReused(
             edu.softwarelab.starter.domain.TransferRepository.EventIdReusedException ex) {
-        return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED",
-                "Webhook event id reused",
+        return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED", "Webhook event id reused",
                 "The event id was already used with a different transfer or payload");
     }
 
     @ExceptionHandler(IdempotencyKeyReusedException.class)
-    public ResponseEntity<ProblemDetail> handleIdempotencyKeyReused(
-            IdempotencyKeyReusedException ex) {
-        return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED",
-                "Idempotency key reused",
+    public ResponseEntity<ProblemDetail> handleIdempotencyKeyReused(IdempotencyKeyReusedException ex) {
+        return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED", "Idempotency key reused",
                 "The idempotency key was already used for a different request");
     }
 
     @ExceptionHandler(DataAccessException.class)
     public ResponseEntity<ProblemDetail> handleDatabaseUnavailable(DataAccessException ex) {
         log.error("Database resource unavailable; webhook effect could not be confirmed", ex);
-        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
-                "Service unavailable", "The event could not be durably committed; retry the identical event");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Service unavailable",
+                "The event could not be durably committed; retry the identical event");
     }
 
     @ExceptionHandler(TransactionSystemException.class)
     public ResponseEntity<ProblemDetail> handleTransactionOutcomeUnknown(TransactionSystemException ex) {
         log.error("Database transaction outcome could not be confirmed", ex);
-        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
-                "Service unavailable", "The event outcome could not be confirmed; retry the identical event");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Service unavailable",
+                "The event outcome could not be confirmed; retry the identical event");
     }
 
     @ExceptionHandler(NoSuchElementException.class)
     public ResponseEntity<ProblemDetail> handleNotFound(NoSuchElementException ex) {
-        return problem(HttpStatus.NOT_FOUND, "NOT_FOUND",
-                "Resource not found", "The requested resource was not found");
+        return problem(HttpStatus.NOT_FOUND, "NOT_FOUND", "Resource not found", "The requested resource was not found");
     }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ProblemDetail> handleGeneric(Exception ex, WebRequest req) {
         log.error("Unhandled exception on {}", req.getDescription(false), ex);
-        return problem(HttpStatus.INTERNAL_SERVER_ERROR, "SERVICE_UNAVAILABLE",
-                "Internal server error", "An unexpected error occurred");
+        return problem(HttpStatus.INTERNAL_SERVER_ERROR, "SERVICE_UNAVAILABLE", "Internal server error",
+                "An unexpected error occurred");
     }
 
-    private ResponseEntity<ProblemDetail> problem(HttpStatus status, String code,
-                                                  String title, String detail) {
+    private ResponseEntity<ProblemDetail> problem(HttpStatus status, String code, String title, String detail) {
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(status, detail);
         pd.setType(URI.create(PROBLEM_TYPE_BASE + "/" + code.toLowerCase()));
         pd.setTitle(title);
         pd.setProperty("code", code);
         pd.setProperty("correlation_id", currentCorrelationId());
-        log.warn("problem status={} code={} correlation_id={}",
-                status.value(), code, pd.getProperties().get("correlation_id"));
+        log.warn("problem status={} code={} correlation_id={}", status.value(), code,
+                pd.getProperties().get("correlation_id"));
         return ResponseEntity.status(status).contentType(PROBLEM_JSON).body(pd);
     }
 
     private static String currentCorrelationId() {
         String fromMdc = MDC.get("correlation_id");
-        return fromMdc != null && !fromMdc.isBlank()
-                ? fromMdc : UUID.randomUUID().toString();
+        return fromMdc != null && !fromMdc.isBlank() ? fromMdc : UUID.randomUUID().toString();
     }
 }
