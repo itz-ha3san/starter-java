@@ -10,6 +10,8 @@ import edu.softwarelab.starter.service.S4ManualRiskDecisionService;
 import edu.softwarelab.starter.service.S4RiskAssessmentService;
 import edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient;
 import edu.softwarelab.starter.service.TransferService;
+import edu.softwarelab.starter.service.TransferHistoryFilter;
+import edu.softwarelab.starter.service.TransferHistoryPage;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +31,7 @@ import java.util.UUID;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -376,6 +379,72 @@ class TransferPostgresIntegrationTest {
                 "UPDATE transfers SET owner_id = ? WHERE id = ?", differentOwnerId, ownedTransferId));
         assertEquals(ownerId, jdbc.queryForObject(
                 "SELECT owner_id FROM transfers WHERE id = ?", UUID.class, ownedTransferId));
+    }
+
+    @Test
+    void historyIsOwnerScopedAndUsesStableKeysetPagination() {
+        TransferRepository repository = new TransferRepository(jdbc);
+        TransferService service = new TransferService(
+                repository, new OutboxRepository(jdbc), new ObjectMapper().findAndRegisterModules());
+        UUID ownerA = UUID.randomUUID();
+        UUID ownerB = UUID.randomUUID();
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+
+        Transfer aOld = repository.save(historyTransfer(
+                "pg-history-a-old", ownerA, now.minusDays(1)));
+        Transfer aNew = repository.save(historyTransfer(
+                "pg-history-a-new", ownerA, now.minusHours(1)));
+        Transfer bNewest = repository.save(historyTransfer(
+                "pg-history-b-newest", ownerB, now));
+
+        TransferHistoryFilter filter = new TransferHistoryFilter(null, null, Set.of());
+        TransferHistoryPage<Transfer> first = service.getTransferHistory(ownerA, filter, null, 1);
+        assertEquals(List.of(aNew.id()), first.data().stream().map(Transfer::id).toList());
+        assertNotNull(first.cursorNext());
+
+        TransferHistoryPage<Transfer> second =
+                service.getTransferHistory(ownerA, filter, first.cursorNext(), 1);
+        assertEquals(List.of(aOld.id()), second.data().stream().map(Transfer::id).toList());
+        assertNull(second.cursorNext());
+
+        TransferHistoryPage<Transfer> otherOwner =
+                service.getTransferHistory(ownerB, filter, null, 10);
+        assertEquals(List.of(bNewest.id()), otherOwner.data().stream().map(Transfer::id).toList());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.getTransferHistory(ownerB, filter, first.cursorNext(), 1),
+                "a cursor created for another owner must be rejected");
+        assertTrue(first.data().stream().allMatch(t -> ownerA.equals(t.ownerId())));
+        assertTrue(second.data().stream().allMatch(t -> ownerA.equals(t.ownerId())));
+    }
+
+    private Transfer historyTransfer(String idempotencyKey, UUID ownerId, OffsetDateTime createdAt) {
+        return new Transfer(
+                UUID.randomUUID(),
+                "001200456789",
+                "001200987654",
+                null,
+                null,
+                null,
+                1000L,
+                "IRR",
+                TransferStatus.PENDING,
+                true,
+                "history integration",
+                idempotencyKey,
+                UUID.randomUUID(),
+                "history-request-hash",
+                null,
+                null,
+                null,
+                createdAt,
+                createdAt,
+                0L,
+                ownerId,
+                null,
+                null,
+                null,
+                null);
     }
 
     @Test
