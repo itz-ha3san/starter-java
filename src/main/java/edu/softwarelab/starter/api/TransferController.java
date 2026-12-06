@@ -35,6 +35,9 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import edu.softwarelab.starter.domain.Transfer;
+import edu.softwarelab.starter.security.OwnerResolver;
+import edu.softwarelab.starter.service.TransferHistoryFilter;
+import edu.softwarelab.starter.service.TransferHistoryPage;
 import edu.softwarelab.starter.service.TransferService;
 
 /**
@@ -57,9 +60,11 @@ public class TransferController {
     private static final Logger log = LoggerFactory.getLogger(TransferController.class);
 
     private final TransferService transferService;
+    private final OwnerResolver ownerResolver;
 
-    public TransferController(TransferService transferService) {
+    public TransferController(TransferService transferService, OwnerResolver ownerResolver) {
         this.transferService = transferService;
+        this.ownerResolver = ownerResolver;
     }
 
     /* -----------------------------------------------------------------
@@ -201,6 +206,18 @@ public class TransferController {
         }
     }
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record TransferHistoryPageDto(
+            @JsonProperty("data") List<TransferDto> data,
+            @JsonProperty("next_cursor") String nextCursor
+    ) {
+        public static TransferHistoryPageDto from(TransferHistoryPage<Transfer> page) {
+            return new TransferHistoryPageDto(
+                    page.data().stream().map(TransferDto::from).toList(),
+                    page.cursorNext());
+        }
+    }
+
     /* -----------------------------------------------------------------
      * Endpoints
      * ----------------------------------------------------------------- */
@@ -224,10 +241,13 @@ public class TransferController {
         log.info("POST /transfers idempotencyKey={} correlationId={} amount={}",
                 idempotencyKey, correlationId, body.amount());
 
+        UUID ownerId = ownerResolver.isEnabled()
+                ? requireOwnerId(authorization)
+                : null;
         TransferService.CreateTransferRequest serviceReq = body.toServiceRequest();
         Transfer created = transferService.createTransfer(
                 serviceReq, idempotencyKey, correlationId,
-                customerToken);
+                customerToken, ownerId);
 
         URI location = ServletUriComponentsBuilder
                 .fromCurrentRequest()
@@ -241,20 +261,49 @@ public class TransferController {
                 .body(TransferDto.from(created));
     }
 
+    @GetMapping("/transfers")
+    public ResponseEntity<TransferHistoryPageDto> listTransfers(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestParam(value = "from", required = false) String from,
+            @RequestParam(value = "to", required = false) String to,
+            @RequestParam(value = "status", required = false) List<String> statuses,
+            @RequestParam(value = "cursor", required = false) String cursor,
+            @RequestParam(value = "limit", required = false) Integer limit
+    ) {
+        UUID ownerId = requireOwnerId(authorization);
+        TransferHistoryFilter filter = TransferHistoryFilter.fromQueryParameters(from, to, statuses);
+        TransferHistoryPage<Transfer> page =
+                transferService.getTransferHistory(ownerId, filter, cursor, limit);
+        return ResponseEntity.ok(TransferHistoryPageDto.from(page));
+    }
+
     @GetMapping("/transfers/{id}")
-    public ResponseEntity<TransferDto> getTransfer(@PathVariable UUID id) {
-        Transfer transfer = transferService.getTransfer(id);
+    public ResponseEntity<TransferDto> getTransfer(
+            @PathVariable UUID id,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization
+    ) {
+        Transfer transfer = ownerResolver.isEnabled()
+                ? transferService.getTransfer(id, requireOwnerId(authorization))
+                : transferService.getTransfer(id);
         return ResponseEntity.ok(TransferDto.from(transfer));
     }
 
     @GetMapping("/transfers/{id}/events")
     public ResponseEntity<EventPageDto> getTransferEvents(
             @PathVariable UUID id,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestParam(value = "cursor", required = false) String cursor,
             @RequestParam(value = "limit", required = false) Integer limit
     ) {
-        TransferService.EventPage page = transferService.getTransferEvents(id, cursor, limit);
+        TransferService.EventPage page = ownerResolver.isEnabled()
+                ? transferService.getTransferEvents(id, cursor, limit, requireOwnerId(authorization))
+                : transferService.getTransferEvents(id, cursor, limit);
         return ResponseEntity.ok(EventPageDto.from(page));
+    }
+
+    private UUID requireOwnerId(String authorization) {
+        return ownerResolver.resolveOwnerId(authorization)
+                .orElseThrow(OwnerResolver.AuthenticationException::new);
     }
 
     /* ----------------------------------------------------------------- */

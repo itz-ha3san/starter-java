@@ -17,6 +17,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -30,6 +32,9 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferStatus;
+import edu.softwarelab.starter.security.OwnerResolver;
+import edu.softwarelab.starter.service.TransferHistoryFilter;
+import edu.softwarelab.starter.service.TransferHistoryPage;
 import edu.softwarelab.starter.service.TransferService;
 import edu.softwarelab.starter.integration.s4.S4CallbackJwtVerifier;
 
@@ -44,15 +49,22 @@ class TransferControllerMvcTest {
     private TransferService transferService;
 
     @MockitoBean
+    private OwnerResolver ownerResolver;
+
+    @MockitoBean
     private S4CallbackJwtVerifier callbackJwtVerifier;
 
     private static final UUID TRANSFER_ID = UUID.fromString("0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11");
     private static final UUID CORRELATION_ID = UUID.fromString("0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c21");
+    private static final UUID OWNER_ID = UUID.fromString("0192f5a0-5555-7aaa-8bbb-0123456789ab");
 
     @Test
     void createTransferReturns201LocationAndSnakeCaseBody() throws Exception {
         Transfer transfer = sampleTransfer();
-        when(transferService.createTransfer(any(), eq("idem-001"), eq(CORRELATION_ID), eq("customer-token")))
+        when(ownerResolver.isEnabled()).thenReturn(true);
+        when(ownerResolver.resolveOwnerId("Bearer customer-token")).thenReturn(Optional.of(OWNER_ID));
+        when(transferService.createTransfer(
+                any(), eq("idem-001"), eq(CORRELATION_ID), eq("customer-token"), eq(OWNER_ID)))
                 .thenReturn(transfer);
 
         mockMvc.perform(post("/api/v1/transfers")
@@ -87,7 +99,8 @@ class TransferControllerMvcTest {
                         "IR120990000000000000000001", "IR330990000000000000000002"),
                 "idem-001",
                 CORRELATION_ID,
-                "customer-token");
+                "customer-token",
+                OWNER_ID);
     }
 
     @Test
@@ -100,6 +113,46 @@ class TransferControllerMvcTest {
                 .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
         verify(transferService, never()).createTransfer(any(), anyString(), any(), anyString());
+    }
+
+    @Test
+    void createTransferRejectsBearerTokenWithoutResolvedOwner() throws Exception {
+        when(ownerResolver.isEnabled()).thenReturn(true);
+        when(ownerResolver.resolveOwnerId("Bearer customer-token")).thenReturn(Optional.empty());
+
+        mockMvc.perform(post("/api/v1/transfers")
+                        .header("Idempotency-Key", "owner-missing")
+                        .header("Authorization", "Bearer customer-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validInternalTransferJson()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+
+        verify(transferService, never()).createTransfer(
+                any(), anyString(), any(), anyString(), any());
+    }
+
+    @Test
+    void createTransferKeepsLegacyCreationBehaviorWhenOwnerAuthIsDisabled() throws Exception {
+        Transfer transfer = sampleTransfer();
+        when(ownerResolver.isEnabled()).thenReturn(false);
+        when(transferService.createTransfer(
+                any(), eq("idem-legacy"), eq(CORRELATION_ID), eq("customer-token"),
+                org.mockito.ArgumentMatchers.isNull())).thenReturn(transfer);
+
+        mockMvc.perform(post("/api/v1/transfers")
+                        .header("Idempotency-Key", "idem-legacy")
+                        .header("X-Correlation-ID", CORRELATION_ID.toString())
+                        .header("Authorization", "Bearer customer-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validInternalTransferJson()))
+                .andExpect(status().isCreated());
+
+        verify(ownerResolver, never()).resolveOwnerId(any());
+        verify(transferService).createTransfer(
+                any(), eq("idem-legacy"), eq(CORRELATION_ID), eq("customer-token"),
+                org.mockito.ArgumentMatchers.isNull());
     }
 
     @Test
@@ -142,10 +195,64 @@ class TransferControllerMvcTest {
     }
 
     @Test
-    void getTransferReturnsTransferDto() throws Exception {
+    void legacyTransferDetailAndEventsRemainAvailableWhenOwnerAuthIsDisabled() throws Exception {
+        when(ownerResolver.isEnabled()).thenReturn(false);
         when(transferService.getTransfer(TRANSFER_ID)).thenReturn(sampleTransfer());
+        when(transferService.getTransferEvents(TRANSFER_ID, null, null))
+                .thenReturn(new TransferService.EventPage(List.of(), null));
 
         mockMvc.perform(get("/api/v1/transfers/{id}", TRANSFER_ID))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(TRANSFER_ID.toString()));
+
+        mockMvc.perform(get("/api/v1/transfers/{id}/events", TRANSFER_ID))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isArray());
+
+        verify(transferService).getTransfer(TRANSFER_ID);
+        verify(transferService).getTransferEvents(TRANSFER_ID, null, null);
+    }
+
+    @Test
+    void listTransfersRequiresAnAuthenticatedOwnerAndReturnsCursorPage() throws Exception {
+        TransferHistoryFilter filter = new TransferHistoryFilter(null, null, Set.of());
+        when(ownerResolver.isEnabled()).thenReturn(true);
+        when(ownerResolver.resolveOwnerId("Bearer owner-token")).thenReturn(Optional.of(OWNER_ID));
+        when(transferService.getTransferHistory(eq(OWNER_ID), eq(filter), org.mockito.ArgumentMatchers.isNull(), eq(10)))
+                .thenReturn(new TransferHistoryPage<>(List.of(sampleTransfer()), "next-cursor"));
+
+        mockMvc.perform(get("/api/v1/transfers")
+                        .header("Authorization", "Bearer owner-token")
+                        .param("limit", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value(TRANSFER_ID.toString()))
+                .andExpect(jsonPath("$.next_cursor").value("next-cursor"));
+
+        verify(transferService).getTransferHistory(
+                OWNER_ID, filter, null, 10);
+    }
+
+    @Test
+    void listTransfersFailsClosedWhenOwnerAuthenticationIsDisabled() throws Exception {
+        when(ownerResolver.resolveOwnerId(null)).thenReturn(Optional.empty());
+
+        mockMvc.perform(get("/api/v1/transfers"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+
+        verify(transferService, never()).getTransferHistory(
+                any(), any(), anyString(), any());
+    }
+
+    @Test
+    void getTransferReturnsTransferDto() throws Exception {
+        when(ownerResolver.isEnabled()).thenReturn(true);
+        when(ownerResolver.resolveOwnerId("Bearer owner-token")).thenReturn(Optional.of(OWNER_ID));
+        when(transferService.getTransfer(TRANSFER_ID, OWNER_ID)).thenReturn(sampleTransfer());
+
+        mockMvc.perform(get("/api/v1/transfers/{id}", TRANSFER_ID)
+                        .header("Authorization", "Bearer owner-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(TRANSFER_ID.toString()))
                 .andExpect(jsonPath("$.source_account_number").value("1234567890"))
@@ -154,10 +261,13 @@ class TransferControllerMvcTest {
 
     @Test
     void getTransferMapsMissingResourceTo404Problem() throws Exception {
-        when(transferService.getTransfer(TRANSFER_ID))
+        when(ownerResolver.isEnabled()).thenReturn(true);
+        when(ownerResolver.resolveOwnerId("Bearer owner-token")).thenReturn(Optional.of(OWNER_ID));
+        when(transferService.getTransfer(TRANSFER_ID, OWNER_ID))
                 .thenThrow(new NoSuchElementException("Transfer not found: " + TRANSFER_ID));
 
-        mockMvc.perform(get("/api/v1/transfers/{id}", TRANSFER_ID))
+        mockMvc.perform(get("/api/v1/transfers/{id}", TRANSFER_ID)
+                        .header("Authorization", "Bearer owner-token"))
                 .andExpect(status().isNotFound())
                 .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"));
@@ -171,17 +281,20 @@ class TransferControllerMvcTest {
                 "CREATED",
                 "{}",
                 OffsetDateTime.parse("2026-11-08T10:15:30Z"));
-        when(transferService.getTransferEvents(TRANSFER_ID, "cursor-1", 10))
+        when(ownerResolver.isEnabled()).thenReturn(true);
+        when(ownerResolver.resolveOwnerId("Bearer owner-token")).thenReturn(Optional.of(OWNER_ID));
+        when(transferService.getTransferEvents(TRANSFER_ID, "cursor-1", 10, OWNER_ID))
                 .thenReturn(new TransferService.EventPage(List.of(event), "cursor-2"));
 
         mockMvc.perform(get("/api/v1/transfers/{id}/events", TRANSFER_ID)
+                        .header("Authorization", "Bearer owner-token")
                         .param("cursor", "cursor-1")
                         .param("limit", "10"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].eventType").value("CREATED"))
                 .andExpect(jsonPath("$.next_cursor").value("cursor-2"));
 
-        verify(transferService).getTransferEvents(TRANSFER_ID, "cursor-1", 10);
+        verify(transferService).getTransferEvents(TRANSFER_ID, "cursor-1", 10, OWNER_ID);
     }
 
     @Test

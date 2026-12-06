@@ -10,6 +10,8 @@ import edu.softwarelab.starter.service.S4ManualRiskDecisionService;
 import edu.softwarelab.starter.service.S4RiskAssessmentService;
 import edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient;
 import edu.softwarelab.starter.service.TransferService;
+import edu.softwarelab.starter.service.TransferHistoryFilter;
+import edu.softwarelab.starter.service.TransferHistoryPage;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +31,7 @@ import java.util.UUID;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -376,6 +379,177 @@ class TransferPostgresIntegrationTest {
                 "UPDATE transfers SET owner_id = ? WHERE id = ?", differentOwnerId, ownedTransferId));
         assertEquals(ownerId, jdbc.queryForObject(
                 "SELECT owner_id FROM transfers WHERE id = ?", UUID.class, ownedTransferId));
+    }
+
+    @Test
+    void historyUsesUuidTieBreakerAndExcludesRowsInsertedAfterTheCursor() {
+        TransferRepository repository = new TransferRepository(jdbc);
+        TransferService service = new TransferService(
+                repository, new OutboxRepository(jdbc), new ObjectMapper().findAndRegisterModules());
+        UUID ownerId = UUID.randomUUID();
+        OffsetDateTime tiedAt = OffsetDateTime.now(ZoneOffset.UTC).minusDays(2);
+        UUID firstId = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID secondId = UUID.fromString("00000000-0000-0000-0000-000000000002");
+
+        repository.save(historyTransfer(firstId, "pg-history-tie-1", ownerId, tiedAt));
+        repository.save(historyTransfer(secondId, "pg-history-tie-2", ownerId, tiedAt));
+
+        TransferHistoryFilter filter = new TransferHistoryFilter(null, null, Set.of());
+        TransferHistoryPage<Transfer> firstPage = service.getTransferHistory(ownerId, filter, null, 1);
+        assertEquals(List.of(secondId), firstPage.data().stream().map(Transfer::id).toList());
+        assertNotNull(firstPage.cursorNext());
+
+        UUID laterArrivalId = UUID.randomUUID();
+        repository.save(historyTransfer(
+                laterArrivalId, "pg-history-tie-late", ownerId, OffsetDateTime.now(ZoneOffset.UTC)));
+
+        TransferHistoryPage<Transfer> secondPage =
+                service.getTransferHistory(ownerId, filter, firstPage.cursorNext(), 1);
+        assertEquals(List.of(firstId), secondPage.data().stream().map(Transfer::id).toList(),
+                "a later-arriving, newer row must not appear in the continuation page");
+        assertNull(secondPage.cursorNext());
+
+        Integer indexCount = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM pg_indexes
+                 WHERE schemaname = current_schema()
+                   AND indexname = 'idx_transfers_owner_history'
+                """, Integer.class);
+        assertEquals(1, indexCount, "owner history index must be installed by Flyway");
+    }
+
+    @Test
+    void historyIsOwnerScopedAndUsesStableKeysetPagination() {
+        TransferRepository repository = new TransferRepository(jdbc);
+        TransferService service = new TransferService(
+                repository, new OutboxRepository(jdbc), new ObjectMapper().findAndRegisterModules());
+        UUID ownerA = UUID.randomUUID();
+        UUID ownerB = UUID.randomUUID();
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+
+        Transfer aOld = repository.save(historyTransfer(
+                "pg-history-a-old", ownerA, now.minusDays(1)));
+        Transfer aNew = repository.save(historyTransfer(
+                "pg-history-a-new", ownerA, now.minusHours(1)));
+        Transfer bNewest = repository.save(historyTransfer(
+                "pg-history-b-newest", ownerB, now));
+
+        TransferHistoryFilter filter = new TransferHistoryFilter(null, null, Set.of());
+        TransferHistoryPage<Transfer> first = service.getTransferHistory(ownerA, filter, null, 1);
+        assertEquals(List.of(aNew.id()), first.data().stream().map(Transfer::id).toList());
+        assertNotNull(first.cursorNext());
+
+        TransferHistoryPage<Transfer> second =
+                service.getTransferHistory(ownerA, filter, first.cursorNext(), 1);
+        assertEquals(List.of(aOld.id()), second.data().stream().map(Transfer::id).toList());
+        assertNull(second.cursorNext());
+
+        TransferHistoryPage<Transfer> otherOwner =
+                service.getTransferHistory(ownerB, filter, null, 10);
+        assertEquals(List.of(bNewest.id()), otherOwner.data().stream().map(Transfer::id).toList());
+
+        TransferHistoryFilter byTimeAndStatus = new TransferHistoryFilter(
+                now.minusHours(6), null, Set.of(TransferStatus.PENDING));
+        TransferHistoryPage<Transfer> filtered =
+                service.getTransferHistory(ownerA, byTimeAndStatus, null, 10);
+        assertEquals(List.of(aNew.id()), filtered.data().stream().map(Transfer::id).toList());
+
+        TransferHistoryFilter noMatchingStatus = new TransferHistoryFilter(
+                null, null, Set.of(TransferStatus.RISK_CHECKING));
+        assertTrue(service.getTransferHistory(ownerA, noMatchingStatus, null, 10).data().isEmpty());
+
+        assertThrows(java.util.NoSuchElementException.class,
+                () -> service.getTransfer(aNew.id(), ownerB),
+                "a transfer detail lookup must also enforce the owner predicate");
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.getTransferHistory(ownerB, filter, first.cursorNext(), 1),
+                "a cursor created for another owner must be rejected");
+        assertTrue(first.data().stream().allMatch(t -> ownerA.equals(t.ownerId())));
+        assertTrue(second.data().stream().allMatch(t -> ownerA.equals(t.ownerId())));
+    }
+
+    @Test
+    void historyRemainsBoundedAndUsesOwnerIndexForTenThousandRows() {
+        UUID ownerId = UUID.randomUUID();
+        int inserted = jdbc.update("""
+                INSERT INTO transfers (
+                    id, source_account_number, dest_account_number, amount, currency,
+                    status, is_internal, description, idempotency_key, correlation_id,
+                    request_hash, created_at, updated_at, owner_id
+                )
+                SELECT md5('history-id-' || g)::uuid,
+                       '001200456789', '001200987654', 1000, 'IRR',
+                       'PENDING', TRUE, 'bulk history fixture',
+                       'pg-history-bulk-' || g,
+                       md5('history-correlation-' || g)::uuid,
+                       repeat('f', 64),
+                       now() - (g::text || ' seconds')::interval,
+                       now() - (g::text || ' seconds')::interval,
+                       ?
+                  FROM generate_series(1, 10000) AS g
+                """, ownerId);
+        assertEquals(10_000, inserted);
+
+        // Refresh planner statistics so EXPLAIN reflects the representative
+        // history volume instead of estimating from an empty test schema.
+        jdbc.execute("ANALYZE transfers");
+
+        TransferService service = new TransferService(
+                new TransferRepository(jdbc),
+                new OutboxRepository(jdbc),
+                new ObjectMapper().findAndRegisterModules());
+        TransferHistoryPage<Transfer> page = service.getTransferHistory(
+                ownerId, new TransferHistoryFilter(null, null, Set.of()), null, 50);
+
+        assertEquals(50, page.data().size());
+        assertNotNull(page.cursorNext(),
+                "a bounded first page over 10,000 rows must expose a continuation cursor");
+
+        List<String> plan = jdbc.queryForList("""
+                EXPLAIN
+                SELECT id
+                  FROM transfers
+                 WHERE owner_id = ?
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT 51
+                """, String.class, ownerId);
+        String explain = String.join("\n", plan);
+        assertTrue(explain.contains("idx_transfers_owner_history"),
+                "history query should use the owner/time/id index; plan was:\n" + explain);
+    }
+
+    private Transfer historyTransfer(String idempotencyKey, UUID ownerId, OffsetDateTime createdAt) {
+        return historyTransfer(UUID.randomUUID(), idempotencyKey, ownerId, createdAt);
+    }
+
+    private Transfer historyTransfer(UUID id, String idempotencyKey, UUID ownerId,
+                                     OffsetDateTime createdAt) {
+        return new Transfer(
+                id,
+                "001200456789",
+                "001200987654",
+                null,
+                null,
+                null,
+                1000L,
+                "IRR",
+                TransferStatus.PENDING,
+                true,
+                "history integration",
+                idempotencyKey,
+                UUID.randomUUID(),
+                "d".repeat(64),
+                null,
+                null,
+                null,
+                createdAt,
+                createdAt,
+                0L,
+                ownerId,
+                null,
+                null,
+                null,
+                null);
     }
 
     @Test
