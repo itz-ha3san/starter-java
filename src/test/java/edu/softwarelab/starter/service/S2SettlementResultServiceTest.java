@@ -129,6 +129,24 @@ class S2SettlementResultServiceTest {
     }
 
     @Test
+    void appliedInternalHoldQueuesExecutionAndMovesToExecuting() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, true)),
+                        Optional.of(transfer(TransferStatus.FUNDS_RESERVED, true, 5L)));
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
+        when(transfers.updateStatus(TRANSFER_ID, TransferStatus.FUNDS_RESERVED, 4L)).thenReturn(true);
+        when(transfers.updateStatus(TRANSFER_ID, TransferStatus.EXECUTING, 5L)).thenReturn(true);
+
+        service.apply(envelope("HoldFundsResult.v3", "s2-hold", "APPLIED", "HELD"));
+
+        verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.FUNDS_RESERVED, 4L);
+        verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.EXECUTING, 5L);
+        verify(outbox).enqueue(any(UUID.class), eq(TRANSFER_ID),
+                eq(S2CommandPublisher.INTERNAL_TRANSFER_TOPIC), eq(TRANSFER_ID.toString()), anyString());
+    }
+
+    @Test
     void rejectedHoldMovesTransferToHoldFailed() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
