@@ -13,6 +13,8 @@ import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferEvent;
 import edu.softwarelab.starter.domain.TransferEventType;
 import edu.softwarelab.starter.domain.TransferRepository;
+import edu.softwarelab.starter.domain.SagaStepRepository;
+import edu.softwarelab.starter.domain.SagaStepRepository.SagaStep;
 import edu.softwarelab.starter.domain.TransferStatus;
 import edu.softwarelab.starter.messaging.MessageEnvelope;
 import org.slf4j.Logger;
@@ -33,15 +35,18 @@ public class S2SettlementResultService {
     public static final String GROUP_ID = "s3-payment-service";
 
     private final TransferRepository transfers;
+    private final SagaStepRepository steps;
     private final SagaCommandService commands;
     private final S2CommandPublisher s2Commands;
     private final ObjectMapper objectMapper;
 
     public S2SettlementResultService(TransferRepository transfers,
+                            SagaStepRepository steps,
                             SagaCommandService commands,
                             S2CommandPublisher s2Commands,
                             ObjectMapper objectMapper) {
         this.transfers = transfers;
+        this.steps = steps;
         this.commands = commands;
         this.s2Commands = s2Commands;
         this.objectMapper = objectMapper;
@@ -59,17 +64,28 @@ public class S2SettlementResultService {
             throw new IllegalArgumentException("S2 result producer/schema_version does not match the S2 contract");
         }
 
-        UUID transferId = envelope.getTransactionId();
         String expectedStep = expectedStep(envelope.getMessageType());
         if (expectedStep == null) {
-            throw new IllegalArgumentException("Unknown S2 result message_type: " + envelope.getMessageType());
+            log.warn("Ignoring unsupported S2 result message_type={} message_id={}",
+                    envelope.getMessageType(), envelope.getMessageId());
+            return;
         }
-        UUID expectedOperationId = commands.operationId(expectedStep, transferId);
-        UUID expectedCommandId = commands.messageId(expectedStep, transferId);
-        if (!expectedOperationId.equals(envelope.getOperationId())
-                || !expectedCommandId.equals(envelope.getCausationId())) {
-            throw new IllegalArgumentException("S2 result operation_id/causation_id does not match the persisted saga step");
+
+        SagaStep sagaStep = steps.findByOperationId(envelope.getOperationId()).orElse(null);
+        if (sagaStep == null) {
+            log.warn("Ignoring S2 result for unknown operation_id={} message_id={}",
+                    envelope.getOperationId(), envelope.getMessageId());
+            return;
         }
+        UUID transferId = sagaStep.transferId();
+        if (!transferId.equals(envelope.getTransactionId())
+                || !expectedStep.equals(sagaStep.step())) {
+            log.warn("Ignoring mismatched S2 result operation_id={} transaction_id={} step={} message_type={}",
+                    envelope.getOperationId(), envelope.getTransactionId(), sagaStep.step(),
+                    envelope.getMessageType());
+            return;
+        }
+        validateCausation(envelope, sagaStep);
 
         String outcome = envelope.getOutcome();
         boolean hasData = envelope.getData() != null;
@@ -94,11 +110,25 @@ public class S2SettlementResultService {
             return;
         }
         if (!Objects.equals(transfer.correlationId(), envelope.getCorrelationId())) {
-            throw new IllegalArgumentException("S2 result correlation_id does not match the transfer");
+            log.warn("Ignoring S2 result with mismatched correlation_id transfer={} message_id={}",
+                    transferId, envelope.getMessageId());
+            return;
         }
         if (!transfers.registerProcessedMessage("S2", envelope.getMessageId(), transferId)) {
             log.info("Duplicate S2 result ignored transfer={} message_id={}",
                     transferId, envelope.getMessageId());
+            return;
+        }
+
+        String resultJson;
+        try {
+            resultJson = objectMapper.writeValueAsString(envelope);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Could not serialize S2 result", ex);
+        }
+        if (!steps.recordResult(transferId, expectedStep, outcome, resultJson)) {
+            audit(transferId, TransferEventType.S2_RESULT_UNKNOWN, envelope,
+                    Map.of("reason", "late result ignored because saga step is already terminal"));
             return;
         }
 
@@ -265,12 +295,49 @@ public class S2SettlementResultService {
         return value instanceof String text ? text : null;
     }
 
+    private void validateCausation(MessageEnvelope envelope, SagaStep sagaStep) {
+        if (sagaStep.commandPayload() == null) {
+            throw new IllegalStateException("Saga command payload is missing for operation_id="
+                    + sagaStep.operationId());
+        }
+        try {
+            var command = objectMapper.readTree(sagaStep.commandPayload());
+            String commandType = command.path("message_type").asText();
+            String commandId = command.path("message_id").asText();
+            String commandTransferId = command.path("transaction_id").asText();
+            String commandOperationId = command.path("operation_id").asText();
+            if (!commandType.equals(expectedCommandType(envelope.getMessageType()))
+                    || !commandId.equals(envelope.getCausationId().toString())
+                    || !commandTransferId.equals(sagaStep.transferId().toString())
+                    || !commandOperationId.equals(sagaStep.operationId().toString())) {
+                throw new IllegalArgumentException(
+                        "S2 result does not match the persisted command identity and type");
+            }
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Could not read persisted S2 command payload", ex);
+        }
+    }
+
+    private static String expectedCommandType(String resultType) {
+        return switch (resultType) {
+            case "HoldFundsResult.v3" -> "HoldFunds.v3";
+            case "ExecuteInternalTransferResult.v3" -> "ExecuteInternalTransfer.v3";
+            case "CaptureFundsResult.v3" -> "CaptureFunds.v3";
+            case "ReleaseFundsResult.v3" -> "ReleaseFunds.v3";
+            case "ReverseTransferResult.v3" -> "ReverseTransfer.v3";
+            case "InquireLedgerOperationResult.v3" -> "InquireLedgerOperation.v3";
+            default -> "";
+        };
+    }
+
     private static String expectedStep(String messageType) {
         return switch (messageType) {
             case "HoldFundsResult.v3" -> "s2-hold";
             case "ExecuteInternalTransferResult.v3" -> "s2-internal-transfer";
             case "CaptureFundsResult.v3" -> "s2-capture";
             case "ReleaseFundsResult.v3" -> "s2-release";
+            case "ReverseTransferResult.v3" -> "s2-reverse";
+            case "InquireLedgerOperationResult.v3" -> "s2-inquiry";
             default -> null;
         };
     }
