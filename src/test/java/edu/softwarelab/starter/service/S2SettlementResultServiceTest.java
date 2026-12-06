@@ -180,7 +180,7 @@ class S2SettlementResultServiceTest {
                 .thenReturn(Optional.of(transfer(TransferStatus.SETTLED, true)));
         when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
                 .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
-        when(steps.recordResult(TRANSFER_ID, "s2-internal-transfer", "APPLIED", anyString()))
+        when(steps.recordResult(eq(TRANSFER_ID), eq("s2-internal-transfer"), eq("APPLIED"), anyString()))
                 .thenReturn(false);
 
         service.apply(envelope("ExecuteInternalTransferResult.v3",
