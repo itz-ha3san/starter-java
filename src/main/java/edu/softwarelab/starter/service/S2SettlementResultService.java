@@ -209,9 +209,16 @@ public class S2SettlementResultService {
 
         if (transfer.isInternal()) {
             UUID commandId = s2Commands.publishExecuteInternalTransfer(transfer);
+            Transfer reserved = transfers.findByIdForUpdate(transfer.id())
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Transfer disappeared after S2 HELD confirmation: " + transfer.id()));
+            if (!transfers.updateStatus(reserved.id(), TransferStatus.EXECUTING, reserved.version())) {
+                throw new IllegalStateException("Could not persist EXECUTING after queuing the S2 internal transfer");
+            }
             audit(transfer.id(), TransferEventType.TRANSFER_EXECUTION_REQUESTED, envelope,
                     Map.of("command_message_id", commandId, "operation_id",
-                            commands.operationId("s2-internal-transfer", transfer.id())));
+                            commands.operationId("s2-internal-transfer", transfer.id()),
+                            "next_status", TransferStatus.EXECUTING.name()));
         } else {
             // The S5 instruction is durable in the outbox before we expose CLEARING.
             // From this point the result is asynchronous; an S5 delay must not keep
@@ -237,7 +244,8 @@ public class S2SettlementResultService {
             throw new IllegalArgumentException(
                     "S2 ExecuteInternalTransferResult APPLIED must contain INTERNAL_TRANSFERRED");
         }
-        if (transfer.status() != TransferStatus.FUNDS_RESERVED) {
+        if (transfer.status() != TransferStatus.EXECUTING
+                && transfer.status() != TransferStatus.FUNDS_RESERVED) {
             audit(transfer.id(), TransferEventType.S2_RESULT_UNKNOWN, envelope,
                     Map.of("reason", "stale internal-transfer result ignored",
                             "current_status", transfer.status().name()));
@@ -293,15 +301,17 @@ public class S2SettlementResultService {
         switch (envelope.getMessageType()) {
             case "HoldFundsResult.v3" -> {
                 if (transfer.status() == TransferStatus.HOLDING) {
-                    if (!transfers.updateStatus(transfer.id(), TransferStatus.FAILED, transfer.version())) {
+                    if (!transfers.updateStatus(transfer.id(), TransferStatus.HOLD_FAILED, transfer.version())) {
                         throw new IllegalStateException("Could not persist rejected S2 hold");
                     }
                     audit(transfer.id(), TransferEventType.TRANSFER_FAILED, envelope,
-                            Map.of("reason", "S2 definitively rejected HoldFunds; no funds were reserved"));
+                            Map.of("reason", "S2 definitively rejected HoldFunds; no funds were reserved",
+                                    "next_status", TransferStatus.HOLD_FAILED.name()));
                 }
             }
             case "ExecuteInternalTransferResult.v3" -> {
-                if (transfer.status() == TransferStatus.FUNDS_RESERVED) {
+                if (transfer.status() == TransferStatus.FUNDS_RESERVED
+                        || transfer.status() == TransferStatus.EXECUTING) {
                     UUID commandId = s2Commands.publishReleaseFunds(transfer);
                     if (!transfers.updateStatus(transfer.id(), TransferStatus.COMPENSATING, transfer.version())) {
                         throw new IllegalStateException("Could not start compensation after internal transfer rejection");
@@ -343,8 +353,7 @@ public class S2SettlementResultService {
 
     private boolean validateCausation(MessageEnvelope envelope, SagaStep sagaStep) {
         if (sagaStep.commandPayload() == null) {
-            throw new IllegalStateException("Saga command payload is missing for operation_id="
-                    + sagaStep.operationId());
+            return false;
         }
         try {
             var command = objectMapper.readTree(sagaStep.commandPayload());
