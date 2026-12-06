@@ -247,8 +247,14 @@ class TransferPostgresIntegrationTest {
         OutboxRepository outbox = new OutboxRepository(jdbc);
         TransactionTemplate tx = new TransactionTemplate(
                 context.getBean(PlatformTransactionManager.class));
-        assertEquals(Integer.valueOf(1), tx.execute(status -> outbox.claimBatch(10).size()));
+        Integer firstClaimCount = tx.execute(status -> outbox.claimBatch(10).size());
+        assertEquals(Integer.valueOf(1), firstClaimCount);
+        assertNull(jdbc.queryForObject(
+                "SELECT first_attempted_at FROM outbox_messages WHERE id = ?",
+                OffsetDateTime.class, outboxId),
+                "claiming a batch alone must not start the remote response timeout");
 
+        assertTrue(outbox.markDispatchStarted(outboxId, 1));
         OffsetDateTime firstAttempt = jdbc.queryForObject(
                 "SELECT first_attempted_at FROM outbox_messages WHERE id = ?",
                 OffsetDateTime.class, outboxId);
@@ -259,7 +265,9 @@ class TransferPostgresIntegrationTest {
                    SET status = 'PENDING', locked_until = NULL, available_at = now()
                  WHERE id = ?
                 """, outboxId);
-        assertEquals(Integer.valueOf(1), tx.execute(status -> outbox.claimBatch(10).size()));
+        Integer retryClaimCount = tx.execute(status -> outbox.claimBatch(10).size());
+        assertEquals(Integer.valueOf(1), retryClaimCount);
+        assertTrue(outbox.markDispatchStarted(outboxId, 2));
 
         OffsetDateTime retryAttempt = jdbc.queryForObject(
                 "SELECT first_attempted_at FROM outbox_messages WHERE id = ?",
