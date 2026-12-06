@@ -5,7 +5,9 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -144,6 +146,64 @@ public class TransferRepository {
 
     public Optional<Transfer> findById(UUID id) {
         return jdbc.query(SQL_FIND_BY_ID, TRANSFER_ROW_MAPPER, id).stream().findFirst();
+    }
+
+    /**
+     * Runs the owner-scoped history query in PostgreSQL. Authorization,
+     * normalized filters and keyset pagination are all applied before LIMIT.
+     * The caller requests one look-ahead row to detect another page.
+     */
+    public List<Transfer> findHistory(
+            UUID ownerId,
+            edu.softwarelab.starter.service.TransferHistoryFilter filter,
+            edu.softwarelab.starter.service.TransferHistoryCursor cursor,
+            int limit) {
+        Objects.requireNonNull(ownerId, "ownerId is required");
+        Objects.requireNonNull(filter, "history filter is required");
+        if (limit < 1 || limit > 201) {
+            throw new IllegalArgumentException("history query limit must be between 1 and 201");
+        }
+
+        StringBuilder sql = new StringBuilder("""
+                SELECT id, source_account_number, dest_account_number, dest_iban,
+                       source_account_id, dest_account_id, amount, currency, status,
+                       is_internal, description, idempotency_key, correlation_id,
+                       risk_decision, risk_score, external_reference,
+                       request_hash, created_at, updated_at, version,
+                       owner_id, risk_decision_id, review_reason, review_deadline_at, failure_reason
+                  FROM transfers
+                 WHERE owner_id = ?
+                """);
+        List<Object> parameters = new ArrayList<>();
+        parameters.add(ownerId);
+
+        if (filter.fromInclusive() != null) {
+            sql.append(" AND created_at >= ?");
+            parameters.add(filter.fromInclusive());
+        }
+        if (filter.toExclusive() != null) {
+            sql.append(" AND created_at < ?");
+            parameters.add(filter.toExclusive());
+        }
+        if (!filter.statuses().isEmpty()) {
+            List<TransferStatus> statuses = filter.statuses().stream().sorted().toList();
+            sql.append(" AND status IN (");
+            for (int i = 0; i < statuses.size(); i++) {
+                if (i > 0) sql.append(", ");
+                sql.append("?");
+                parameters.add(statuses.get(i).name());
+            }
+            sql.append(")");
+        }
+        if (cursor != null) {
+            sql.append(" AND (created_at, id) < (?, ?)");
+            parameters.add(cursor.createdAt());
+            parameters.add(cursor.transferId());
+        }
+
+        sql.append(" ORDER BY created_at DESC, id DESC LIMIT ?");
+        parameters.add(limit);
+        return jdbc.query(sql.toString(), TRANSFER_ROW_MAPPER, parameters.toArray());
     }
 
     /** Locks the transfer row while a human decision is validated and applied. */
