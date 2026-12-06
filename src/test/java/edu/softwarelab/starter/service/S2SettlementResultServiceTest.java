@@ -172,10 +172,10 @@ class S2SettlementResultServiceTest {
             default -> throw new IllegalArgumentException("unsupported test result " + messageType);
         };
         UUID operationId = commands.operationId(step, TRANSFER_ID);
-        String commandPayload = "{\\"message_id\\":\\"" + commands.messageId(step, TRANSFER_ID)
-                + "\\",\\"transaction_id\\":\\"" + TRANSFER_ID
-                + "\\",\\"operation_id\\":\\"" + operationId
-                + "\\",\\"message_type\\":\\"" + commandType + "\\"}";
+        String commandPayload = "{\"message_id\":\"" + commands.messageId(step, TRANSFER_ID)
+                + "\",\"transaction_id\":\"" + TRANSFER_ID
+                + "\",\"operation_id\":\"" + operationId
+                + "\",\"message_type\":\"" + commandType + "\"}";
         when(steps.findByOperationId(operationId)).thenReturn(Optional.of(
                 new SagaStepRepository.SagaStep(UUID.randomUUID(), TRANSFER_ID, step, operationId,
                         "PENDING", 0, commandPayload, null, null)));
