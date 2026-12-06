@@ -47,8 +47,9 @@ class S2SettlementResultServiceTest {
         when(steps.persistCommandPayload(any(UUID.class), anyString(), anyString()))
                 .thenAnswer(invocation -> invocation.getArgument(2));
         s2Commands = new S2CommandPublisher(steps, outbox, new ObjectMapper().findAndRegisterModules());
+        when(steps.recordResult(any(UUID.class), anyString(), anyString(), anyString())).thenReturn(true);
         service = new S2SettlementResultService(
-                transfers, commands, s2Commands, new ObjectMapper().findAndRegisterModules());
+                transfers, steps, commands, s2Commands, new ObjectMapper().findAndRegisterModules());
     }
 
     @Test
@@ -124,11 +125,26 @@ class S2SettlementResultServiceTest {
 
     private MessageEnvelope envelope(String messageType, String step, String outcome, String ledgerStatus) {
         Object data = ledgerStatus == null ? null : Map.of("status", ledgerStatus);
+        String commandType = switch (messageType) {
+            case "HoldFundsResult.v3" -> "HoldFunds.v3";
+            case "ExecuteInternalTransferResult.v3" -> "ExecuteInternalTransfer.v3";
+            case "CaptureFundsResult.v3" -> "CaptureFunds.v3";
+            case "ReleaseFundsResult.v3" -> "ReleaseFunds.v3";
+            default -> throw new IllegalArgumentException("unsupported test result " + messageType);
+        };
+        UUID operationId = commands.operationId(step, TRANSFER_ID);
+        String commandPayload = "{\\"message_id\\":\\"" + commands.messageId(step, TRANSFER_ID)
+                + "\\",\\"transaction_id\\":\\"" + TRANSFER_ID
+                + "\\",\\"operation_id\\":\\"" + operationId
+                + "\\",\\"message_type\\":\\"" + commandType + "\\"}";
+        when(steps.findByOperationId(operationId)).thenReturn(Optional.of(
+                new SagaStepRepository.SagaStep(UUID.randomUUID(), TRANSFER_ID, step, operationId,
+                        "PENDING", 0, commandPayload, null, null)));
         return MessageEnvelope.builder()
                 .messageId(MESSAGE_ID).schemaVersion("3.0").transactionId(TRANSFER_ID)
                 .correlationId(CORRELATION_ID).causationId(UUID.randomUUID())
                 .occurredAt(OffsetDateTime.now(ZoneOffset.UTC)).producer("S2-LDG")
-                .messageType(messageType).operationId(commands.operationId(step, TRANSFER_ID))
+                .messageType(messageType).operationId(operationId)
                 .causationId(commands.messageId(step, TRANSFER_ID))
                 .data(data).outcome(outcome)
                 .error(("REJECTED".equals(outcome) || "UNKNOWN".equals(outcome))
