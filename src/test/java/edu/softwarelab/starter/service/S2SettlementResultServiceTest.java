@@ -57,7 +57,8 @@ class S2SettlementResultServiceTest {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)),
                         Optional.of(transfer(TransferStatus.FUNDS_RESERVED, false, 5L)));
-        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(true);
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
         when(transfers.updateStatus(TRANSFER_ID, TransferStatus.FUNDS_RESERVED, 4L)).thenReturn(true);
         when(transfers.updateStatus(TRANSFER_ID, TransferStatus.CLEARING, 5L)).thenReturn(true);
 
@@ -85,7 +86,8 @@ class S2SettlementResultServiceTest {
     void duplicateS2MessageIsAcknowledgedByNoOpWithoutAnotherEffect() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
-        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(false);
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.DUPLICATE);
 
         service.apply(envelope("HoldFundsResult.v3", "s2-hold", "APPLIED", "HELD"));
 
