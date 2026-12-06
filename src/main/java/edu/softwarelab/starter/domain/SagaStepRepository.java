@@ -70,20 +70,6 @@ public class SagaStepRepository {
     }
 
     @Transactional
-    public void recordResult(UUID transferId, String step, String status, String resultJson) {
-        if (!java.util.Set.of("PENDING", "APPLIED", "REJECTED", "UNKNOWN", "COMPENSATING", "FAILED")
-                .contains(status)) {
-            throw new IllegalArgumentException("Unsupported saga step result status: " + status);
-        }
-        int changed = jdbc.update("""
-                UPDATE saga_steps
-                   SET status = ?, result_payload = ?::jsonb, last_error = NULL
-                 WHERE transfer_id = ? AND step = ?
-                """, status, resultJson, transferId, step);
-        if (changed != 1) throw new IllegalStateException("Saga step not found: " + step);
-    }
-
-    @Transactional
     public void recordFailure(UUID transferId, String step, String error) {
         int changed = jdbc.update("""
                 UPDATE saga_steps
