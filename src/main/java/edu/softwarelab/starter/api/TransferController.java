@@ -241,7 +241,7 @@ public class TransferController {
         log.info("POST /transfers idempotencyKey={} correlationId={} amount={}",
                 idempotencyKey, correlationId, body.amount());
 
-        UUID ownerId = ownerResolver.resolveOwnerId(authorization).orElse(null);
+        UUID ownerId = requireOwnerId(authorization);
         TransferService.CreateTransferRequest serviceReq = body.toServiceRequest();
         Transfer created = transferService.createTransfer(
                 serviceReq, idempotencyKey, correlationId,
