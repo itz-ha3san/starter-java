@@ -219,6 +219,8 @@ paths:
                 $ref: '#/components/schemas/Transfer'
         '400':
           $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '409':
           $ref: '#/components/responses/Conflict'
         '503':
