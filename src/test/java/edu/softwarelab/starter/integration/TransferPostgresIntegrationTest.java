@@ -583,8 +583,8 @@ class TransferPostgresIntegrationTest {
 
     @Test
     void s2CommandsPersistStableOperationAndPayloadThroughTransactionalOutbox() throws Exception {
-        int outboxBefore = count("outbox_messages");
-        int sagaStepsBefore = count("saga_steps");
+        long outboxBefore = count("outbox_messages");
+        long sagaStepsBefore = count("saga_steps");
         TransferService transferService = context.getBean("normalService", TransferService.class);
         Transfer transfer = transferService.createTransfer(
                 request(), "pg-s2-command-idem-1", UUID.randomUUID());
