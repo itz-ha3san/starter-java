@@ -115,6 +115,23 @@ class TransferControllerMvcTest {
     }
 
     @Test
+    void createTransferRejectsBearerTokenWithoutResolvedOwner() throws Exception {
+        when(ownerResolver.resolveOwnerId("Bearer customer-token")).thenReturn(Optional.empty());
+
+        mockMvc.perform(post("/api/v1/transfers")
+                        .header("Idempotency-Key", "owner-missing")
+                        .header("Authorization", "Bearer customer-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validInternalTransferJson()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+
+        verify(transferService, never()).createTransfer(
+                any(), anyString(), any(), anyString(), any());
+    }
+
+    @Test
     void createTransferRejectsMissingIdempotencyKey() throws Exception {
         mockMvc.perform(post("/api/v1/transfers")
                         .contentType(MediaType.APPLICATION_JSON)
