@@ -328,6 +328,57 @@ class TransferPostgresIntegrationTest {
     }
 
     @Test
+    void postgresRejectsInvalidTransferStatusTransitions() {
+        TransferService service = context.getBean("normalService", TransferService.class);
+        Transfer created = service.createTransfer(
+                request(), "pg-status-guard-1", UUID.randomUUID());
+
+        assertEquals("RISK_CHECKING", jdbc.queryForObject(
+                "SELECT status FROM transfers WHERE id = ?", String.class, created.id()));
+
+        // RISK_CHECKING cannot jump directly to a terminal financial outcome.
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE transfers SET status = 'SETTLED' WHERE id = ?", created.id()));
+
+        // A transition explicitly allowed by the database graph remains valid.
+        assertEquals(1, jdbc.update(
+                "UPDATE transfers SET status = 'RISK_APPROVED' WHERE id = ?", created.id()));
+        assertEquals("RISK_APPROVED", jdbc.queryForObject(
+                "SELECT status FROM transfers WHERE id = ?", String.class, created.id()));
+    }
+
+    @Test
+    void postgresKeepsOwnerIdentityImmutableFromInsert() {
+        TransferService service = context.getBean("normalService", TransferService.class);
+        Transfer legacyTransfer = service.createTransfer(
+                request(), "pg-owner-null-guard-1", UUID.randomUUID());
+        UUID ownerId = UUID.randomUUID();
+
+        // Legacy rows created without an owner remain unowned; owner-aware
+        // creation paths must include owner_id in the original INSERT.
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE transfers SET owner_id = ? WHERE id = ?", ownerId, legacyTransfer.id()));
+        assertNull(jdbc.queryForObject(
+                "SELECT owner_id FROM transfers WHERE id = ?", UUID.class, legacyTransfer.id()));
+
+        UUID ownedTransferId = UUID.randomUUID();
+        UUID differentOwnerId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO transfers (
+                    id, source_account_number, dest_account_number, amount, currency,
+                    status, is_internal, idempotency_key, correlation_id, owner_id
+                ) VALUES (?, '001200456789', '001200987654', 1000, 'IRR',
+                          'PENDING', TRUE, ?, ?, ?)
+                """,
+                ownedTransferId, "pg-owner-insert-guard-1", UUID.randomUUID(), ownerId);
+
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE transfers SET owner_id = ? WHERE id = ?", differentOwnerId, ownedTransferId));
+        assertEquals(ownerId, jdbc.queryForObject(
+                "SELECT owner_id FROM transfers WHERE id = ?", UUID.class, ownedTransferId));
+    }
+
+    @Test
     void rollsBackTransferEventsAndOutboxWhenFailureOccursAfterOutboxInsert() {
         TransferService service = context.getBean("failureService", TransferService.class);
 
