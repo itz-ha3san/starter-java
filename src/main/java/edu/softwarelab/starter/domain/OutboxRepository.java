@@ -47,7 +47,6 @@ public class OutboxRepository {
                 UPDATE outbox_messages o
                    SET status = 'PROCESSING',
                        attempts = o.attempts + 1,
-                       first_attempted_at = COALESCE(o.first_attempted_at, clock_timestamp()),
                        locked_until = now() + interval '30 seconds'
                   FROM candidates c
                  WHERE o.id = c.id
@@ -59,6 +58,24 @@ public class OutboxRepository {
                     rs.getString("payload"),
                     rs.getInt("attempts")
                 ), batchSize);
+    }
+
+    /**
+     * Records the first actual dispatch start, not batch-claim time. The
+     * attempts predicate fences off a stale batch item after its lease was
+     * reclaimed by another dispatcher.
+     */
+    @Transactional
+    public boolean markDispatchStarted(UUID id, int expectedAttempt) {
+        int rows = jdbc.update("""
+                UPDATE outbox_messages
+                   SET first_attempted_at = COALESCE(first_attempted_at, clock_timestamp())
+                 WHERE id = ?
+                   AND status = 'PROCESSING'
+                   AND attempts = ?
+                   AND locked_until >= now()
+                """, id, expectedAttempt);
+        return rows == 1;
     }
 
     @Transactional
