@@ -659,13 +659,13 @@ class TransferPostgresIntegrationTest {
         assertEquals(transfer.id(), persistedByOperation.transferId());
         assertEquals("s2-hold", persistedByOperation.step());
 
-        assertTrue(steps.recordResult(transfer.id(), "s2-hold", "PENDING", "{\\"outcome\\":\\"PENDING\\"}"));
-        assertTrue(steps.recordResult(transfer.id(), "s2-hold", "APPLIED", "{\\"outcome\\":\\"APPLIED\\"}"));
-        assertFalse(steps.recordResult(transfer.id(), "s2-hold", "REJECTED", "{\\"outcome\\":\\"REJECTED\\"}"));
+        assertTrue(steps.recordResult(transfer.id(), "s2-hold", "PENDING", "{\"outcome\":\"PENDING\"}"));
+        assertTrue(steps.recordResult(transfer.id(), "s2-hold", "APPLIED", "{\"outcome\":\"APPLIED\"}"));
+        assertFalse(steps.recordResult(transfer.id(), "s2-hold", "REJECTED", "{\"outcome\":\"REJECTED\"}"));
         steps.recordFailure(transfer.id(), "s2-hold", "retryable delivery failure");
         var persistedStep = steps.find(transfer.id(), "s2-hold").orElseThrow();
         assertEquals("APPLIED", persistedStep.status());
-        assertEquals("{\\"outcome\\": \\"APPLIED\\"}", persistedStep.resultPayload());
+        assertEquals("{\"outcome\": \"APPLIED\"}", persistedStep.resultPayload());
         assertEquals(1, persistedStep.attempts());
         assertEquals("retryable delivery failure", persistedStep.lastError());
     }
