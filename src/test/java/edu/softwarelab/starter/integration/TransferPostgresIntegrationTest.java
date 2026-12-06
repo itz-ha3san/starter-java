@@ -405,7 +405,9 @@ class TransferPostgresIntegrationTest {
                 new edu.softwarelab.starter.service.S2CommandPublisher(
                         steps, outbox, new ObjectMapper().findAndRegisterModules());
 
-        UUID firstMessageId = publisher.publishHoldFunds(transfer);
+        TransactionTemplate tx = new TransactionTemplate(
+                context.getBean(PlatformTransactionManager.class));
+        UUID firstMessageId = tx.execute(status -> publisher.publishHoldFunds(transfer));
         String firstPayload = jdbc.queryForObject(
                 "SELECT payload::text FROM outbox_messages WHERE id = ?",
                 String.class, firstMessageId);
@@ -413,7 +415,7 @@ class TransferPostgresIntegrationTest {
                 "SELECT operation_id FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
                 UUID.class, transfer.id());
 
-        UUID replayMessageId = publisher.publishHoldFunds(transfer);
+        UUID replayMessageId = tx.execute(status -> publisher.publishHoldFunds(transfer));
         String replayPayload = jdbc.queryForObject(
                 "SELECT payload::text FROM outbox_messages WHERE id = ?",
                 String.class, replayMessageId);
@@ -427,11 +429,11 @@ class TransferPostgresIntegrationTest {
         assertEquals(1, count("outbox_messages"));
         assertEquals(1, count("saga_steps"));
 
-        publisher.publishExecuteInternalTransfer(transfer);
-        publisher.publishCaptureFunds(transfer);
-        publisher.publishReleaseFunds(transfer);
-        publisher.publishReverseTransfer(transfer);
-        publisher.publishInquireLedgerOperation(transfer);
+        tx.execute(status -> { publisher.publishExecuteInternalTransfer(transfer); return null; });
+        tx.execute(status -> { publisher.publishCaptureFunds(transfer); return null; });
+        tx.execute(status -> { publisher.publishReleaseFunds(transfer); return null; });
+        tx.execute(status -> { publisher.publishReverseTransfer(transfer); return null; });
+        tx.execute(status -> { publisher.publishInquireLedgerOperation(transfer); return null; });
 
         assertEquals(6, count("outbox_messages"));
         assertEquals(6, count("saga_steps"));
