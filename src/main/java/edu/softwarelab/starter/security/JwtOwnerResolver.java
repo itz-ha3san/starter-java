@@ -14,6 +14,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 
 /** Strict HS256 verifier for the S1-issued JWT used by S3 owner-scoped APIs. */
 @Component
@@ -28,6 +29,7 @@ public class JwtOwnerResolver implements OwnerResolver {
     private final String ownerClaim;
     private final Clock clock;
 
+    @Autowired
     public JwtOwnerResolver(ObjectMapper objectMapper,
                             @Value("${s3.auth.enabled:false}") boolean enabled,
                             @Value("${s3.auth.jwt-secret:}") String secret,
