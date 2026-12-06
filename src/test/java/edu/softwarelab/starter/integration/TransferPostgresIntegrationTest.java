@@ -328,6 +328,47 @@ class TransferPostgresIntegrationTest {
     }
 
     @Test
+    void postgresRejectsInvalidTransferStatusTransitions() {
+        TransferService service = context.getBean("normalService", TransferService.class);
+        Transfer created = service.createTransfer(
+                request(), "pg-status-guard-1", UUID.randomUUID());
+
+        assertEquals("RISK_CHECKING", jdbc.queryForObject(
+                "SELECT status FROM transfers WHERE id = ?", String.class, created.id()));
+
+        // RISK_CHECKING cannot jump directly to a terminal financial outcome.
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE transfers SET status = 'SETTLED' WHERE id = ?", created.id()));
+
+        // A transition explicitly allowed by the database graph remains valid.
+        assertEquals(1, jdbc.update(
+                "UPDATE transfers SET status = 'RISK_APPROVED' WHERE id = ?", created.id()));
+        assertEquals("RISK_APPROVED", jdbc.queryForObject(
+                "SELECT status FROM transfers WHERE id = ?", String.class, created.id()));
+    }
+
+    @Test
+    void postgresAllowsOwnerAssignmentOnceAndRejectsReassignment() {
+        TransferService service = context.getBean("normalService", TransferService.class);
+        Transfer created = service.createTransfer(
+                request(), "pg-owner-guard-1", UUID.randomUUID());
+        UUID ownerId = UUID.randomUUID();
+        UUID differentOwnerId = UUID.randomUUID();
+
+        // Existing legacy creation path may leave owner_id null; the owner can
+        // be bound once, after which the database prevents reassignment.
+        assertEquals(1, jdbc.update(
+                "UPDATE transfers SET owner_id = ? WHERE id = ?", ownerId, created.id()));
+        assertEquals(ownerId, jdbc.queryForObject(
+                "SELECT owner_id FROM transfers WHERE id = ?", UUID.class, created.id()));
+
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE transfers SET owner_id = ? WHERE id = ?", differentOwnerId, created.id()));
+        assertEquals(ownerId, jdbc.queryForObject(
+                "SELECT owner_id FROM transfers WHERE id = ?", UUID.class, created.id()));
+    }
+
+    @Test
     void rollsBackTransferEventsAndOutboxWhenFailureOccursAfterOutboxInsert() {
         TransferService service = context.getBean("failureService", TransferService.class);
 
