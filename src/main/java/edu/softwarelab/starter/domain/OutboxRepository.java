@@ -47,6 +47,7 @@ public class OutboxRepository {
                 UPDATE outbox_messages o
                    SET status = 'PROCESSING',
                        attempts = o.attempts + 1,
+                       first_attempted_at = COALESCE(o.first_attempted_at, clock_timestamp()),
                        locked_until = now() + interval '30 seconds'
                   FROM candidates c
                  WHERE o.id = c.id
