@@ -99,7 +99,7 @@ class S2SettlementResultServiceTest {
     @Test
     void successfulInternalLedgerOperationSettlesOnlyAfterS2TypedResult() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
-                .thenReturn(Optional.of(transfer(TransferStatus.FUNDS_RESERVED, true)));
+                .thenReturn(Optional.of(transfer(TransferStatus.EXECUTING, true)));
         when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
                 .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
         when(transfers.updateStatus(TRANSFER_ID, TransferStatus.SETTLED, 4L)).thenReturn(true);
@@ -125,6 +125,20 @@ class S2SettlementResultServiceTest {
         verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.COMPENSATING, 4L);
         verify(outbox).enqueue(any(UUID.class), eq(TRANSFER_ID),
                 eq(S2CommandPublisher.RELEASE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
+        verify(transfers, never()).updateStatus(TRANSFER_ID, TransferStatus.FAILED, 4L);
+    }
+
+    @Test
+    void rejectedHoldMovesTransferToHoldFailed() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
+        when(transfers.updateStatus(TRANSFER_ID, TransferStatus.HOLD_FAILED, 4L)).thenReturn(true);
+
+        service.apply(envelope("HoldFundsResult.v3", "s2-hold", "REJECTED", null));
+
+        verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.HOLD_FAILED, 4L);
         verify(transfers, never()).updateStatus(TRANSFER_ID, TransferStatus.FAILED, 4L);
     }
 
