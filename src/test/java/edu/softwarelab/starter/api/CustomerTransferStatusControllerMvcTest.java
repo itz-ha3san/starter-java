@@ -8,6 +8,8 @@ import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.dao.DataAccessResourceFailureException;
+
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
@@ -75,6 +77,90 @@ class CustomerTransferStatusControllerMvcTest {
     }
 
     @Test
+    void missingTransferReturnsSameNotFoundContractAsCrossOwnerTransfer() throws Exception {
+        when(ownerResolver.resolveOwnerId("Bearer token")).thenReturn(Optional.of(OWNER));
+        when(transferRepository.findByIdAndOwnerId(ID, OWNER)).thenReturn(Optional.empty());
+
+        mockMvc.perform(get("/api/v1/customer/transfers/{id}/status", ID)
+                        .header("Authorization", "Bearer token"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.detail").value("The requested resource was not found"));
+    }
+
+    @Test
+    void malformedTransferIdIsRejectedAsBadRequestWithoutRepositoryAccess() throws Exception {
+        when(ownerResolver.resolveOwnerId("Bearer token")).thenReturn(Optional.of(OWNER));
+
+        mockMvc.perform(get("/api/v1/customer/transfers/{id}/status", "not-a-uuid")
+                        .header("Authorization", "Bearer token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.detail").value("A request parameter has an invalid format"));
+
+        verifyNoInteractions(transferRepository);
+    }
+
+    @Test
+    void databaseFailureReturnsSafeServiceUnavailableProblem() throws Exception {
+        when(ownerResolver.resolveOwnerId("Bearer token")).thenReturn(Optional.of(OWNER));
+        when(transferRepository.findByIdAndOwnerId(ID, OWNER))
+                .thenThrow(new DataAccessResourceFailureException("sensitive database connection details"));
+
+        mockMvc.perform(get("/api/v1/customer/transfers/{id}/status", ID)
+                        .header("Authorization", "Bearer token"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"))
+                .andExpect(jsonPath("$.detail").value("The event could not be durably committed; retry the identical event"))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("sensitive database connection details"))));
+    }
+
+    @Test
+    void rawInternalFailureReasonIsNeverExposedToCustomer() throws Exception {
+        when(ownerResolver.resolveOwnerId("Bearer token")).thenReturn(Optional.of(OWNER));
+        when(transferRepository.findByIdAndOwnerId(ID, OWNER))
+                .thenReturn(Optional.of(transfer(TransferStatus.FAILED, "SQL_PASSWORD_LEAK")));
+
+        mockMvc.perform(get("/api/v1/customer/transfers/{id}/status", ID)
+                        .header("Authorization", "Bearer token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.is_final").value(true))
+                .andExpect(jsonPath("$.reason_code").doesNotExist())
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("SQL_PASSWORD_LEAK"))));
+    }
+
+    @Test
+    void allowlistedFailureReasonIsMappedWithoutExposingRawMessage() throws Exception {
+        when(ownerResolver.resolveOwnerId("Bearer token")).thenReturn(Optional.of(OWNER));
+        when(transferRepository.findByIdAndOwnerId(ID, OWNER))
+                .thenReturn(Optional.of(transfer(TransferStatus.FAILED, "REVIEW_EXPIRED")));
+
+        mockMvc.perform(get("/api/v1/customer/transfers/{id}/status", ID)
+                        .header("Authorization", "Bearer token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.reason_code").value("REVIEW_EXPIRED"))
+                .andExpect(jsonPath("$.is_final").value(true));
+    }
+
+    @Test
+    void reversedTransferIsFinalAndReportedAsReversed() throws Exception {
+        when(ownerResolver.resolveOwnerId("Bearer token")).thenReturn(Optional.of(OWNER));
+        when(transferRepository.findByIdAndOwnerId(ID, OWNER))
+                .thenReturn(Optional.of(transfer(TransferStatus.REVERSED)));
+
+        mockMvc.perform(get("/api/v1/customer/transfers/{id}/status", ID)
+                        .header("Authorization", "Bearer token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REVERSED"))
+                .andExpect(jsonPath("$.is_final").value(true));
+    }
+
+    @Test
     void manualReviewWithoutVerifiedReviewRecordRemainsUnknownAndNonFinal() throws Exception {
         when(ownerResolver.resolveOwnerId("Bearer token")).thenReturn(Optional.of(OWNER));
         when(transferRepository.findByIdAndOwnerId(ID, OWNER))
@@ -101,9 +187,13 @@ class CustomerTransferStatusControllerMvcTest {
     }
 
     private static Transfer transfer(TransferStatus status) {
+        return transfer(status, null);
+    }
+
+    private static Transfer transfer(TransferStatus status, String failureReason) {
         OffsetDateTime updated = OffsetDateTime.parse("2026-12-01T10:00:00Z");
         return new Transfer(ID, "1234567890", "0987654321", null, null, null,
                 2_500_000L, "IRR", status, true, null, "idem", UUID.randomUUID(),
-                null, null, null, null, updated, updated, 1L, OWNER, null, null, null, null);
+                null, null, null, null, updated, updated, 1L, OWNER, null, null, null, failureReason);
     }
 }
