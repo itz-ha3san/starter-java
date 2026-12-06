@@ -219,6 +219,8 @@ paths:
                 $ref: '#/components/schemas/Transfer'
         '400':
           $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '409':
           $ref: '#/components/responses/Conflict'
         '503':
@@ -226,8 +228,11 @@ paths:
   /transfers/{id}:
     get:
       operationId: getTransfer
-      summary: Get the current state of a transfer
+      summary: Get the current state of an owned transfer
+      description: Returns a transfer only when it belongs to the authenticated owner.
       tags: [transfers]
+      security:
+        - bearerAuth: []
       parameters:
         - $ref: '#/components/parameters/TransferId'
         - $ref: '#/components/parameters/CorrelationId'
@@ -238,13 +243,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Transfer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
   /transfers/{id}/events:
     get:
       operationId: getTransferEvents
-      summary: List the event history of a transfer
+      summary: List the event history of an owned transfer
+      description: Event history is visible only to the authenticated transfer owner.
       tags: [transfers]
+      security:
+        - bearerAuth: []
       parameters:
         - $ref: '#/components/parameters/TransferId'
         - $ref: '#/components/parameters/Cursor'
@@ -257,6 +267,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TransferEventPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
   /transfers/{id}/status:
