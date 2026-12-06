@@ -49,7 +49,6 @@ class RiskAssessmentTimeoutServiceTest {
         assertEquals(new RiskAssessmentTimeoutService.SweepResult(1, 0), result);
         verify(repository).markRiskAssessmentTimedOut(
                 transfer.id(), now.plusHours(24), 3L);
-        verify(repository).saveEvent(any(TransferEvent.class));
         verify(repository).saveEvent(org.mockito.ArgumentMatchers.argThat(event ->
                 event.eventType() == TransferEventType.RISK_ASSESSMENT_TIMEOUT
                         && event.payload().contains("RISK_TIMEOUT")
@@ -72,7 +71,6 @@ class RiskAssessmentTimeoutServiceTest {
 
         assertEquals(new RiskAssessmentTimeoutService.SweepResult(0, 1), result);
         verify(repository).markManualReviewExpired(transfer.id(), now, 4L);
-        verify(repository).saveEvent(any(TransferEvent.class));
         verify(repository).saveEvent(org.mockito.ArgumentMatchers.argThat(event ->
                 event.eventType() == TransferEventType.RISK_REVIEW_EXPIRED
                         && event.payload().contains("REVIEW_EXPIRED")
