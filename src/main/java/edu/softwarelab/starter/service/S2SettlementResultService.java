@@ -34,13 +34,16 @@ public class S2SettlementResultService {
 
     private final TransferRepository transfers;
     private final SagaCommandService commands;
+    private final S2CommandPublisher s2Commands;
     private final ObjectMapper objectMapper;
 
     public S2SettlementResultService(TransferRepository transfers,
                             SagaCommandService commands,
+                            S2CommandPublisher s2Commands,
                             ObjectMapper objectMapper) {
         this.transfers = transfers;
         this.commands = commands;
+        this.s2Commands = s2Commands;
         this.objectMapper = objectMapper;
     }
 
@@ -139,7 +142,7 @@ public class S2SettlementResultService {
                 Map.of("ledger_status", "HELD", "next_status", TransferStatus.FUNDS_RESERVED.name()));
 
         if (transfer.isInternal()) {
-            UUID commandId = commands.enqueueExecuteInternalTransfer(transfer);
+            UUID commandId = s2Commands.publishExecuteInternalTransfer(transfer);
             audit(transfer.id(), TransferEventType.TRANSFER_EXECUTION_REQUESTED, envelope,
                     Map.of("command_message_id", commandId, "operation_id",
                             commands.operationId("s2-internal-transfer", transfer.id())));
@@ -233,7 +236,7 @@ public class S2SettlementResultService {
             }
             case "ExecuteInternalTransferResult.v3" -> {
                 if (transfer.status() == TransferStatus.FUNDS_RESERVED) {
-                    UUID commandId = commands.enqueueReleaseFunds(transfer);
+                    UUID commandId = s2Commands.publishReleaseFunds(transfer);
                     if (!transfers.updateStatus(transfer.id(), TransferStatus.COMPENSATING, transfer.version())) {
                         throw new IllegalStateException("Could not start compensation after internal transfer rejection");
                     }

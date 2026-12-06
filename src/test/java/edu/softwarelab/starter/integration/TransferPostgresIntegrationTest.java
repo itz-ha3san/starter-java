@@ -820,4 +820,69 @@ class TransferPostgresIntegrationTest {
         assertEquals(0, count("outbox_messages"));
         assertEquals(0, count("idempotency_responses"));
     }
+
+    @Test
+    void s2CommandsPersistStableOperationAndPayloadThroughTransactionalOutbox() throws Exception {
+        long outboxBefore = count("outbox_messages");
+        long sagaStepsBefore = count("saga_steps");
+        TransferService transferService = context.getBean("normalService", TransferService.class);
+        Transfer transfer = transferService.createTransfer(
+                request(), "pg-s2-command-idem-1", UUID.randomUUID());
+
+        edu.softwarelab.starter.domain.SagaStepRepository steps =
+                new edu.softwarelab.starter.domain.SagaStepRepository(jdbc);
+        OutboxRepository outbox = new OutboxRepository(jdbc);
+        edu.softwarelab.starter.service.S2CommandPublisher publisher =
+                new edu.softwarelab.starter.service.S2CommandPublisher(
+                        steps, outbox, new ObjectMapper().findAndRegisterModules());
+
+        TransactionTemplate tx = new TransactionTemplate(
+                context.getBean(PlatformTransactionManager.class));
+        UUID firstMessageId = tx.execute(status -> publisher.publishHoldFunds(transfer));
+        String firstPayload = jdbc.queryForObject(
+                "SELECT payload::text FROM outbox_messages WHERE id = ?",
+                String.class, firstMessageId);
+        UUID firstOperationId = jdbc.queryForObject(
+                "SELECT operation_id FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
+                UUID.class, transfer.id());
+
+        UUID replayMessageId = tx.execute(status -> publisher.publishHoldFunds(transfer));
+        String replayPayload = jdbc.queryForObject(
+                "SELECT payload::text FROM outbox_messages WHERE id = ?",
+                String.class, replayMessageId);
+        UUID replayOperationId = jdbc.queryForObject(
+                "SELECT operation_id FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
+                UUID.class, transfer.id());
+
+        assertEquals(firstMessageId, replayMessageId);
+        assertEquals(firstOperationId, replayOperationId);
+        assertEquals(firstPayload, replayPayload);
+        assertEquals(outboxBefore + 2, count("outbox_messages"));
+        assertEquals(sagaStepsBefore + 1, count("saga_steps"));
+
+        tx.execute(status -> { publisher.publishExecuteInternalTransfer(transfer); return null; });
+        tx.execute(status -> { publisher.publishCaptureFunds(transfer); return null; });
+        tx.execute(status -> { publisher.publishReleaseFunds(transfer); return null; });
+        tx.execute(status -> { publisher.publishReverseTransfer(transfer); return null; });
+        tx.execute(status -> { publisher.publishInquireLedgerOperation(transfer); return null; });
+
+        assertEquals(outboxBefore + 7, count("outbox_messages"));
+        assertEquals(sagaStepsBefore + 6, count("saga_steps"));
+
+        var command = new ObjectMapper().readTree(firstPayload);
+        assertEquals("3.0", command.path("schema_version").asText());
+        assertEquals("HoldFunds.v3", command.path("message_type").asText());
+        assertEquals(firstOperationId.toString(), command.path("operation_id").asText());
+        assertEquals("001200456789", command.path("data").path("src_account_id").asText());
+        assertEquals(2_500_000L, command.path("data").path("amount").asLong());
+        assertEquals("IRR", command.path("data").path("currency").asText());
+
+        steps.recordResult(transfer.id(), "s2-hold", "PENDING", "{}");
+        steps.recordFailure(transfer.id(), "s2-hold", "retryable delivery failure");
+        var persistedStep = steps.find(transfer.id(), "s2-hold").orElseThrow();
+        assertEquals("PENDING", persistedStep.status());
+        assertEquals(1, persistedStep.attempts());
+        assertEquals("retryable delivery failure", persistedStep.lastError());
+    }
+
 }
