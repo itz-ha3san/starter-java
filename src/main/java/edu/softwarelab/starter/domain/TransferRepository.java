@@ -388,6 +388,38 @@ public class TransferRepository {
         return false;
     }
 
+    /** Registers an S2 result and detects message-id reuse across operations or payloads. */
+    @Transactional
+    public S2ResultInboxRegistration registerS2ResultMessage(
+            UUID messageId, UUID operationId, UUID transferId, String payloadHash) {
+        int inserted = jdbc.update("""
+                INSERT INTO s2_result_inbox (message_id, operation_id, transfer_id, payload_hash)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT (message_id) DO NOTHING
+                """, messageId, operationId, transferId, payloadHash);
+        if (inserted == 1) return S2ResultInboxRegistration.NEW;
+
+        var existing = jdbc.query("""
+                SELECT operation_id, transfer_id, payload_hash
+                  FROM s2_result_inbox
+                 WHERE message_id = ?
+                """, (rs, rowNum) -> new S2ResultInboxIdentity(
+                rs.getObject("operation_id", UUID.class),
+                rs.getObject("transfer_id", UUID.class),
+                rs.getString("payload_hash")), messageId).stream().findFirst().orElseThrow(
+                () -> new IllegalStateException("S2 result inbox row disappeared after conflict"));
+        if (!operationId.equals(existing.operationId())
+                || !transferId.equals(existing.transferId())
+                || !payloadHash.equals(existing.payloadHash())) {
+            return S2ResultInboxRegistration.CONFLICT;
+        }
+        return S2ResultInboxRegistration.DUPLICATE;
+    }
+
+    public enum S2ResultInboxRegistration { NEW, DUPLICATE, CONFLICT }
+
+    private record S2ResultInboxIdentity(UUID operationId, UUID transferId, String payloadHash) { }
+
     /**
      * Transactional inbox for S5 Webhook deliveries. A duplicate with the same
      * payload is a no-op; reusing the event ID for a different transfer or
