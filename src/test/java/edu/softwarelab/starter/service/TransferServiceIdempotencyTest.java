@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.domain.OutboxRepository;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferRepository;
+import edu.softwarelab.starter.integration.s1.S1TransferAccountCheckService;
 import edu.softwarelab.starter.messaging.S4RiskAssessmentProducer;
 
 class TransferServiceIdempotencyTest {
@@ -33,12 +34,14 @@ class TransferServiceIdempotencyTest {
     private TransferRepository transferRepository;
     private OutboxRepository outboxRepository;
     private TransferService service;
+    private S1TransferAccountCheckService s1TransferAccountCheckService;
     private AtomicReference<Transfer> stored;
 
     @BeforeEach
     void setUp() {
         transferRepository = mock(TransferRepository.class);
         outboxRepository = mock(OutboxRepository.class);
+        s1TransferAccountCheckService = mock(S1TransferAccountCheckService.class);
         stored = new AtomicReference<>();
 
         when(transferRepository.findByIdempotencyKey(anyString()))
@@ -55,7 +58,8 @@ class TransferServiceIdempotencyTest {
         service = new TransferService(
                 transferRepository,
                 outboxRepository,
-                new ObjectMapper().findAndRegisterModules()
+                new ObjectMapper().findAndRegisterModules(),
+                s1TransferAccountCheckService
         );
     }
 
@@ -126,6 +130,41 @@ class TransferServiceIdempotencyTest {
         verify(transferRepository, never()).findByIdempotencyKey(anyString());
         // No transfer row/event may be written and no outbox message may be created.
         verifyNoInteractions(transferRepository, outboxRepository);
+    }
+
+    @Test
+    void ownerIdentityIsInsertedOnceAndCannotBeChangedByIdempotentReplay() {
+        UUID owner = UUID.randomUUID();
+        UUID otherOwner = UUID.randomUUID();
+        when(s1TransferAccountCheckService.check(
+                anyString(), anyString(), anyString(), anyLong(), anyString()))
+                .thenReturn(new S1TransferAccountCheckService.CheckedAccounts(
+                        UUID.randomUUID(), UUID.randomUUID(), 5_000_000L, "IRR"));
+
+        var request = new TransferService.CreateTransferRequest(
+                "001200456789",
+                "001200987654",
+                null,
+                2_500_000L,
+                "IRR",
+                "owner-scoped transfer",
+                "IR120990000000000000000001",
+                "IR330990000000000000000002");
+
+        Transfer first = service.createTransfer(
+                request, "idem-owner-001", UUID.randomUUID(), "customer-token", owner);
+        Transfer replay = service.createTransfer(
+                request, "idem-owner-001", UUID.randomUUID(), "customer-token", owner);
+
+        assertEquals(owner, first.ownerId());
+        assertEquals(owner, replay.ownerId());
+        assertThrows(TransferService.IdempotencyKeyReusedException.class,
+                () -> service.createTransfer(
+                        request, "idem-owner-001", UUID.randomUUID(), "customer-token", otherOwner));
+        assertEquals(owner, stored.get().ownerId(),
+                "an idempotent retry must never replace the original owner");
+        verify(outboxRepository, times(1)).enqueue(
+                any(UUID.class), any(UUID.class), anyString(), anyString(), anyString());
     }
 
     @Test
