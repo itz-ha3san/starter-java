@@ -443,6 +443,13 @@ class TransferPostgresIntegrationTest {
         assertEquals("001200456789", command.path("data").path("src_account_id").asText());
         assertEquals(2_500_000L, command.path("data").path("amount").asLong());
         assertEquals("IRR", command.path("data").path("currency").asText());
+
+        steps.recordResult(transfer.id(), "s2-hold", "PENDING", "{\\"outcome\\":\\"PENDING\\"}");
+        steps.recordFailure(transfer.id(), "s2-hold", "retryable delivery failure");
+        var persistedStep = steps.find(transfer.id(), "s2-hold").orElseThrow();
+        assertEquals("PENDING", persistedStep.status());
+        assertEquals(1, persistedStep.attempts());
+        assertEquals("retryable delivery failure", persistedStep.lastError());
     }
 
 }
