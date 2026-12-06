@@ -72,6 +72,13 @@ public class OutboxDispatcher {
                     // The outbox row ID is a durable stable UUID used as S4's
                     // Idempotency-Key. message_key carries the originating
                     // correlation ID for HTTP tracing (not the Kafka record key).
+                    // Start the response-timeout clock immediately before the
+                    // outbound S4 call, not when this item was claimed in a batch.
+                    if (!outboxRepository.markDispatchStarted(item.id(), item.attempts())) {
+                        log.warn("outbox_dispatch skipped_stale_lease message_id={} attempt={}",
+                                item.id(), item.attempts());
+                        continue;
+                    }
                     S4RiskAssessmentClient.RiskAssessment assessment =
                             s4RiskAssessmentClient.assess(
                                     request, item.id(), item.messageKey());
