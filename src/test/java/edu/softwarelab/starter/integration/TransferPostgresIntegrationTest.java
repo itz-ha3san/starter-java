@@ -468,6 +468,56 @@ class TransferPostgresIntegrationTest {
         assertTrue(second.data().stream().allMatch(t -> ownerA.equals(t.ownerId())));
     }
 
+    @Test
+    void historyRemainsBoundedAndUsesOwnerIndexForTenThousandRows() {
+        UUID ownerId = UUID.randomUUID();
+        int inserted = jdbc.update("""
+                INSERT INTO transfers (
+                    id, source_account_number, dest_account_number, amount, currency,
+                    status, is_internal, description, idempotency_key, correlation_id,
+                    request_hash, created_at, updated_at, owner_id
+                )
+                SELECT md5('history-id-' || g)::uuid,
+                       '001200456789', '001200987654', 1000, 'IRR',
+                       'PENDING', TRUE, 'bulk history fixture',
+                       'pg-history-bulk-' || g,
+                       md5('history-correlation-' || g)::uuid,
+                       repeat('f', 64),
+                       now() - (g::text || ' seconds')::interval,
+                       now() - (g::text || ' seconds')::interval,
+                       ?
+                  FROM generate_series(1, 10000) AS g
+                """, ownerId);
+        assertEquals(10_000, inserted);
+
+        // Refresh planner statistics so EXPLAIN reflects the representative
+        // history volume instead of estimating from an empty test schema.
+        jdbc.execute("ANALYZE transfers");
+
+        TransferService service = new TransferService(
+                new TransferRepository(jdbc),
+                new OutboxRepository(jdbc),
+                new ObjectMapper().findAndRegisterModules());
+        TransferHistoryPage<Transfer> page = service.getTransferHistory(
+                ownerId, new TransferHistoryFilter(null, null, Set.of()), null, 50);
+
+        assertEquals(50, page.data().size());
+        assertNotNull(page.cursorNext(),
+                "a bounded first page over 10,000 rows must expose a continuation cursor");
+
+        List<String> plan = jdbc.queryForList("""
+                EXPLAIN
+                SELECT id
+                  FROM transfers
+                 WHERE owner_id = ?
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT 51
+                """, String.class, ownerId);
+        String explain = String.join("\n", plan);
+        assertTrue(explain.contains("idx_transfers_owner_history"),
+                "history query should use the owner/time/id index; plan was:\n" + explain);
+    }
+
     private Transfer historyTransfer(String idempotencyKey, UUID ownerId, OffsetDateTime createdAt) {
         return historyTransfer(UUID.randomUUID(), idempotencyKey, ownerId, createdAt);
     }
