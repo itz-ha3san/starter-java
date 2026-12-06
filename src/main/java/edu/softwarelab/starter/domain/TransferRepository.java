@@ -148,6 +148,14 @@ public class TransferRepository {
         return jdbc.query(SQL_FIND_BY_ID, TRANSFER_ROW_MAPPER, id).stream().findFirst();
     }
 
+    /** Fetches a transfer only when it belongs to the supplied authenticated owner. */
+    public Optional<Transfer> findByIdAndOwnerId(UUID id, UUID ownerId) {
+        Objects.requireNonNull(id, "transfer id is required");
+        Objects.requireNonNull(ownerId, "owner id is required");
+        return jdbc.query(SQL_FIND_BY_ID + " AND owner_id = ?",
+                TRANSFER_ROW_MAPPER, id, ownerId).stream().findFirst();
+    }
+
     /**
      * Runs the owner-scoped history query in PostgreSQL. Authorization,
      * normalized filters and keyset pagination are all applied before LIMIT.
