@@ -394,6 +394,8 @@ class TransferPostgresIntegrationTest {
 
     @Test
     void s2CommandsPersistStableOperationAndPayloadThroughTransactionalOutbox() throws Exception {
+        int outboxBefore = count("outbox_messages");
+        int sagaStepsBefore = count("saga_steps");
         TransferService transferService = context.getBean("normalService", TransferService.class);
         Transfer transfer = transferService.createTransfer(
                 request(), "pg-s2-command-idem-1", UUID.randomUUID());
@@ -426,8 +428,8 @@ class TransferPostgresIntegrationTest {
         assertEquals(firstMessageId, replayMessageId);
         assertEquals(firstOperationId, replayOperationId);
         assertEquals(firstPayload, replayPayload);
-        assertEquals(1, count("outbox_messages"));
-        assertEquals(1, count("saga_steps"));
+        assertEquals(outboxBefore + 2, count("outbox_messages"));
+        assertEquals(sagaStepsBefore + 1, count("saga_steps"));
 
         tx.execute(status -> { publisher.publishExecuteInternalTransfer(transfer); return null; });
         tx.execute(status -> { publisher.publishCaptureFunds(transfer); return null; });
@@ -435,8 +437,8 @@ class TransferPostgresIntegrationTest {
         tx.execute(status -> { publisher.publishReverseTransfer(transfer); return null; });
         tx.execute(status -> { publisher.publishInquireLedgerOperation(transfer); return null; });
 
-        assertEquals(6, count("outbox_messages"));
-        assertEquals(6, count("saga_steps"));
+        assertEquals(outboxBefore + 7, count("outbox_messages"));
+        assertEquals(sagaStepsBefore + 6, count("saga_steps"));
 
         var command = new ObjectMapper().readTree(firstPayload);
         assertEquals("3.0", command.path("schema_version").asText());
