@@ -100,7 +100,8 @@ class S2SettlementResultServiceTest {
     void successfulInternalLedgerOperationSettlesOnlyAfterS2TypedResult() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.FUNDS_RESERVED, true)));
-        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(true);
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
         when(transfers.updateStatus(TRANSFER_ID, TransferStatus.SETTLED, 4L)).thenReturn(true);
 
         service.apply(envelope("ExecuteInternalTransferResult.v3",
@@ -114,7 +115,8 @@ class S2SettlementResultServiceTest {
     void rejectedInternalOperationQueuesReleaseAndRemainsCompensating() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.FUNDS_RESERVED, true)));
-        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(true);
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
         when(transfers.updateStatus(TRANSFER_ID, TransferStatus.COMPENSATING, 4L)).thenReturn(true);
 
         service.apply(envelope("ExecuteInternalTransferResult.v3",
@@ -130,7 +132,8 @@ class S2SettlementResultServiceTest {
     void pendingResultIsRecordedWithoutTreatingItAsSuccess() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
-        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(true);
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
 
         service.apply(envelope("HoldFundsResult.v3", "s2-hold", "PENDING", null));
 
@@ -143,7 +146,8 @@ class S2SettlementResultServiceTest {
     void terminalSagaStepCannotBeOverwrittenByLateResult() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.SETTLED, true)));
-        when(transfers.registerProcessedMessage("S2", MESSAGE_ID, TRANSFER_ID)).thenReturn(true);
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
         when(steps.recordResult(TRANSFER_ID, "s2-internal-transfer", "APPLIED", anyString()))
                 .thenReturn(false);
 
