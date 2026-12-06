@@ -155,7 +155,7 @@ public class TransferService {
     public Transfer createTransfer(CreateTransferRequest req,
                                    String idempotencyKey,
                                    UUID correlationId) {
-        return createTransferInternal(req, idempotencyKey, correlationId, null, false);
+        return createTransferInternal(req, idempotencyKey, correlationId, null, false, null);
     }
 
     /**
@@ -163,11 +163,28 @@ public class TransferService {
      * account state and transfer limit before S3 persists the transfer. Real
      * account UUIDs returned by S1 are sent to S4's REST First-Contract.
      */
+    /**
+     * Backward-compatible production entry point. Owner-aware HTTP paths use
+     * the overload below; existing callers still provide the S1 customer token.
+     */
     @Transactional
     public Transfer createTransfer(CreateTransferRequest req,
                                    String idempotencyKey,
                                    UUID correlationId,
                                    String customerBearerToken) {
+        return createTransfer(req, idempotencyKey, correlationId, customerBearerToken, null);
+    }
+
+    /**
+     * Owner-aware production entry point. The authenticated identity is
+     * persisted in the transfer INSERT and is never inferred from bank details.
+     */
+    @Transactional
+    public Transfer createTransfer(CreateTransferRequest req,
+                                   String idempotencyKey,
+                                   UUID correlationId,
+                                   String customerBearerToken,
+                                   UUID ownerId) {
         validate(req);
         if (s1TransferAccountCheckService == null) {
             throw new IllegalStateException("S1 account-check integration is not configured");
@@ -189,14 +206,15 @@ public class TransferService {
         if (!"IRR".equals(checked.currency())) {
             throw new IllegalStateException("S1 returned an unsupported account currency");
         }
-        return createTransferInternal(req, idempotencyKey, correlationId, checked, true);
+        return createTransferInternal(req, idempotencyKey, correlationId, checked, true, ownerId);
     }
 
     private Transfer createTransferInternal(CreateTransferRequest req,
                                             String idempotencyKey,
                                             UUID correlationId,
                                             S1TransferAccountCheckService.CheckedAccounts checkedAccounts,
-                                            boolean useS4RestContract) {
+                                            boolean useS4RestContract,
+                                            UUID ownerId) {
 
         validate(req);
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
@@ -212,7 +230,7 @@ public class TransferService {
         String requestHash = fingerprint(req);
         Optional<Transfer> existing = transferRepository.findByIdempotencyKey(idempotencyKey);
         if (existing.isPresent()) {
-            return replayResponse(existing.get(), idempotencyKey, requestHash);
+            return replayResponse(existing.get(), idempotencyKey, requestHash, ownerId);
         }
 
         // 2. Build the new transfer.
@@ -244,14 +262,19 @@ public class TransferService {
                 null,
                 now,
                 now,
-                0L
+                0L,
+                ownerId,
+                null,
+                null,
+                null,
+                null
         );
 
         Transfer saved = persistCreatedTransfer(transfer, correlation);
         // A concurrent request may have won the unique idempotency-key insert.
         // Repository returns that canonical row; do not append events or dispatch twice.
         if (!saved.id().equals(transfer.id())) {
-            return replayResponse(saved, idempotencyKey, requestHash);
+            return replayResponse(saved, idempotencyKey, requestHash, ownerId);
         }
 
         // 3. Persist the S4 command in the transactional outbox. The transfer,
@@ -458,6 +481,32 @@ public class TransferService {
     }
 
     /**
+     * Retrieves owner-scoped transfer history. The authenticated owner and all
+     * filters are applied by the repository before ordering and pagination.
+     */
+    public TransferHistoryPage<Transfer> getTransferHistory(
+            UUID ownerId,
+            TransferHistoryFilter filter,
+            String encodedCursor,
+            Integer requestedLimit) {
+        if (ownerId == null) {
+            throw new IllegalArgumentException("Authenticated owner id is required for transfer history");
+        }
+        if (filter == null) {
+            throw new IllegalArgumentException("Transfer history filter is required");
+        }
+        int pageSize = TransferHistoryPagination.resolveLimit(requestedLimit);
+        String fingerprint = TransferHistoryCursor.fingerprint(ownerId.toString(), filter);
+        TransferHistoryCursor cursor = encodedCursor == null
+                ? null : TransferHistoryCursor.decode(encodedCursor, fingerprint);
+        List<Transfer> rows = transferRepository.findHistory(ownerId, filter, cursor, pageSize + 1);
+        return TransferHistoryPagination.fromFetchedRows(
+                rows, pageSize,
+                transfer -> new TransferHistoryCursor(
+                        transfer.createdAt(), transfer.id(), fingerprint).encode());
+    }
+
+    /**
      * Returns a page of events for the given transfer, ordered by
      * {@code occurred_at} descending.
      *
@@ -575,8 +624,13 @@ public class TransferService {
         }
     }
 
-    private Transfer replayResponse(Transfer existing, String idempotencyKey, String incomingHash) {
+    private Transfer replayResponse(Transfer existing, String idempotencyKey, String incomingHash,
+                                    UUID requestedOwnerId) {
         assertSameRequest(existing, incomingHash);
+        if (requestedOwnerId != null && !requestedOwnerId.equals(existing.ownerId())) {
+            throw new IdempotencyKeyReusedException(
+                    "Idempotency-Key is already associated with a different authenticated owner");
+        }
         log.info("Idempotency replay transfer={} status={}", existing.id(), existing.status());
         Optional<String> snapshot = transferRepository.findResponseSnapshotByIdempotencyKey(idempotencyKey);
         if (snapshot.isPresent()) {
