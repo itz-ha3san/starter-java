@@ -60,7 +60,8 @@ public class S2SettlementResultService {
         if (envelope == null || envelope.getMessageId() == null
                 || envelope.getTransactionId() == null || envelope.getOperationId() == null
                 || envelope.getMessageType() == null || envelope.getOutcome() == null
-                || envelope.getCorrelationId() == null || envelope.getCausationId() == null) {
+                || envelope.getCorrelationId() == null || envelope.getCausationId() == null
+                || envelope.getOccurredAt() == null) {
             log.warn("Ignoring incomplete S2 result envelope");
             return;
         }
