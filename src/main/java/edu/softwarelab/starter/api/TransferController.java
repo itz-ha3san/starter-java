@@ -241,7 +241,9 @@ public class TransferController {
         log.info("POST /transfers idempotencyKey={} correlationId={} amount={}",
                 idempotencyKey, correlationId, body.amount());
 
-        UUID ownerId = requireOwnerId(authorization);
+        UUID ownerId = ownerResolver.isEnabled()
+                ? requireOwnerId(authorization)
+                : null;
         TransferService.CreateTransferRequest serviceReq = body.toServiceRequest();
         Transfer created = transferService.createTransfer(
                 serviceReq, idempotencyKey, correlationId,
@@ -280,8 +282,9 @@ public class TransferController {
             @PathVariable UUID id,
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization
     ) {
-        UUID ownerId = requireOwnerId(authorization);
-        Transfer transfer = transferService.getTransfer(id, ownerId);
+        Transfer transfer = ownerResolver.isEnabled()
+                ? transferService.getTransfer(id, requireOwnerId(authorization))
+                : transferService.getTransfer(id);
         return ResponseEntity.ok(TransferDto.from(transfer));
     }
 
@@ -292,9 +295,9 @@ public class TransferController {
             @RequestParam(value = "cursor", required = false) String cursor,
             @RequestParam(value = "limit", required = false) Integer limit
     ) {
-        UUID ownerId = requireOwnerId(authorization);
-        TransferService.EventPage page =
-                transferService.getTransferEvents(id, cursor, limit, ownerId);
+        TransferService.EventPage page = ownerResolver.isEnabled()
+                ? transferService.getTransferEvents(id, cursor, limit, requireOwnerId(authorization))
+                : transferService.getTransferEvents(id, cursor, limit);
         return ResponseEntity.ok(EventPageDto.from(page));
     }
 
