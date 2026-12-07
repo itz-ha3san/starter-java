@@ -47,7 +47,7 @@ public class CustomerTransferStatusController {
             @JsonProperty("last_updated_at") String lastUpdatedAt) {
 
         static CustomerTransferStatusDto from(Transfer transfer) {
-            PublicStatus status = mapStatus(transfer.status());
+            PublicStatus status = mapStatus(transfer);
             return new CustomerTransferStatusDto(
                     transfer.id(),
                     transfer.amount(),
@@ -73,16 +73,23 @@ public class CustomerTransferStatusController {
         return ResponseEntity.ok(CustomerTransferStatusDto.from(transfer));
     }
 
-    private static PublicStatus mapStatus(TransferStatus status) {
-        if (status == null) return PublicStatus.UNKNOWN;
-        return switch (status) {
+    private static PublicStatus mapStatus(Transfer transfer) {
+        if (transfer == null || transfer.status() == null) return PublicStatus.UNKNOWN;
+        return switch (transfer.status()) {
             case SETTLED -> PublicStatus.SUCCEEDED;
             case REVERSED -> PublicStatus.REVERSED;
             case FAILED, RISK_REJECTED, HOLD_FAILED -> PublicStatus.FAILED;
-            case RISK_MANUAL_REVIEW -> PublicStatus.UNKNOWN;
+            case RISK_MANUAL_REVIEW -> hasVerifiedManualReview(transfer)
+                    ? PublicStatus.UNDER_REVIEW : PublicStatus.UNKNOWN;
             case PENDING, RISK_CHECKING, RISK_APPROVED, HOLDING, FUNDS_RESERVED,
                     CLEARING, EXECUTING, COMPENSATING -> PublicStatus.PENDING;
         };
+    }
+
+    private static boolean hasVerifiedManualReview(Transfer transfer) {
+        return transfer.riskDecisionId() != null
+                && ("REVIEW".equals(transfer.riskDecision())
+                    || "MANUAL_REVIEW".equals(transfer.riskDecision()));
     }
 
     private static String customerReasonCode(Transfer transfer, PublicStatus status) {

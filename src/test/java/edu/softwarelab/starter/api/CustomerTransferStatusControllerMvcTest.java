@@ -174,6 +174,19 @@ class CustomerTransferStatusControllerMvcTest {
     }
 
     @Test
+    void verifiedS4ManualReviewIsReportedAsUnderReviewAndNonFinal() throws Exception {
+        when(ownerResolver.resolveOwnerId("Bearer token")).thenReturn(Optional.of(OWNER));
+        when(transferRepository.findByIdAndOwnerId(ID, OWNER))
+                .thenReturn(Optional.of(transferWithVerifiedReview()));
+
+        mockMvc.perform(get("/api/v1/customer/transfers/{id}/status", ID)
+                        .header("Authorization", "Bearer token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNDER_REVIEW"))
+                .andExpect(jsonPath("$.is_final").value(false));
+    }
+
+    @Test
     void compensationInProgressIsPendingAndNonFinal() throws Exception {
         when(ownerResolver.resolveOwnerId("Bearer token")).thenReturn(Optional.of(OWNER));
         when(transferRepository.findByIdAndOwnerId(ID, OWNER))
@@ -184,6 +197,15 @@ class CustomerTransferStatusControllerMvcTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("PENDING"))
                 .andExpect(jsonPath("$.is_final").value(false));
+    }
+
+    private static Transfer transferWithVerifiedReview() {
+        OffsetDateTime updated = OffsetDateTime.parse("2026-12-01T10:00:00Z");
+        return new Transfer(ID, "1234567890", "0987654321", null, null, null,
+                2_500_000L, "IRR", TransferStatus.RISK_MANUAL_REVIEW, true, null, "idem",
+                UUID.randomUUID(), null, "REVIEW", null, null, updated, updated, 1L,
+                OWNER, UUID.fromString("0192f5a0-8a11-7b6c-8e4d-1a2b3c4d5e6f"),
+                "MANUAL_REVIEW", updated.plusHours(2), null);
     }
 
     private static Transfer transfer(TransferStatus status) {
