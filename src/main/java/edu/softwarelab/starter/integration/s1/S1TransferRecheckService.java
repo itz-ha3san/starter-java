@@ -66,6 +66,9 @@ public class S1TransferRecheckService {
         S1TransferRecheckClient.TransferRecheckResponse response =
                 client.recheck(transfer, correlationId);
         validateProviderShape(transfer, response);
+        if (!transfer.ownerId().equals(response.source().owner_id())) {
+            return RevalidationResult.denied("OWNER_MISMATCH", response.checked_at());
+        }
 
         if (!Boolean.TRUE.equals(response.eligible())) {
             String reason = response.reason_code();
@@ -146,12 +149,6 @@ public class S1TransferRecheckService {
                     "S1 transfer-recheck source account does not match the persisted transfer");
         }
 
-        if (!transfer.ownerId().equals(source.owner_id())) {
-            // This is a definitive security mismatch from the authenticated
-            // provider, so it blocks the transfer instead of being retried.
-            throw new OwnerMismatchException();
-        }
-
         S1TransferRecheckClient.DestinationAccount destination = response.destination();
         if (destination.found() == null) {
             throw new S1TransferRecheckClient.ServiceUnavailableException(
@@ -209,9 +206,4 @@ public class S1TransferRecheckService {
         }
     }
 
-    public static class OwnerMismatchException extends RuntimeException {
-        public OwnerMismatchException() {
-            super("S1 revalidation confirmed that the persisted owner does not own the source account");
-        }
-    }
 }
