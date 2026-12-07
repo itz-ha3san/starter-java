@@ -67,6 +67,23 @@ class S1JwksClientTest {
     }
 
     @Test
+    void discoversNewRotationKeyWithOneForcedRefreshAndKeepsOldKeyUsable() throws Exception {
+        stubJwks(jwk(KID, keyPair));
+        assertEquals(keyPair.getPublic(), client.findSigningKey(KID));
+
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair rotated = generator.generateKeyPair();
+        s1.resetAll();
+        stubJwks("{\"keys\":[" + jwk(KID, keyPair) + ","
+                + jwk("s1-rsa-2026-02", rotated) + "]}");
+
+        assertEquals(rotated.getPublic(), client.findSigningKey("s1-rsa-2026-02"));
+        assertEquals(keyPair.getPublic(), client.findSigningKey(KID));
+        s1.verify(1, getRequestedFor(urlEqualTo("/.well-known/jwks.json")));
+    }
+
+    @Test
     void ignoresKeysNotExplicitlyMarkedForRs256SignatureUse() throws Exception {
         String valid = jwk(KID, keyPair);
         String body = """
