@@ -62,6 +62,15 @@ public class S4ManualRiskDecisionService {
             throw new IllegalStateException("S4 callback decision processing is not fully configured");
         }
 
+        // A duplicate or known conflicting decision is handled before a
+        // remote S1 call. The transaction service repeats these checks under
+        // the authoritative DB lock before writing anything.
+        S4ManualRiskDecisionTransactionService.Preflight preflight =
+                transactionService.preflight(transactionId, deliveryId, request);
+        if (preflight.completedOutcome() != null) {
+            return preflight.completedOutcome();
+        }
+
         // This read is intentionally outside a transaction and obtains no
         // row/advisory lock. The transaction service verifies the same version
         // again after any remote S1 call and returns NOT_READY if it changed.
@@ -69,7 +78,7 @@ public class S4ManualRiskDecisionService {
         Long expectedVersion = snapshot == null ? null : snapshot.version();
 
         S1TransferRecheckService.RevalidationResult revalidation = null;
-        if (shouldRevalidate(snapshot, request)) {
+        if (!preflight.skipRevalidation() && shouldRevalidate(snapshot, request)) {
             revalidation = s1TransferRecheckService.revalidate(snapshot, correlationId);
         }
 
