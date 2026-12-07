@@ -37,12 +37,16 @@ S3 Payment (Spring Boot) ──┬── Kafka → S1 (Account)
 |---|---|---|
 | `DB_PORT` | `5432` | فقط پورت منتشرشده روی Host است. سرویس `app` داخل شبکه Compose همیشه به نام سرویس `db` و پورت داخلی `5432` متصل می‌شود؛ تغییر DB_PORT نباید مقدار داخلی `app` را تغییر دهد. |
 | `S3_AUTH_ENABLED` | `false` | فعال‌سازی احراز هویت Owner برای APIهای Owner-scoped؛ در محیط توسعه می‌تواند خاموش بماند. |
-| `S3_JWT_SECRET` | خالی در نمونه | Secret مشترک اختصاصی S1/S3 با حداقل ۳۲ بایت؛ فقط از Environment یا Secret Manager تزریق شود و هرگز در Git قرار نگیرد. |
+| `S1_OWNER_JWKS_URI` | `http://host.docker.internal:8081/.well-known/jwks.json` | JWKS endpoint ثابت S1؛ S3 فقط کلید عمومی RS256 را دریافت می‌کند. |
+| `S1_OWNER_JWT_ISSUER` | `labbank-s1-acc` | Issuer دقیق مورد انتظار برای Owner JWT. |
+| `S1_OWNER_JWT_AUDIENCE` | `labbank-s3-pay` | Audience اختصاصی S3؛ توکن سرویس‌های دیگر پذیرفته نمی‌شود. |
+| `S1_OWNER_JWKS_CACHE_SECONDS` | `300` | عمر cache کلید عمومی؛ برای kid ناشناخته فقط یک refresh فوری انجام می‌شود. |
+| `S1_OWNER_JWT_CLOCK_SKEW_SECONDS` | `30` | بیشینه اختلاف ساعت قابل قبول. |
 | `S4_REVIEW_SHARED_SECRET` | `xx` | Placeholder امنیت پیام بررسی انسانی؛ HMAC و قالب header هنوز نیازمند تأیید S4 است. |
 | `S3_REVIEW_TIMEOUT_HOURS` | `xx` | مهلت بررسی انسانی؛ مقدار نهایی باید با سیاست S3/S4 مشخص شود. |
 | `S3_RISK_ASSESSMENT_TIMEOUT_SECONDS` | `xx` | مهلت پاسخ ارزیابی ریسک؛ مقدار نهایی در مسیر Recovery تعیین می‌شود. |
 
-قرارداد پذیرفته‌شدهٔ Owner JWT بین S1 و S3 در [docs/contracts/S1-owner-jwt.md](docs/contracts/S1-owner-jwt.md) ثبت شده است. S3 توکن HS256 دارای claim اجباری `owner_id` از نوع UUID، claim اجباری `exp` و claim اختیاری `nbf` را اعتبارسنجی می‌کند. این توکن صرفاً برای APIهای Owner-scoped است و جایگزین Customer Bearer Token در `POST /transfers` یا توکن مستقل S4 نیست. تنظیمات callback مربوط به S4 همچنان تا تأیید قرارداد خودش مستقل و proposal باقی می‌ماند.
+تصمیم امنیتی S1 ↔ S3 در [docs/contracts/S1-owner-jwt.md](docs/contracts/S1-owner-jwt.md) ثبت شده است: Owner JWT کوتاه‌عمر با RS256 و JWKS، و Customer Access Token مستقل برای S1 transfer-check. در `POST /transfers`، `Authorization` فقط Owner JWT است و `X-S1-Customer-Token` توکن خام مشتری را حمل می‌کند؛ S3 پیش از ایجاد انتقال، `source.owner_id` بازگشتی S1 را با Owner JWT تطبیق می‌دهد. تا زمان استقرار JWKS و endpoint صدور Owner JWT در S1، `S3_AUTH_ENABLED` باید `false` بماند. احراز هویت callback مربوط به S4 مستقل است و کلید یا audience مشترک با S1 ندارد.
 
 ## شروع سریع
 
