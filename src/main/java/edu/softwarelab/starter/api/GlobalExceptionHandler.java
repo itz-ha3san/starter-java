@@ -98,9 +98,24 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(OwnerResolver.ConfigurationException.class)
     public ResponseEntity<ProblemDetail> handleOwnerAuthenticationConfiguration(
             OwnerResolver.ConfigurationException ex) {
-        log.error("Owner authentication is enabled without a valid secret/claim configuration");
+        log.error("Owner authentication is enabled without a valid S1 JWKS/issuer configuration");
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Authentication unavailable",
                 "Owner authentication is not configured");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s1.S1JwksClient.JwksUnavailableException.class)
+    public ResponseEntity<ProblemDetail> handleS1JwksUnavailable(
+            edu.softwarelab.starter.integration.s1.S1JwksClient.JwksUnavailableException ex) {
+        log.error("S1 public signing keys could not be retrieved; owner authentication fails closed");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Authentication unavailable",
+                "The trusted identity provider is temporarily unavailable");
+    }
+
+    @ExceptionHandler(S1TransferAccountCheckService.OwnerIdentityMismatchException.class)
+    public ResponseEntity<ProblemDetail> handleOwnerIdentityMismatch(
+            S1TransferAccountCheckService.OwnerIdentityMismatchException ignored) {
+        return problem(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Authentication failed",
+                "The supplied customer credential is not bound to the authenticated owner");
     }
 
     @ExceptionHandler(S1AccountClient.S1AuthenticationException.class)

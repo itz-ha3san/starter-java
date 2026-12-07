@@ -1,63 +1,66 @@
 package edu.softwarelab.starter.security;
 
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+import java.security.PublicKey;
+import java.security.Signature;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Optional;
 import java.util.UUID;
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.softwarelab.starter.integration.s1.S1JwksClient;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-import org.springframework.beans.factory.annotation.Autowired;
 
-/** Strict HS256 verifier for the S1-issued JWT used by S3 owner-scoped APIs. */
+/** Strict RS256 verifier for S1-issued Owner JWTs, using S1's pinned JWKS. */
 @Component
 public class JwtOwnerResolver implements OwnerResolver {
     private static final int MAX_TOKEN_LENGTH = 8192;
-    private static final int MIN_SECRET_BYTES = 32;
-    private static final int SIGNATURE_BYTES = 32;
+    private static final long MAX_TOKEN_LIFETIME_SECONDS = 300;
 
     private final ObjectMapper objectMapper;
+    private final OwnerSigningKeyProvider signingKeyProvider;
     private final boolean enabled;
-    private final String secret;
-    private final String ownerClaim;
+    private final String issuer;
+    private final String audience;
+    private final long clockSkewSeconds;
     private final Clock clock;
 
     @Autowired
     public JwtOwnerResolver(ObjectMapper objectMapper,
+                            OwnerSigningKeyProvider signingKeyProvider,
                             @Value("${s3.auth.enabled:false}") boolean enabled,
-                            @Value("${s3.auth.jwt-secret:}") String secret,
-                            @Value("${s3.auth.owner-claim:}") String ownerClaim) {
-        this(objectMapper, enabled, secret, ownerClaim, Clock.systemUTC());
+                            @Value("${s1.owner-jwt.issuer:labbank-s1-acc}") String issuer,
+                            @Value("${s1.owner-jwt.audience:labbank-s3-pay}") String audience,
+                            @Value("${s1.owner-jwt.clock-skew-seconds:30}") long clockSkewSeconds) {
+        this(objectMapper, signingKeyProvider, enabled, issuer, audience,
+                clockSkewSeconds, Clock.systemUTC());
     }
 
-    JwtOwnerResolver(ObjectMapper objectMapper, boolean enabled, String secret,
-                     String ownerClaim, Clock clock) {
+    JwtOwnerResolver(ObjectMapper objectMapper, OwnerSigningKeyProvider signingKeyProvider,
+                     boolean enabled, String issuer, String audience,
+                     long clockSkewSeconds, Clock clock) {
         this.objectMapper = objectMapper;
+        this.signingKeyProvider = signingKeyProvider;
         this.enabled = enabled;
-        this.secret = secret == null ? "" : secret;
-        this.ownerClaim = ownerClaim == null ? "" : ownerClaim;
+        this.issuer = issuer == null ? "" : issuer;
+        this.audience = audience == null ? "" : audience;
+        this.clockSkewSeconds = clockSkewSeconds;
         this.clock = clock;
     }
 
     @Override public boolean isEnabled() { return enabled; }
 
     public boolean isConfigured() {
-        return secret.getBytes(StandardCharsets.UTF_8).length >= MIN_SECRET_BYTES
-                && !ownerClaim.isBlank();
+        return signingKeyProvider != null && !issuer.isBlank() && !audience.isBlank()
+                && clockSkewSeconds >= 0 && clockSkewSeconds <= 30;
     }
 
-    /**
-     * Returns empty only when disabled. In enabled mode, missing/invalid JWTs
-     * fail with 401-mappable AuthenticationException; invalid server settings
-     * fail closed with ConfigurationException.
-     */
     @Override
     public Optional<UUID> resolveOwnerId(String authorizationHeader) {
         if (!enabled) return Optional.empty();
@@ -71,40 +74,106 @@ public class JwtOwnerResolver implements OwnerResolver {
 
         try {
             JsonNode header = readSegment(parts[0]);
-            if (!header.isObject() || !"HS256".equals(header.path("alg").asText())
-                    || (header.has("typ") && !"JWT".equalsIgnoreCase(header.path("typ").asText()))
-                    || header.has("crit")) {
+            if (header == null || !header.isObject()
+                    || !"RS256".equals(header.path("alg").asText())
+                    || !"JWT".equalsIgnoreCase(header.path("typ").asText())
+                    || header.has("crit") || header.has("jku")
+                    || header.has("x5u") || header.has("jwk")) {
                 throw new AuthenticationException();
             }
 
-            byte[] supplied = Base64.getUrlDecoder().decode(parts[2]);
-            if (supplied.length != SIGNATURE_BYTES
-                    || !MessageDigest.isEqual(hmac(parts[0] + "." + parts[1]), supplied)) {
-                throw new AuthenticationException();
-            }
+            String kid = header.path("kid").asText();
+            if (kid.isBlank() || kid.length() > 128) throw new AuthenticationException();
+
+            // The verification key is resolved only from the pinned S1 JWKS URI.
+            PublicKey publicKey = signingKeyProvider.findSigningKey(kid);
+            if (publicKey == null) throw new AuthenticationException();
+
+            byte[] signatureBytes = Base64.getUrlDecoder().decode(parts[2]);
+            Signature verifier = Signature.getInstance("SHA256withRSA");
+            verifier.initVerify(publicKey);
+            verifier.update((parts[0] + "." + parts[1]).getBytes(StandardCharsets.US_ASCII));
+            if (!verifier.verify(signatureBytes)) throw new AuthenticationException();
 
             JsonNode claims = readSegment(parts[1]);
-            if (!claims.isObject() || !validTime(claims.path("exp"), true)
-                    || (claims.has("nbf") && !validTime(claims.path("nbf"), false))) {
+            if (claims == null || !claims.isObject()
+                    || !issuer.equals(claims.path("iss").asText())
+                    || !hasAudience(claims.path("aud"))
+                    || !"s3_owner".equals(claims.path("token_use").asText())) {
                 throw new AuthenticationException();
             }
 
-            JsonNode owner = claims.path(ownerClaim);
-            if (!owner.isTextual() || owner.asText().isBlank()) throw new AuthenticationException();
-            String rawId = owner.asText();
-            UUID ownerId;
-            try {
-                ownerId = UUID.fromString(rawId);
-            } catch (IllegalArgumentException ex) {
+            JsonNode ownerClaim = claims.path("owner_id");
+            JsonNode subjectClaim = claims.path("sub");
+            if (!ownerClaim.isTextual() || !subjectClaim.isTextual()
+                    || ownerClaim.asText().isBlank()
+                    || !ownerClaim.asText().equals(subjectClaim.asText())) {
                 throw new AuthenticationException();
             }
-            if (!ownerId.toString().equalsIgnoreCase(rawId)) throw new AuthenticationException();
+            UUID ownerId = parseCanonicalUuid(ownerClaim.asText());
+            parseCanonicalUuid(claims.path("jti").asText());
+
+            long now = Instant.now(clock).getEpochSecond();
+            long issuedAt = numericDate(claims.path("iat"));
+            long expiresAt = numericDate(claims.path("exp"));
+            if (issuedAt < 0 || expiresAt <= issuedAt
+                    || issuedAt > now + clockSkewSeconds
+                    || expiresAt <= now - clockSkewSeconds
+                    || expiresAt - issuedAt > MAX_TOKEN_LIFETIME_SECONDS) {
+                throw new AuthenticationException();
+            }
+
+            if (claims.has("nbf")) {
+                long notBefore = numericDate(claims.path("nbf"));
+                if (notBefore < 0 || notBefore > now + clockSkewSeconds
+                        || notBefore > expiresAt) {
+                    throw new AuthenticationException();
+                }
+            }
             return Optional.of(ownerId);
         } catch (AuthenticationException ex) {
             throw ex;
+        } catch (S1JwksClient.JwksUnavailableException ex) {
+            // Key-discovery failures are service outages, never a caller 401.
+            throw ex;
+        } catch (S1JwksClient.JwksConfigurationException ex) {
+            throw new ConfigurationException();
         } catch (Exception ex) {
             throw new AuthenticationException();
         }
+    }
+
+    private boolean hasAudience(JsonNode aud) {
+        if (aud.isTextual()) return audience.equals(aud.asText());
+        if (aud.isArray() && aud.size() == 1) {
+            JsonNode value = aud.get(0);
+            return value.isTextual() && audience.equals(value.asText());
+        }
+        return false;
+    }
+
+    private static long numericDate(JsonNode node) {
+        if (!node.isIntegralNumber() || !node.canConvertToLong()) {
+            throw new AuthenticationException();
+        }
+        return node.asLong();
+    }
+
+    private static UUID parseCanonicalUuid(String value) {
+        try {
+            UUID id = UUID.fromString(value);
+            if (!id.toString().equals(value)) throw new AuthenticationException();
+            return id;
+        } catch (IllegalArgumentException ex) {
+            throw new AuthenticationException();
+        }
+    }
+
+    private JsonNode readSegment(String value) throws Exception {
+        byte[] decoded = Base64.getUrlDecoder().decode(value);
+        return objectMapper.reader()
+                .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                .readTree(decoded);
     }
 
     private String extractBearer(String value) {
@@ -117,24 +186,5 @@ public class JwtOwnerResolver implements OwnerResolver {
             throw new AuthenticationException();
         }
         return token;
-    }
-
-    private JsonNode readSegment(String value) throws Exception {
-        JsonNode node = objectMapper.readTree(Base64.getUrlDecoder().decode(value));
-        if (node == null) throw new AuthenticationException();
-        return node;
-    }
-
-    private boolean validTime(JsonNode node, boolean expiry) {
-        if (!node.isIntegralNumber() || !node.canConvertToLong()) return false;
-        long timestamp = node.asLong();
-        long now = Instant.now(clock).getEpochSecond();
-        return expiry == (timestamp > now);
-    }
-
-    private byte[] hmac(String signingInput) throws Exception {
-        Mac mac = Mac.getInstance("HmacSHA256");
-        mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-        return mac.doFinal(signingInput.getBytes(StandardCharsets.US_ASCII));
     }
 }

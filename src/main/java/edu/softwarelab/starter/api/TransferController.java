@@ -226,24 +226,29 @@ public class TransferController {
     public ResponseEntity<TransferDto> createTransfer(
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @RequestHeader(value = "X-Correlation-ID", required = false) String correlationIdHeader,
-            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String ownerAuthorization,
+            @RequestHeader(value = "X-S1-Customer-Token", required = false) String customerTokenHeader,
             @Valid @RequestBody CreateTransferRequestDto body
     ) {
-        if (authorization == null || !authorization.regionMatches(true, 0,
-                "Bearer ", 0, "Bearer ".length())) {
-            throw new CustomerAuthenticationRequiredException();
+        UUID ownerId;
+        String customerToken;
+        if (ownerResolver.isEnabled()) {
+            // Authorization authenticates the caller to S3; it is never forwarded to S1.
+            ownerId = requireOwnerId(ownerAuthorization);
+            customerToken = requireRawCustomerToken(customerTokenHeader);
+        } else {
+            // Backward-compatible local profile only. Production profile requires
+            // both independent credentials and a successful S1 owner binding.
+            ownerId = null;
+            customerToken = customerTokenHeader == null || customerTokenHeader.isBlank()
+                    ? extractLegacyCustomerBearer(ownerAuthorization)
+                    : requireRawCustomerToken(customerTokenHeader);
         }
-        String customerToken = authorization.substring("Bearer ".length()).trim();
-        if (customerToken.isBlank()) {
-            throw new CustomerAuthenticationRequiredException();
-        }
+
         UUID correlationId = parseCorrelationId(correlationIdHeader);
         log.info("POST /transfers idempotencyKey={} correlationId={} amount={}",
                 idempotencyKey, correlationId, body.amount());
 
-        UUID ownerId = ownerResolver.isEnabled()
-                ? requireOwnerId(authorization)
-                : null;
         TransferService.CreateTransferRequest serviceReq = body.toServiceRequest();
         Transfer created = transferService.createTransfer(
                 serviceReq, idempotencyKey, correlationId,
@@ -304,6 +309,29 @@ public class TransferController {
     private UUID requireOwnerId(String authorization) {
         return ownerResolver.resolveOwnerId(authorization)
                 .orElseThrow(OwnerResolver.AuthenticationException::new);
+    }
+
+    private static String requireRawCustomerToken(String token) {
+        if (token == null || token.isBlank() || token.length() > 8192
+                || token.chars().anyMatch(Character::isWhitespace)
+                || token.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            throw new CustomerAuthenticationRequiredException();
+        }
+        return token;
+    }
+
+    /** Legacy local-only Authorization handling when Owner auth is disabled. */
+    private static String extractLegacyCustomerBearer(String authorization) {
+        if (authorization == null || !authorization.regionMatches(true, 0,
+                "Bearer ", 0, "Bearer ".length())) {
+            throw new CustomerAuthenticationRequiredException();
+        }
+        String token = authorization.substring("Bearer ".length()).trim();
+        if (token.isBlank() || token.length() > 8192
+                || token.chars().anyMatch(Character::isWhitespace)) {
+            throw new CustomerAuthenticationRequiredException();
+        }
+        return token;
     }
 
     /* ----------------------------------------------------------------- */

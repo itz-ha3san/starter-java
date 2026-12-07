@@ -4,7 +4,11 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 
-/** Applies S3's transfer-eligibility rules to the account facts returned by S1. */
+/**
+ * Applies S3 transfer-eligibility and credential-binding rules to the account
+ * facts returned by S1. Customer-token validation remains at S1; the Owner
+ * JWT is independently verified by S3 and then bound to S1's source.owner_id.
+ */
 @Service
 public class S1TransferAccountCheckService {
     private final S1AccountClient s1AccountClient;
@@ -13,12 +17,22 @@ public class S1TransferAccountCheckService {
         this.s1AccountClient = s1AccountClient;
     }
 
+    /** Legacy/development overload. Owner binding is required when expectedOwnerId is provided. */
     public CheckedAccounts check(String sourceSheba, String destinationSheba,
                                  String customerBearerToken, long amount,
                                  String correlationId) {
+        return check(sourceSheba, destinationSheba, customerBearerToken, amount,
+                correlationId, null);
+    }
+
+    /** Production overload: verifies the S1-authenticated customer and S3-authenticated owner are the same. */
+    public CheckedAccounts check(String sourceSheba, String destinationSheba,
+                                 String customerBearerToken, long amount,
+                                 String correlationId, UUID expectedOwnerId) {
         if (amount <= 0) throw new IllegalArgumentException("Transfer amount must be positive");
         S1AccountClient.TransferCheckResponse result = s1AccountClient.checkTransferAccounts(
                 sourceSheba, destinationSheba, customerBearerToken, correlationId);
+        verifyOwnerBinding(result, expectedOwnerId);
 
         if (!result.source().active()) {
             throw new TransferNotAllowedException("Source account is not active");
@@ -45,9 +59,18 @@ public class S1TransferAccountCheckService {
     public CheckedAccounts checkExternal(String sourceSheba, String destinationSheba,
                                          String customerBearerToken, long amount,
                                          String correlationId) {
+        return checkExternal(sourceSheba, destinationSheba, customerBearerToken,
+                amount, correlationId, null);
+    }
+
+    /** Production overload with mandatory Owner ↔ customer source-account binding. */
+    public CheckedAccounts checkExternal(String sourceSheba, String destinationSheba,
+                                         String customerBearerToken, long amount,
+                                         String correlationId, UUID expectedOwnerId) {
         if (amount <= 0) throw new IllegalArgumentException("Transfer amount must be positive");
         S1AccountClient.TransferCheckResponse result = s1AccountClient.checkTransferAccounts(
                 sourceSheba, destinationSheba, customerBearerToken, correlationId);
+        verifyOwnerBinding(result, expectedOwnerId);
 
         if (!result.source().active()) {
             throw new TransferNotAllowedException("Source account is not active");
@@ -64,10 +87,30 @@ public class S1TransferAccountCheckService {
                 result.source().limit().amount(), result.source().limit().currency());
     }
 
+    private static void verifyOwnerBinding(S1AccountClient.TransferCheckResponse response,
+                                           UUID expectedOwnerId) {
+        if (expectedOwnerId == null) return; // Local compatibility mode only.
+        UUID sourceOwnerId = response.source().owner_id();
+        if (sourceOwnerId == null) {
+            throw new S1AccountClient.S1UnavailableException(
+                    "S1 transfer-check response omitted source.owner_id");
+        }
+        if (!expectedOwnerId.equals(sourceOwnerId)) {
+            throw new OwnerIdentityMismatchException();
+        }
+    }
+
     public record CheckedAccounts(UUID sourceAccountId, UUID destinationAccountId,
                                   long sourceTransferLimit, String currency) { }
 
     public static class TransferNotAllowedException extends RuntimeException {
         public TransferNotAllowedException(String message) { super(message); }
+    }
+
+    /** Does not disclose either credential or account owner identifier. */
+    public static class OwnerIdentityMismatchException extends RuntimeException {
+        public OwnerIdentityMismatchException() {
+            super("Owner JWT and S1 customer credential do not identify the same source-account owner");
+        }
     }
 }

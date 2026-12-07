@@ -36,14 +36,17 @@ S3 Payment (Spring Boot) ──┬── Kafka → S1 (Account)
 | متغیر | مقدار نمونه | کاربرد و محدودیت |
 |---|---|---|
 | `DB_PORT` | `5432` | فقط پورت منتشرشده روی Host است. سرویس `app` داخل شبکه Compose همیشه به نام سرویس `db` و پورت داخلی `5432` متصل می‌شود؛ تغییر DB_PORT نباید مقدار داخلی `app` را تغییر دهد. |
-| `S3_AUTH_ENABLED` | `false` | احراز هویت JWT تا زمان تکمیل KAN-98 و تأیید قرارداد S1 غیرفعال می‌ماند. |
-| `S3_JWT_SECRET` | `xx` | Placeholder؛ الگوریتم، issuer و نوع key باید با S1 قطعی شوند. مقدار واقعی در Git قرار نگیرد. |
-| `S3_OWNER_CLAIM` | `xx` | نام claim مالک باید با S1 هماهنگ شود. |
+| `S3_AUTH_ENABLED` | `false` | فعال‌سازی احراز هویت Owner برای APIهای Owner-scoped؛ در محیط توسعه می‌تواند خاموش بماند. |
+| `S1_OWNER_JWKS_URI` | `http://host.docker.internal:8081/.well-known/jwks.json` | JWKS endpoint ثابت S1؛ S3 فقط کلید عمومی RS256 را دریافت می‌کند. |
+| `S1_OWNER_JWT_ISSUER` | `labbank-s1-acc` | Issuer دقیق مورد انتظار برای Owner JWT. |
+| `S1_OWNER_JWT_AUDIENCE` | `labbank-s3-pay` | Audience اختصاصی S3؛ توکن سرویس‌های دیگر پذیرفته نمی‌شود. |
+| `S1_OWNER_JWKS_CACHE_SECONDS` | `300` | عمر cache کلید عمومی؛ برای kid ناشناخته فقط یک refresh فوری انجام می‌شود. |
+| `S1_OWNER_JWT_CLOCK_SKEW_SECONDS` | `30` | بیشینه اختلاف ساعت قابل قبول. |
 | `S4_REVIEW_SHARED_SECRET` | `xx` | Placeholder امنیت پیام بررسی انسانی؛ HMAC و قالب header هنوز نیازمند تأیید S4 است. |
 | `S3_REVIEW_TIMEOUT_HOURS` | `xx` | مهلت بررسی انسانی؛ مقدار نهایی باید با سیاست S3/S4 مشخص شود. |
 | `S3_RISK_ASSESSMENT_TIMEOUT_SECONDS` | `xx` | مهلت پاسخ ارزیابی ریسک؛ مقدار نهایی در مسیر Recovery تعیین می‌شود. |
 
-متغیرهای احراز هویت و بررسی انسانی در این مرحله صرفاً برای آماده‌سازی پیکربندی‌اند؛ وجود آن‌ها در Compose به معنی فعال‌بودن runtime یا تأیید قرارداد S1/S4 نیست.
+تصمیم امنیتی S1 ↔ S3 در [docs/contracts/S1-owner-jwt.md](docs/contracts/S1-owner-jwt.md) ثبت شده است: Owner JWT کوتاه‌عمر با RS256 و JWKS، و Customer Access Token مستقل برای S1 transfer-check. در `POST /transfers`، `Authorization` فقط Owner JWT است و `X-S1-Customer-Token` توکن خام مشتری را حمل می‌کند؛ S3 پیش از ایجاد انتقال، `source.owner_id` بازگشتی S1 را با Owner JWT تطبیق می‌دهد. تا زمان استقرار JWKS و endpoint صدور Owner JWT در S1، `S3_AUTH_ENABLED` باید `false` بماند. احراز هویت callback مربوط به S4 مستقل است و کلید یا audience مشترک با S1 ندارد.
 
 ## شروع سریع
 
@@ -81,12 +84,19 @@ curl http://localhost:8083/health
 # آمادگی (DB + Kafka)
 curl http://localhost:8083/ready
 
-# ساخت یک انتقال داخلی
+# ابتدا با Customer Access Token از S1 یک Owner JWT کوتاه‌عمر بگیرید.
+# S1_CUSTOMER_TOKEN باید از login واقعی S1 آمده باشد.
+export S1_OWNER_JWT="$(curl -fsS -X POST http://localhost:8081/api/v1/auth/s3-owner-token \
+  -H "Authorization: Bearer $S1_CUSTOMER_TOKEN" | jq -r '.access_token')"
+
+# ساخت انتقال: Authorization برای S3 Owner JWT است؛ هدر X-S1-Customer-Token خام است.
 curl -X POST http://localhost:8083/api/v1/transfers \
+  -H "Authorization: Bearer $S1_OWNER_JWT" \
+  -H "X-S1-Customer-Token: $S1_CUSTOMER_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: my-key-001" \
   -H "X-Correlation-ID: $(uuidgen)" \
-  -d '{"source_account_number":"001200456789","dest_account_number":"001200987654","amount":2500000,"currency":"IRR"}'
+  -d '{"source_account_number":"001200456789","dest_account_number":"001200987654","source_sheba":"IR120990000000000000000001","destination_sheba":"IR330990000000000000000002","amount":2500000,"currency":"IRR"}'
 
 # Swagger UI
 open http://localhost:8088

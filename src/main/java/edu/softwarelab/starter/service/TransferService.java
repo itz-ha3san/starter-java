@@ -194,10 +194,10 @@ public class TransferService {
         S1TransferAccountCheckService.CheckedAccounts checked = req.isExternal()
                 ? s1TransferAccountCheckService.checkExternal(
                         req.sourceSheba(), destinationSheba, customerBearerToken,
-                        req.amount(), correlationId == null ? null : correlationId.toString())
+                        req.amount(), correlationId == null ? null : correlationId.toString(), ownerId)
                 : s1TransferAccountCheckService.check(
                         req.sourceSheba(), destinationSheba, customerBearerToken,
-                        req.amount(), correlationId == null ? null : correlationId.toString());
+                        req.amount(), correlationId == null ? null : correlationId.toString(), ownerId);
         if (!"IRR".equals(checked.currency())) {
             throw new IllegalStateException("S1 returned an unsupported account currency");
         }

@@ -62,7 +62,7 @@ class TransferControllerMvcTest {
     void createTransferReturns201LocationAndSnakeCaseBody() throws Exception {
         Transfer transfer = sampleTransfer();
         when(ownerResolver.isEnabled()).thenReturn(true);
-        when(ownerResolver.resolveOwnerId("Bearer customer-token")).thenReturn(Optional.of(OWNER_ID));
+        when(ownerResolver.resolveOwnerId("Bearer owner-token")).thenReturn(Optional.of(OWNER_ID));
         when(transferService.createTransfer(
                 any(), eq("idem-001"), eq(CORRELATION_ID), eq("customer-token"), eq(OWNER_ID)))
                 .thenReturn(transfer);
@@ -70,7 +70,8 @@ class TransferControllerMvcTest {
         mockMvc.perform(post("/api/v1/transfers")
                         .header("Idempotency-Key", "idem-001")
                         .header("X-Correlation-ID", CORRELATION_ID.toString())
-                        .header("Authorization", "Bearer customer-token")
+                        .header("Authorization", "Bearer owner-token")
+                        .header("X-S1-Customer-Token", "customer-token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -104,25 +105,30 @@ class TransferControllerMvcTest {
     }
 
     @Test
-    void createTransferRejectsMissingCustomerTokenAsUnauthorized() throws Exception {
+    void createTransferRejectsMissingCustomerTokenWhenOwnerAuthenticationIsEnabled() throws Exception {
+        when(ownerResolver.isEnabled()).thenReturn(true);
+        when(ownerResolver.resolveOwnerId("Bearer owner-token")).thenReturn(Optional.of(OWNER_ID));
+
         mockMvc.perform(post("/api/v1/transfers")
                         .header("Idempotency-Key", "missing-token")
+                        .header("Authorization", "Bearer owner-token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validInternalTransferJson()))
                 .andExpect(status().isUnauthorized())
                 .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
-        verify(transferService, never()).createTransfer(any(), anyString(), any(), anyString());
+        verify(transferService, never()).createTransfer(any(), anyString(), any(), anyString(), any());
     }
 
     @Test
     void createTransferRejectsBearerTokenWithoutResolvedOwner() throws Exception {
         when(ownerResolver.isEnabled()).thenReturn(true);
-        when(ownerResolver.resolveOwnerId("Bearer customer-token")).thenReturn(Optional.empty());
+        when(ownerResolver.resolveOwnerId("Bearer owner-token")).thenReturn(Optional.empty());
 
         mockMvc.perform(post("/api/v1/transfers")
                         .header("Idempotency-Key", "owner-missing")
-                        .header("Authorization", "Bearer customer-token")
+                        .header("Authorization", "Bearer owner-token")
+                        .header("X-S1-Customer-Token", "customer-token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validInternalTransferJson()))
                 .andExpect(status().isUnauthorized())
