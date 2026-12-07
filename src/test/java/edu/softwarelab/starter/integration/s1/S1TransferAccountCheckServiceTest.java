@@ -207,6 +207,16 @@ class S1TransferAccountCheckServiceTest {
     }
 
     @Test
+    void externalTransferAlsoRejectsOwnerMismatchBeforeAcceptingAnUnknownDestination() {
+        UUID otherOwner = UUID.fromString("0192f5a0-9999-7aaa-8bbb-0123456789ab");
+        stubS1(200, destinationNotFoundResponseWithOwner(otherOwner));
+
+        assertThrows(S1TransferAccountCheckService.OwnerIdentityMismatchException.class,
+                () -> service.checkExternal(
+                        SOURCE_SHEBA, DESTINATION_SHEBA, TOKEN, 1_000L, CORRELATION_ID, OWNER_ID));
+    }
+
+    @Test
     void reportsConnectionFailureAsS1Unavailable() {
         s1Stub.stop();
         assertThrows(S1AccountClient.S1UnavailableException.class,
@@ -311,6 +321,24 @@ class S1TransferAccountCheckServiceTest {
 
     private static String destinationNotFoundResponse() {
         return destinationNotFoundResponse(true);
+    }
+
+    private static String destinationNotFoundResponseWithOwner(UUID ownerId) {
+        return """
+                {
+                  "source": {
+                    "account_id": "%s",
+                    "owner_id": "%s",
+                    "active": true,
+                    "limit": {"amount": 50000000, "currency": "IRR"}
+                  },
+                  "destination": {
+                    "found": false,
+                    "account_id": null,
+                    "active": null
+                  }
+                }
+                """.formatted(SOURCE_ID, ownerId);
     }
 
     private static String destinationNotFoundResponse(boolean sourceActive) {
