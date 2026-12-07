@@ -255,6 +255,42 @@ class S2SettlementResultServiceTest {
         verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
     }
 
+    @Test
+    void releaseCommandRetryReusesTheSameMessageOperationAndCanonicalPayload() {
+        Transfer compensating = transfer(TransferStatus.COMPENSATING, true);
+        java.util.concurrent.atomic.AtomicReference<String> canonicalPayload =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        when(steps.persistCommandPayload(eq(TRANSFER_ID), eq("s2-release"), anyString()))
+                .thenAnswer(invocation -> {
+                    canonicalPayload.compareAndSet(null, invocation.getArgument(2));
+                    return canonicalPayload.get();
+                });
+
+        UUID firstMessageId = s2Commands.publishReleaseFunds(compensating);
+        UUID retryMessageId = s2Commands.publishReleaseFunds(compensating);
+
+        assertEquals(firstMessageId, retryMessageId);
+        verify(steps, times(2)).ensureStep(TRANSFER_ID, "s2-release");
+
+        org.mockito.ArgumentCaptor<String> payloads =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(outbox, times(2)).enqueue(
+                eq(firstMessageId), eq(TRANSFER_ID), eq(S2CommandPublisher.RELEASE_TOPIC),
+                eq(TRANSFER_ID.toString()), payloads.capture());
+
+        assertEquals(payloads.getAllValues().get(0), payloads.getAllValues().get(1));
+        try {
+            var command = new ObjectMapper().readTree(payloads.getAllValues().get(0));
+            assertEquals(firstMessageId.toString(), command.path("message_id").asText());
+            assertEquals(TRANSFER_ID.toString(), command.path("transaction_id").asText());
+            assertEquals(commands.operationId("s2-release", TRANSFER_ID).toString(),
+                    command.path("operation_id").asText());
+            assertEquals("ReleaseFunds.v3", command.path("message_type").asText());
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            fail("Release command must be valid JSON", ex);
+        }
+    }
+
     private MessageEnvelope envelope(String messageType, String step, String outcome, String ledgerStatus) {
         Object data = ledgerStatus == null ? null : Map.of("status", ledgerStatus);
         String commandType = switch (messageType) {
