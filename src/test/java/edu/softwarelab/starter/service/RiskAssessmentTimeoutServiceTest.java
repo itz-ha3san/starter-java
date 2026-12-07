@@ -2,6 +2,7 @@ package edu.softwarelab.starter.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.*;
 
 import java.time.OffsetDateTime;
@@ -26,7 +27,7 @@ class RiskAssessmentTimeoutServiceTest {
     void setUp() {
         repository = mock(TransferRepository.class);
         service = new RiskAssessmentTimeoutService(
-                repository, new ObjectMapper().findAndRegisterModules(), 10, 24, 50);
+                repository, new ObjectMapper().findAndRegisterModules(), 10, 50);
     }
 
     @Test
