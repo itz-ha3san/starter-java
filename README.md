@@ -36,14 +36,13 @@ S3 Payment (Spring Boot) ──┬── Kafka → S1 (Account)
 | متغیر | مقدار نمونه | کاربرد و محدودیت |
 |---|---|---|
 | `DB_PORT` | `5432` | فقط پورت منتشرشده روی Host است. سرویس `app` داخل شبکه Compose همیشه به نام سرویس `db` و پورت داخلی `5432` متصل می‌شود؛ تغییر DB_PORT نباید مقدار داخلی `app` را تغییر دهد. |
-| `S3_AUTH_ENABLED` | `false` | احراز هویت JWT تا زمان تکمیل KAN-98 و تأیید قرارداد S1 غیرفعال می‌ماند. |
-| `S3_JWT_SECRET` | `xx` | Placeholder؛ الگوریتم، issuer و نوع key باید با S1 قطعی شوند. مقدار واقعی در Git قرار نگیرد. |
-| `S3_OWNER_CLAIM` | `xx` | نام claim مالک باید با S1 هماهنگ شود. |
+| `S3_AUTH_ENABLED` | `false` | فعال‌سازی احراز هویت Owner برای APIهای Owner-scoped؛ در محیط توسعه می‌تواند خاموش بماند. |
+| `S3_JWT_SECRET` | خالی در نمونه | Secret مشترک اختصاصی S1/S3 با حداقل ۳۲ بایت؛ فقط از Environment یا Secret Manager تزریق شود و هرگز در Git قرار نگیرد. |
 | `S4_REVIEW_SHARED_SECRET` | `xx` | Placeholder امنیت پیام بررسی انسانی؛ HMAC و قالب header هنوز نیازمند تأیید S4 است. |
 | `S3_REVIEW_TIMEOUT_HOURS` | `xx` | مهلت بررسی انسانی؛ مقدار نهایی باید با سیاست S3/S4 مشخص شود. |
 | `S3_RISK_ASSESSMENT_TIMEOUT_SECONDS` | `xx` | مهلت پاسخ ارزیابی ریسک؛ مقدار نهایی در مسیر Recovery تعیین می‌شود. |
 
-متغیرهای احراز هویت و بررسی انسانی در این مرحله صرفاً برای آماده‌سازی پیکربندی‌اند؛ وجود آن‌ها در Compose به معنی فعال‌بودن runtime یا تأیید قرارداد S1/S4 نیست.
+قرارداد پذیرفته‌شدهٔ Owner JWT بین S1 و S3 در [docs/contracts/S1-owner-jwt.md](docs/contracts/S1-owner-jwt.md) ثبت شده است. S3 توکن HS256 دارای claim اجباری `owner_id` از نوع UUID، claim اجباری `exp` و claim اختیاری `nbf` را اعتبارسنجی می‌کند. این توکن صرفاً برای APIهای Owner-scoped است و جایگزین Customer Bearer Token در `POST /transfers` یا توکن مستقل S4 نیست. تنظیمات callback مربوط به S4 همچنان تا تأیید قرارداد خودش مستقل و proposal باقی می‌ماند.
 
 ## شروع سریع
 
