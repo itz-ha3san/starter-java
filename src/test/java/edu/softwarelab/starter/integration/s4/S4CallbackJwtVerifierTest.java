@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -89,6 +90,13 @@ class S4CallbackJwtVerifierTest {
                 "s4_review_callback", NOW.getEpochSecond(), NOW.plusSeconds(120).getEpochSecond(), null));
         assertRejected(claims(ISSUER, AUDIENCE, SUBJECT,
                 "s3_owner", NOW.getEpochSecond(), NOW.plusSeconds(120).getEpochSecond(), null));
+    }
+
+    @Test
+    void rejectsAudienceArrayContainingMoreThanTheDedicatedCallbackAudience() throws Exception {
+        Map<String, Object> claims = validClaims();
+        claims.put("aud", List.of(AUDIENCE, "labbank-s4-rsk-api"));
+        assertRejected(claims);
     }
 
     @Test
