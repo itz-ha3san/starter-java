@@ -73,6 +73,18 @@ class S1ServiceTokenClientTest {
     }
 
     @Test
+    void doesNotFollowRedirectFromS1ServiceTokenEndpoint() {
+        s1.stubFor(post(urlEqualTo("/api/v1/auth/service-token"))
+                .willReturn(aResponse().withStatus(302)
+                        .withHeader("Location", "/credential-capture")));
+
+        assertThrows(S1ServiceTokenClient.ServiceUnavailableException.class,
+                () -> client.accessToken());
+        s1.verify(0, anyRequestedFor(urlEqualTo("/credential-capture")));
+        s1.verify(1, postRequestedFor(urlEqualTo("/api/v1/auth/service-token")));
+    }
+
+    @Test
     void rejectsNonLocalHttpEndpointBeforeSendingAnyCredential() {
         assertThrows(IllegalArgumentException.class, () -> new S1ServiceTokenClient(
                 RestClient.builder(), "http://s1.internal:8081",
