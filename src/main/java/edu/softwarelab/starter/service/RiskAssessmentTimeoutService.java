@@ -34,14 +34,12 @@ public class RiskAssessmentTimeoutService {
     private final TransferRepository transferRepository;
     private final ObjectMapper objectMapper;
     private final long riskTimeoutSeconds;
-    private final long reviewTimeoutHours;
     private final int batchSize;
 
     public RiskAssessmentTimeoutService(
             TransferRepository transferRepository,
             ObjectMapper objectMapper,
             @Value("${s3.risk-assessment.timeout-seconds:10}") long riskTimeoutSeconds,
-            @Value("${s3.review.timeout-hours:24}") long reviewTimeoutHours,
             @Value("${s3.review.timeout-batch-size:50}") int batchSize) {
         this.transferRepository = transferRepository;
         this.objectMapper = objectMapper;
@@ -49,14 +47,10 @@ public class RiskAssessmentTimeoutService {
             throw new IllegalArgumentException(
                     "s3.risk-assessment.timeout-seconds must be between 1 and 86400");
         }
-        if (reviewTimeoutHours < 1 || reviewTimeoutHours > 24 * 30) {
-            throw new IllegalArgumentException("s3.review.timeout-hours must be between 1 and 720");
-        }
         if (batchSize < 1 || batchSize > 200) {
             throw new IllegalArgumentException("s3.review.timeout-batch-size must be between 1 and 200");
         }
         this.riskTimeoutSeconds = riskTimeoutSeconds;
-        this.reviewTimeoutHours = reviewTimeoutHours;
         this.batchSize = batchSize;
     }
 
