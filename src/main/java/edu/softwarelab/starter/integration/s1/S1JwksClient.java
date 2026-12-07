@@ -50,6 +50,9 @@ public class S1JwksClient implements OwnerSigningKeyProvider {
     }
 
     public static class JwksUnavailableException extends RuntimeException {
+        public JwksUnavailableException() {
+            super("S1 signing keys are temporarily unavailable");
+        }
         public JwksUnavailableException(Throwable cause) {
             super("S1 signing keys are temporarily unavailable", cause);
         }
