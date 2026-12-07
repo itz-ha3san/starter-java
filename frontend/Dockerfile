@@ -5,17 +5,11 @@ WORKDIR /app
 # نصب dependencyها (کش‌شدنی)
 COPY package*.json ./
 
-# استفاده از میرور npm داخلی و قابل‌دسترس از ایران.
-# npmmirror (تابعه‌ی علی‌بابا) معادل کامل registry.npmjs.org است و از داخل
-# ایران به‌خوبی قابل‌دسترس است. mirror-npm.runflare.com که قبلاً استفاده
-# می‌شد در حال حاضر خطای 402 (پولی) برمی‌گرداند.
-#
-# نکته: از npm install استفاده می‌کنیم (نه npm ci) تا با نبود یا قدیمی بودن
-# package-lock.json هم سازگار باشد. npm ci نیاز به lockfile دقیق دارد.
-# --legacy-peer-deps برای جلوگیری از خطای peer dependency در برخی پکیج‌ها.
-RUN npm config set registry https://registry.npmmirror.com && \
-    npm config set strict-ssl false && \
-    npm install --no-audit --no-fund --legacy-peer-deps
+# Install the exact dependency graph committed in package-lock.json.
+# npm ci fails on an invalid/out-of-sync lockfile instead of silently resolving
+# newer transitive versions differently across local, mirror, and CI environments.
+# Keep TLS verification enabled and use npm's official registry by default.
+RUN npm ci --no-audit --no-fund --legacy-peer-deps
 
 # کپی سورس و بیلد
 COPY . .
