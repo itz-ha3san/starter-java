@@ -55,6 +55,8 @@ public class S4ManualRiskDecisionService {
         if (transactionId == null || deliveryId == null || request == null
                 || request.transactionId() == null || request.decisionId() == null
                 || request.evaluatedAt() == null
+                || !isAllowedDecision(request.decision())
+                || request.reasons() == null || request.reasons().isEmpty()
                 || !transactionId.equals(request.transactionId())) {
             throw new IllegalArgumentException("Callback transaction and decision fields must match the transfer");
         }
@@ -84,6 +86,10 @@ public class S4ManualRiskDecisionService {
 
         return transactionService.apply(transactionId, deliveryId, request,
                 correlationId, expectedVersion, revalidation);
+    }
+
+    private static boolean isAllowedDecision(String decision) {
+        return "APPROVE".equals(decision) || "REJECT".equals(decision);
     }
 
     private static boolean shouldRevalidate(Transfer transfer,
