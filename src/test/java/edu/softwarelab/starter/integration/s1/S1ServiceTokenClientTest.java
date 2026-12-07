@@ -73,6 +73,24 @@ class S1ServiceTokenClientTest {
     }
 
     @Test
+    void rejectsNonLocalHttpEndpointBeforeSendingAnyCredential() {
+        assertThrows(IllegalArgumentException.class, () -> new S1ServiceTokenClient(
+                RestClient.builder(), "http://s1.internal:8081",
+                CLIENT_ID, CLIENT_SECRET, true, 500, 1000, Clock.systemUTC()));
+    }
+
+    @Test
+    void rejectsAClientIdentityOtherThanTheProvisionedS3Service() {
+        S1ServiceTokenClient wrongClient = new S1ServiceTokenClient(
+                RestClient.builder(), s1.baseUrl(), "another-service",
+                CLIENT_SECRET, true, 500, 1000, Clock.systemUTC());
+
+        assertThrows(S1ServiceTokenClient.ConfigurationException.class,
+                () -> wrongClient.accessToken());
+        s1.verify(0, postRequestedFor(urlEqualTo("/api/v1/auth/service-token")));
+    }
+
+    @Test
     void refusesToCallTokenEndpointWhenClientCredentialsAreMissing() {
         S1ServiceTokenClient unconfigured = new S1ServiceTokenClient(
                 RestClient.builder(), s1.baseUrl(), "", "", true, 500, 1000,
