@@ -1,5 +1,6 @@
 package edu.softwarelab.starter.integration.s1;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -56,6 +57,7 @@ public class S1ServiceTokenClient {
             throw new IllegalArgumentException("S1 recheck token HTTP timeouts must be positive");
         }
         this.enabled = enabled;
+        validateBaseUrl(baseUrl);
         this.clientId = clientId == null ? "" : clientId.trim();
         this.clientSecret = clientSecret == null ? "" : clientSecret;
         this.clock = clock;
@@ -63,6 +65,27 @@ public class S1ServiceTokenClient {
         factory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
         factory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
         this.restClient = builder.baseUrl(baseUrl).requestFactory(factory).build();
+    }
+
+    private static void validateBaseUrl(String baseUrl) {
+        final URI uri;
+        try {
+            uri = URI.create(baseUrl);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("S1 service base URL is invalid", ex);
+        }
+        boolean localHttp = uri != null && "http".equalsIgnoreCase(uri.getScheme())
+                && uri.getHost() != null
+                && ("localhost".equalsIgnoreCase(uri.getHost())
+                    || "127.0.0.1".equals(uri.getHost())
+                    || "host.docker.internal".equalsIgnoreCase(uri.getHost()));
+        boolean https = uri != null && "https".equalsIgnoreCase(uri.getScheme())
+                && uri.getHost() != null;
+        if ((!https && !localHttp) || uri.getUserInfo() != null
+                || uri.getQuery() != null || uri.getFragment() != null) {
+            throw new IllegalArgumentException(
+                    "S1 service credentials may only be sent to a pinned HTTPS endpoint outside local development");
+        }
     }
 
     public boolean isEnabled() {
@@ -96,7 +119,8 @@ public class S1ServiceTokenClient {
     }
 
     private CachedToken acquireToken(Instant now) {
-        if (clientId.isBlank() || clientSecret.getBytes(StandardCharsets.UTF_8).length < 32) {
+        if (!"s3-payment-service".equals(clientId)
+                || clientSecret.getBytes(StandardCharsets.UTF_8).length < 32) {
             throw new ConfigurationException();
         }
 
