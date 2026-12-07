@@ -39,7 +39,7 @@ S1 publishes a standard JWKS document at:
 
 Each signing key contains `kty=RSA`, `use=sig`, `alg=RS256`, a unique `kid`, and base64url-encoded `n` and `e`. S3 pins the JWKS URI in configuration; it never follows a URI supplied by a JWT.
 
-S1 stores the private key in KMS or a secret manager. For rotation, S1 publishes the new public key before signing with it and retains the previous public key until every token signed by it has expired plus the 30-second clock-skew allowance. S3 caches JWKS for 300 seconds and refreshes once immediately when it encounters an unknown `kid`. A failed refresh fails closed; no token is accepted merely because its payload can be decoded.
+S1 stores the private key in KMS or a secret manager. For rotation, S1 publishes the new public key before signing with it and retains the previous public key until every token signed by it has expired plus the 30-second clock-skew allowance. S3 fetches the configured JWKS URI over HTTPS in non-local environments, caches keys for 300 seconds, and performs one immediate refresh on an unknown `kid` when the cache is fresh. Forced unknown-kid refreshes are globally throttled to one request per five seconds to prevent random-kid amplification. A failed refresh fails closed; no token is accepted merely because its payload can be decoded.
 
 ## 4. Owner token issuance
 
