@@ -1,5 +1,7 @@
 package edu.softwarelab.starter.integration.s1;
 
+import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.net.URI;
 import java.time.Duration;
 import java.util.UUID;
@@ -38,7 +40,15 @@ public class S1TransferRecheckClient {
             throw new IllegalArgumentException("S1 transfer-recheck timeouts must be positive");
         }
         validateBaseUrl(baseUrl);
-        var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory() {
+            @Override
+            protected void prepareConnection(HttpURLConnection connection, String httpMethod)
+                    throws IOException {
+                super.prepareConnection(connection, httpMethod);
+                // A service Bearer token must never be forwarded to a redirect target.
+                connection.setInstanceFollowRedirects(false);
+            }
+        };
         factory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
         factory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
         this.restClient = builder.baseUrl(baseUrl).requestFactory(factory).build();
