@@ -1,0 +1,90 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import TransferHistory from './TransferHistory'
+
+const mock = vi.hoisted(() => ({ get: vi.fn() }))
+vi.mock('../api/client', () => ({ api: { GET: mock.get } }))
+
+const transfer = {
+  id: '8a4c2b9e-88ad-4b75-9b2e-6ccf0b20d111',
+  amount: 125000,
+  currency: 'IRR',
+  status: 'COMPENSATING',
+  is_internal: true,
+  created_at: '2026-12-06T10:00:00Z',
+  updated_at: '2026-12-06T10:01:00Z',
+}
+
+describe('TransferHistory', () => {
+  beforeEach(() => mock.get.mockReset())
+
+  it('loads the authenticated history and renders safe status labels', async () => {
+    const user = userEvent.setup()
+    mock.get.mockResolvedValueOnce({ data: { data: [transfer], next_cursor: null } })
+    render(<TransferHistory accessToken="customer-token" />)
+
+    await user.click(screen.getByRole('button', { name: 'اعمال فیلتر و دریافت تاریخچه' }))
+
+    expect(await screen.findByText('در حال جبران')).toBeInTheDocument()
+    expect(screen.getByText('125,000 IRR')).toBeInTheDocument()
+    expect(mock.get).toHaveBeenCalledWith('/transfers', expect.objectContaining({
+      headers: { Authorization: 'Bearer customer-token' },
+      params: expect.objectContaining({ query: expect.objectContaining({ limit: 20 }) }),
+    }))
+  })
+
+  it('sends status and date filters to the API', async () => {
+    const user = userEvent.setup()
+    mock.get.mockResolvedValueOnce({ data: { data: [], next_cursor: null } })
+    render(<TransferHistory accessToken="customer-token" />)
+
+    await user.selectOptions(screen.getByLabelText('فیلتر وضعیت'), 'HOLD_FAILED')
+    await user.click(screen.getByRole('button', { name: 'اعمال فیلتر و دریافت تاریخچه' }))
+
+    await waitFor(() => expect(mock.get).toHaveBeenCalled())
+    const query = mock.get.mock.calls[0][1].params.query
+    expect(query.status).toEqual(['HOLD_FAILED'])
+    expect(query.limit).toBe(20)
+  })
+
+  it('loads the next page using the opaque cursor', async () => {
+    const user = userEvent.setup()
+    mock.get
+      .mockResolvedValueOnce({ data: { data: [transfer], next_cursor: 'opaque-next-page' } })
+      .mockResolvedValueOnce({ data: { data: [{ ...transfer, id: 'second-transfer' }], next_cursor: null } })
+    render(<TransferHistory accessToken="customer-token" />)
+
+    await user.click(screen.getByRole('button', { name: 'اعمال فیلتر و دریافت تاریخچه' }))
+    await user.click(await screen.findByRole('button', { name: 'بیشتر' }))
+
+    expect(await screen.findByText('second-transfer')).toBeInTheDocument()
+    expect(mock.get.mock.calls[1][1].params.query.cursor).toBe('opaque-next-page')
+  })
+
+  it('shows Problem Details errors without exposing raw response data', async () => {
+    const user = userEvent.setup()
+    mock.get.mockResolvedValueOnce({
+      data: undefined,
+      error: { code: 'UNAUTHORIZED', title: 'Unauthorized', detail: 'Token expired' },
+    })
+    render(<TransferHistory accessToken="expired-token" />)
+
+    await user.click(screen.getByRole('button', { name: 'اعمال فیلتر و دریافت تاریخچه' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('UNAUTHORIZED: Unauthorized: Token expired')
+    expect(screen.queryByText(/stack|sql|secret/i)).not.toBeInTheDocument()
+  })
+
+  it('rejects an invalid date interval before calling the API', async () => {
+    const user = userEvent.setup()
+    render(<TransferHistory accessToken="customer-token" />)
+
+    await user.type(screen.getByLabelText('از تاریخ'), '2026-12-07T12:00')
+    await user.type(screen.getByLabelText('تا تاریخ'), '2026-12-06T12:00')
+    await user.click(screen.getByRole('button', { name: 'اعمال فیلتر و دریافت تاریخچه' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('بازه زمانی نامعتبر')
+    expect(mock.get).not.toHaveBeenCalled()
+  })
+})
