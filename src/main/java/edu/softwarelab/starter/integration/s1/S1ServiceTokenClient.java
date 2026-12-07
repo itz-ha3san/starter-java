@@ -3,6 +3,8 @@ package edu.softwarelab.starter.integration.s1;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.time.Duration;
 import java.time.Instant;
 
@@ -61,7 +63,15 @@ public class S1ServiceTokenClient {
         this.clientId = clientId == null ? "" : clientId.trim();
         this.clientSecret = clientSecret == null ? "" : clientSecret;
         this.clock = clock;
-        var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory() {
+            @Override
+            protected void prepareConnection(HttpURLConnection connection, String httpMethod)
+                    throws IOException {
+                super.prepareConnection(connection, httpMethod);
+                // Never forward HTTP Basic client credentials through a redirect.
+                connection.setInstanceFollowRedirects(false);
+            }
+        };
         factory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
         factory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
         this.restClient = builder.baseUrl(baseUrl).requestFactory(factory).build();
