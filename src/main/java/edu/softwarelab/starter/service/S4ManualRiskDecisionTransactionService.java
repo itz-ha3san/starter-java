@@ -75,7 +75,7 @@ public class S4ManualRiskDecisionTransactionService {
             // A previously seen decision id that is late or contradictory
             // must be audited by apply(), but it must not trigger another
             // remote revalidation before that audit is recorded.
-            return Preflight.skipRevalidation();
+            return Preflight.withoutRevalidation();
         }
         return Preflight.proceed();
     }
@@ -270,7 +270,7 @@ public class S4ManualRiskDecisionTransactionService {
         static Preflight completed(S4ManualRiskDecisionService.Outcome outcome) {
             return new Preflight(outcome, true);
         }
-        static Preflight skipRevalidation() {
+        static Preflight withoutRevalidation() {
             return new Preflight(null, true);
         }
         static Preflight proceed() {
