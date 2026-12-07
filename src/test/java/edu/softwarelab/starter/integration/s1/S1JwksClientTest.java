@@ -56,10 +56,13 @@ class S1JwksClientTest {
     }
 
     @Test
-    void refreshesExactlyOnceWhenKidIsUnknown() throws Exception {
+    void refreshesExactlyOnceWhenKidIsUnknownInFreshCache() throws Exception {
         stubJwks(jwk(KID, keyPair));
 
+        assertNotNull(client.findSigningKey(KID)); // prime the cache
         assertNull(client.findSigningKey("not-published"));
+
+        // Initial cache population + exactly one forced refresh for the unknown kid.
         s1.verify(2, getRequestedFor(urlEqualTo("/.well-known/jwks.json")));
     }
 
