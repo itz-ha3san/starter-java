@@ -22,6 +22,9 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import edu.softwarelab.starter.integration.s1.S1AccountClient;
+import edu.softwarelab.starter.integration.s1.S1ServiceTokenClient;
+import edu.softwarelab.starter.integration.s1.S1TransferRecheckClient;
+import edu.softwarelab.starter.integration.s1.S1TransferRecheckService;
 import edu.softwarelab.starter.integration.s1.S1TransferAccountCheckService;
 import edu.softwarelab.starter.service.TransferService.IdempotencyKeyReusedException;
 import edu.softwarelab.starter.service.S4ManualRiskDecisionService;
@@ -157,6 +160,38 @@ public class GlobalExceptionHandler {
         log.error("S1 transfer-check dependency is unavailable", ex);
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Upstream service unavailable",
                 "A required service is temporarily unavailable");
+    }
+
+    @ExceptionHandler(S1ServiceTokenClient.ConfigurationException.class)
+    public ResponseEntity<ProblemDetail> handleS1RecheckConfiguration(
+            S1ServiceTokenClient.ConfigurationException ignored) {
+        log.error("S1 service-to-service revalidation is required but its credentials are not configured");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Revalidation unavailable",
+                "A required account revalidation dependency is not configured");
+    }
+
+    @ExceptionHandler(S1ServiceTokenClient.ServiceUnavailableException.class)
+    public ResponseEntity<ProblemDetail> handleS1ServiceTokenUnavailable(
+            S1ServiceTokenClient.ServiceUnavailableException ignored) {
+        log.error("S1 service-token endpoint is unavailable or rejected the configured client");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Revalidation unavailable",
+                "A required account revalidation dependency is temporarily unavailable");
+    }
+
+    @ExceptionHandler(S1TransferRecheckClient.ServiceUnavailableException.class)
+    public ResponseEntity<ProblemDetail> handleS1TransferRecheckUnavailable(
+            S1TransferRecheckClient.ServiceUnavailableException ignored) {
+        log.error("S1 transfer-recheck endpoint is unavailable or returned an incomplete response");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Revalidation unavailable",
+                "A required account revalidation dependency is temporarily unavailable");
+    }
+
+    @ExceptionHandler(S1TransferRecheckService.ConfigurationException.class)
+    public ResponseEntity<ProblemDetail> handleS1RecheckRequiredButDisabled(
+            S1TransferRecheckService.ConfigurationException ignored) {
+        log.error("S1 revalidation cannot be skipped while Owner authentication is enabled");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Revalidation unavailable",
+                "Required account revalidation is not configured");
     }
 
     @ExceptionHandler(S4ManualRiskDecisionService.IdempotencyKeyReusedException.class)

@@ -11,6 +11,9 @@ import edu.softwarelab.starter.api.S4ManualRiskDecisionRequest;
 import edu.softwarelab.starter.service.S4ManualRiskDecisionService;
 import edu.softwarelab.starter.service.S4RiskAssessmentService;
 import edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient;
+import edu.softwarelab.starter.integration.s1.S1TransferRecheckClient;
+import edu.softwarelab.starter.integration.s1.S1TransferRecheckService;
+import edu.softwarelab.starter.service.S4ManualRiskDecisionTransactionService;
 import edu.softwarelab.starter.service.TransferService;
 import edu.softwarelab.starter.service.RiskAssessmentTimeoutService;
 import edu.softwarelab.starter.service.TransferHistoryFilter;
@@ -609,8 +612,12 @@ class TransferPostgresIntegrationTest {
         assertEquals(1, count("outbox_messages"),
                 "only the initial S4 risk-assessment request may be queued before approval");
 
-        S4ManualRiskDecisionService callbackService =
-                new S4ManualRiskDecisionService(transferRepository, mapper);
+        S1TransferRecheckService localRecheckService = new S1TransferRecheckService(
+                org.mockito.Mockito.mock(S1TransferRecheckClient.class), false, false);
+        S4ManualRiskDecisionTransactionService decisionTransactionService =
+                new S4ManualRiskDecisionTransactionService(transferRepository, mapper);
+        S4ManualRiskDecisionService callbackService = new S4ManualRiskDecisionService(
+                transferRepository, localRecheckService, decisionTransactionService);
         S4ManualRiskDecisionRequest callback = new S4ManualRiskDecisionRequest(
                 decisionId,
                 created.id(),

@@ -23,9 +23,13 @@ class S4CallbackFilterConfigurationTest {
             context.getBeanFactory().registerSingleton("s4CallbackJwtVerifier",
                     new S4CallbackJwtVerifier(
                             objectMapper,
-                            "0123456789abcdef0123456789abcdef",
+                            kid -> null,
+                            true,
                             "labbank-s4-rsk",
-                            "s3-payment-service"));
+                            "labbank-s3-pay-callback",
+                            "s4-review-service",
+                            30,
+                            java.time.Clock.systemUTC()));
             context.register(S4CallbackFilterConfiguration.class);
             context.refresh();
 

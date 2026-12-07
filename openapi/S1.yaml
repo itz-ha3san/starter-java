@@ -1,46 +1,46 @@
 openapi: 3.1.0
 info:
-  title: S1 (Customer & Account) - Transfer account check
-  version: 1.1.0
+  title: S1 (Customer & Account) - Transfer account check and revalidation
+  version: 1.2.0
   description: |
-    **Provider:** S1 (ACC1-S, port 8081). **Consumer:** S3 (Payment Orchestration).
+    Provider: S1 (ACC1-S, port 8081). Consumers: S3 Payment Orchestration.
 
-    Before moving money, S3 sends the source and destination account numbers (IBAN / Sheba) and the
-    customer's access token. S1 answers whether the accounts exist and may be used.
+    S1 provides customer-authorized transfer eligibility checks, a short-lived
+    Owner JWT exchange for S3, a public RS256 JWKS, and a dedicated
+    service-to-service account revalidation operation for post-review checks.
 
-    Order of the checks (important):
-    1. Source account does not exist -> `404 NOT_FOUND`, nothing else is checked.
-    2. Token is not valid for the source account -> `401 UNAUTHORIZED`.
-    3. Destination account does not exist -> `200`, `destination.found = false`; the source info is still returned.
-    4. Destination exists -> `200`, `destination.found = true` with the destination status and id.
+    The customer access token, S1 Owner JWT, S1 service token and S4 callback
+    JWT are separate credentials. They must not share signing keys, audience,
+    token_use or authorization purpose.
 
-    `active` is `true` only when the account status is ACTIVE and its owner is ACTIVE.
-    The source `limit` is the transfer limit of the source account (GEN-03 money object, IRR).
+    Transfer-check order is unchanged:
+    1. Source account missing -> 404 NOT_FOUND, no further checks.
+    2. Customer token invalid for source -> 401 UNAUTHORIZED.
+    3. Destination missing -> 200 with destination.found=false and full source facts.
+    4. Destination exists -> 200 with destination status and ID.
 
-    S3 uses two separate credentials: a short-lived S1 Owner JWT for S3 authorization and the
-    customer's S1 access token for this account check. The Owner JWT is never accepted in place
-    of the customer access token. A successful response includes source.owner_id so S3 can bind
-    the two independently authenticated identities before creating a transfer.
-
-    Owner JWT profile: RS256 only, RSA key >=2048 bits, issuer labbank-s1-acc, audience
-    labbank-s3-pay, token_use=s3_owner, owner_id UUID equal to sub, iat/exp/jti required,
-    nbf optional, maximum lifetime 300 seconds. S1 publishes public keys through JWKS.
+    Account active is true only when both the account and its owner are ACTIVE.
 servers:
   - url: http://localhost:8081
     description: S1 on a developer machine
 tags:
+  - name: authentication
+    description: Customer-to-Owner token exchange and S3 service credentials.
   - name: transfer-check
-    description: Pre-check of the accounts of a transfer
+    description: Pre-check of the accounts of a transfer.
+  - name: account-revalidation
+    description: Current account and limit validation after an S4 human review.
 paths:
   /.well-known/jwks.json:
     get:
       operationId: getS3OwnerSigningKeys
+      tags: [authentication]
       summary: Publish public keys used to validate S3 Owner JWTs
       description: |
-        Standard JWKS endpoint. Only public RSA signing keys are exposed. S1
-        retains a previous public key until every token signed by it has expired
-        plus the maximum 30-second clock-skew allowance. S3 pins this endpoint;
-        it never follows a key URL supplied by a token.
+        Standard JWKS endpoint. Only public RSA verification keys are exposed.
+        S1 retains old public keys until all tokens signed with them have
+        expired plus the maximum 30-second clock-skew allowance. S3 pins this
+        URL and never follows a key URL supplied by a JWT.
       security: []
       responses:
         '200':
@@ -51,14 +51,16 @@ paths:
                 $ref: '#/components/schemas/JwkSet'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+
   /api/v1/auth/s3-owner-token:
     post:
       operationId: issueS3OwnerToken
+      tags: [authentication]
       summary: Exchange a customer access token for a short-lived S3 Owner JWT
       description: |
         Requires a valid S1 customer access token in Authorization. S1 resolves
-        the customer's stable owner identity server-side; clients cannot submit
-        an owner_id or select another owner. Returns a five-minute RS256 Owner
+        the stable owner identity server-side. The client cannot provide an
+        owner_id or select another owner. Returns a five-minute RS256 Owner
         JWT for audience labbank-s3-pay. No refresh token is issued; obtain a
         replacement by repeating this exchange with a valid customer token.
       security:
@@ -71,19 +73,81 @@ paths:
               schema:
                 $ref: '#/components/schemas/S3OwnerTokenResponse'
               example:
-                access_token: eyJraWQiOiJzMS0yMDI2LTAxIiwiYWxnIjoiUlMyNTYifQ...
+                access_token: <RS256-JWT>
                 token_type: Bearer
                 expires_in: 300
         '401':
           $ref: '#/components/responses/InvalidToken'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/auth/service-token:
+    post:
+      operationId: issueS3ServiceToken
+      tags: [authentication]
+      summary: Issue a short-lived token for S3 post-review account revalidation
+      description: |
+        OAuth2 Client Credentials grant. S1 authenticates the registered
+        confidential client s3-payment-service using HTTP Basic over TLS.
+        Only the exact scope accounts.transfer:recheck may be granted.
+        The RS256 service token uses iss=labbank-s1-acc,
+        aud=labbank-s1-acc-api, sub/client_id=s3-payment-service,
+        token_use=s1_service, scope, iat, exp and jti. Its lifetime is at most
+        300 seconds. No refresh token is issued. This identity is separate
+        from every customer or Owner JWT.
+      security:
+        - s1ClientBasicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [grant_type, scope]
+              properties:
+                grant_type:
+                  type: string
+                  const: client_credentials
+                scope:
+                  type: string
+                  const: accounts.transfer:recheck
+      responses:
+        '200':
+          description: Short-lived scoped service access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/S1ServiceTokenResponse'
+              example:
+                access_token: <RS256-SERVICE-JWT>
+                token_type: Bearer
+                expires_in: 300
+                scope: accounts.transfer:recheck
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '403':
+          description: Client is not permitted to request the account recheck scope
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
   /api/v1/accounts/transfer-check:
     post:
       tags: [transfer-check]
       operationId: checkTransferAccounts
       summary: Check the source and destination account of a transfer
-      description: Read-only check (nothing is changed in S1), so no Idempotency-Key is needed.
+      description: |
+        Read-only check. Requires the customer's S1 access token; it is not an
+        S3 Owner JWT. S1 validates that the customer owns the source account.
+        The successful source object includes owner_id so S3 can bind the
+        customer credential to the independently verified Owner JWT before
+        it persists a transfer.
       security:
         - bearerAuth: []
       parameters:
@@ -99,7 +163,7 @@ paths:
               destination_sheba: IR330990000000000000000002
       responses:
         '200':
-          description: Source exists and the token is valid. The destination may or may not exist (see `destination.found`).
+          description: Source exists and customer token is valid. Destination may or may not exist.
           headers:
             X-Correlation-ID:
               $ref: '#/components/headers/CorrelationId'
@@ -144,15 +208,126 @@ paths:
           $ref: '#/components/responses/SourceNotFound'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/accounts/transfer-recheck:
+    post:
+      tags: [account-revalidation]
+      operationId: recheckTransferAccounts
+      summary: Revalidate account ownership, current status and transfer limit after human review
+      description: |
+        Service-to-service, read-only revalidation called by S3 only after a
+        valid S4 human APPROVE and before any financial command. Requires the
+        dedicated S1 service token for sub/client_id s3-payment-service and
+        scope accounts.transfer:recheck. This credential is independent from
+        the customer access token, S1 Owner JWT and all S4 tokens.
+
+        S1 derives the actual owner of source_account_id and compares it with
+        the request owner_id; it must not trust owner_id from the request.
+        S1 checks current source-account and owner active status, current
+        transfer limit, and (for internal transfers) destination-account and
+        destination-owner active status. An unrecognized external destination
+        may be absent from S1; if S1 recognizes it as a LabBank account, its
+        account and owner must be active.
+
+        HTTP 200 returns all source and destination facts, even when eligible
+        is false. checked_at is the UTC time S1 performed the checks. An
+        eligible=false result with an allowed reason_code is a definitive
+        denial. Timeout, 5xx, authentication failure, incomplete data or stale
+        checked_at is not approval; S3 fails closed and retries.
+      security:
+        - s1ServiceBearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferRecheckRequest'
+            examples:
+              internal:
+                value:
+                  transaction_id: 0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8b
+                  owner_id: 0192f5a0-5555-7aaa-8bbb-0123456789ab
+                  transfer_type: INTERNAL
+                  source_account_id: 0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11
+                  destination_account_id: 0192a7e5-1c2d-7a90-8b33-4d6e9f0a1b22
+                  destination_iban: null
+                  amount: 2500000
+                  currency: IRR
+              external:
+                value:
+                  transaction_id: 0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8c
+                  owner_id: 0192f5a0-5555-7aaa-8bbb-0123456789ab
+                  transfer_type: EXTERNAL
+                  source_account_id: 0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11
+                  destination_account_id: null
+                  destination_iban: IR430120000000000000000001
+                  amount: 2500000
+                  currency: IRR
+      responses:
+        '200':
+          description: Current account facts and definitive eligibility result
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferRecheckResult'
+              example:
+                transaction_id: 0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8b
+                eligible: true
+                reason_code: OK
+                checked_at: '2026-12-07T12:00:00Z'
+                source:
+                  account_id: 0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11
+                  owner_id: 0192f5a0-5555-7aaa-8bbb-0123456789ab
+                  active: true
+                  owner_active: true
+                  limit:
+                    amount: 50000000
+                    currency: IRR
+                destination:
+                  found: true
+                  account_id: 0192a7e5-1c2d-7a90-8b33-4d6e9f0a1b22
+                  active: true
+                  owner_active: true
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '403':
+          description: Service token does not have accounts.transfer:recheck scope
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Source account is not present for the supplied transfer context
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: |
-        Customer access token issued by S1 login. This is distinct from the S3
-        Owner JWT. S1 validates that this customer owns the source account.
+      description: Customer access token issued by S1 login, distinct from S3 Owner JWT.
+    s1ClientBasicAuth:
+      type: http
+      scheme: basic
+      description: Dedicated client credentials for S3, provisioned and rotated by S1 out of band.
+    s1ServiceBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: RS256 service token with aud=labbank-s1-acc-api, sub=s3-payment-service and scope accounts.transfer:recheck.
   parameters:
     CorrelationId:
       name: X-Correlation-ID
@@ -213,6 +388,24 @@ components:
         e:
           type: string
           description: Base64url-encoded RSA public exponent.
+    S1ServiceTokenResponse:
+      type: object
+      additionalProperties: false
+      required: [access_token, token_type, expires_in, scope]
+      properties:
+        access_token:
+          type: string
+          description: RS256 S1 service token; never log or persist it.
+        token_type:
+          type: string
+          const: Bearer
+        expires_in:
+          type: integer
+          minimum: 31
+          maximum: 300
+        scope:
+          type: string
+          const: accounts.transfer:recheck
     TransferCheckRequest:
       type: object
       required: [source_sheba, destination_sheba]
@@ -222,6 +415,116 @@ components:
           $ref: '#/components/schemas/Sheba'
         destination_sheba:
           $ref: '#/components/schemas/Sheba'
+    TransferRecheckRequest:
+      type: object
+      additionalProperties: false
+      required: [transaction_id, owner_id, transfer_type, source_account_id, amount, currency]
+      properties:
+        transaction_id:
+          type: string
+          format: uuid
+        owner_id:
+          type: string
+          format: uuid
+          description: Expected owner identity from S1-issued Owner JWT and persisted by S3. S1 must verify it against the actual source account.
+        transfer_type:
+          type: string
+          enum: [INTERNAL, EXTERNAL]
+        source_account_id:
+          type: string
+          format: uuid
+        destination_account_id:
+          type: [string, 'null']
+          format: uuid
+        destination_iban:
+          type: [string, 'null']
+          pattern: '^IR[0-9]{24}$'
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          type: string
+          const: IRR
+      allOf:
+        - if:
+            properties:
+              transfer_type:
+                const: INTERNAL
+            required: [transfer_type]
+          then:
+            required: [destination_account_id]
+            properties:
+              destination_account_id:
+                type: string
+                format: uuid
+              destination_iban:
+                type: 'null'
+        - if:
+            properties:
+              transfer_type:
+                const: EXTERNAL
+            required: [transfer_type]
+          then:
+            required: [destination_iban]
+            properties:
+              destination_iban:
+                type: string
+                pattern: '^IR[0-9]{24}$'
+              destination_account_id:
+                type: 'null'
+    TransferRecheckResult:
+      type: object
+      additionalProperties: false
+      required: [transaction_id, eligible, reason_code, checked_at, source, destination]
+      properties:
+        transaction_id:
+          type: string
+          format: uuid
+        eligible:
+          type: boolean
+        reason_code:
+          type: string
+          enum: [OK, SOURCE_ACCOUNT_INACTIVE, SOURCE_OWNER_INACTIVE, DESTINATION_NOT_FOUND, DESTINATION_INACTIVE, DESTINATION_OWNER_INACTIVE, TRANSFER_LIMIT_EXCEEDED, OWNER_MISMATCH, ACCOUNT_REVALIDATION_FAILED]
+        checked_at:
+          type: string
+          format: date-time
+          description: UTC time at which S1 checked current account and owner facts.
+        source:
+          $ref: '#/components/schemas/RecheckSourceAccount'
+        destination:
+          $ref: '#/components/schemas/RecheckDestinationAccount'
+    RecheckSourceAccount:
+      type: object
+      additionalProperties: false
+      required: [account_id, owner_id, active, owner_active, limit]
+      properties:
+        account_id:
+          type: string
+          format: uuid
+        owner_id:
+          type: string
+          format: uuid
+        active:
+          type: boolean
+        owner_active:
+          type: boolean
+        limit:
+          $ref: '#/components/schemas/Money'
+    RecheckDestinationAccount:
+      type: object
+      additionalProperties: false
+      required: [found, account_id, active, owner_active]
+      properties:
+        found:
+          type: boolean
+        account_id:
+          type: [string, 'null']
+          format: uuid
+        active:
+          type: [boolean, 'null']
+        owner_active:
+          type: [boolean, 'null']
     Sheba:
       type: string
       pattern: '^IR[0-9]{24}$'
@@ -350,7 +653,7 @@ components:
             detail: Source account not found
             correlation_id: 0192a7e5-3b0d-7c55-9a51-0c7e2b1d8f40
     ServiceUnavailable:
-      description: S1 can not answer now (for example its database is down).
+      description: S1 cannot answer now (for example its database is down).
       content:
         application/problem+json:
           schema:
