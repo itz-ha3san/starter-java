@@ -137,7 +137,7 @@ class TransferServiceIdempotencyTest {
         UUID owner = UUID.randomUUID();
         UUID otherOwner = UUID.randomUUID();
         when(s1TransferAccountCheckService.check(
-                anyString(), anyString(), anyString(), anyLong(), anyString()))
+                anyString(), anyString(), anyString(), anyLong(), anyString(), any(UUID.class)))
                 .thenReturn(new S1TransferAccountCheckService.CheckedAccounts(
                         UUID.randomUUID(), UUID.randomUUID(), 5_000_000L, "IRR"));
 
