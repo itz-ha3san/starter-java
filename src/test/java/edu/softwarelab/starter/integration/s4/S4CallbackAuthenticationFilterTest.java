@@ -2,6 +2,9 @@ package edu.softwarelab.starter.integration.s4;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Base64;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.security.CachedRemoteJwksKeyStore;
 import jakarta.servlet.FilterChain;
@@ -39,7 +42,7 @@ class S4CallbackAuthenticationFilterTest {
         S4CallbackAuthenticationFilter filter =
                 new S4CallbackAuthenticationFilter(verifier, new ObjectMapper());
 
-        MockHttpServletResponse response = invoke(filter, "Bearer a.b.c", new MockHttpServletRequest());
+        MockHttpServletResponse response = invoke(filter, "Bearer " + wellFormedUnknownKeyJwt(), new MockHttpServletRequest());
 
         assertEquals(503, response.getStatus());
         assertEquals("application/problem+json", response.getContentType());
@@ -79,6 +82,25 @@ class S4CallbackAuthenticationFilterTest {
 
         assertFalse(continued[0]);
         assertEquals(401, response.getStatus());
+    }
+
+    private static String wellFormedUnknownKeyJwt() {
+        String header = encode("""
+                {"alg":"RS256","typ":"JWT","kid":"s4-callback-test"}
+                """.trim());
+        String claims = encode("""
+                {"iss":"labbank-s4-rsk","aud":"labbank-s3-pay-callback",
+                 "sub":"s4-review-service","token_use":"s4_review_callback",
+                 "iat":%d,"exp":%d,"jti":"0192f5a0-6666-7aaa-8bbb-0123456789ab"}
+                """.formatted(Instant.now().getEpochSecond(),
+                        Instant.now().plusSeconds(120).getEpochSecond()));
+        // The key provider throws before signature verification is attempted.
+        return header + "." + claims + ".AA";
+    }
+
+    private static String encode(String value) {
+        return Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(value.getBytes(StandardCharsets.UTF_8));
     }
 
     private static MockHttpServletResponse invoke(S4CallbackAuthenticationFilter filter,
