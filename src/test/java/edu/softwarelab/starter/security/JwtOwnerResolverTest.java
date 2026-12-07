@@ -24,24 +24,26 @@ class JwtOwnerResolverTest {
     private final ObjectMapper mapper = new ObjectMapper();
 
     private JwtOwnerResolver resolver() {
-        return new JwtOwnerResolver(mapper, true, SECRET, "owner_id", CLOCK);
+        return new JwtOwnerResolver(mapper, true, SECRET, CLOCK);
     }
 
-    @Test void resolvesValidHs256OwnerToken() throws Exception {
+    @Test void resolvesValidHs256OwnerTokenAndAcceptsElapsedNbf() throws Exception {
         String jwt = token(SECRET, "HS256", Map.of("owner_id", OWNER.toString(),
+                "iat", NOW.minusSeconds(10).getEpochSecond(),
+                "nbf", NOW.minusSeconds(5).getEpochSecond(),
                 "exp", NOW.plusSeconds(120).getEpochSecond()));
         assertEquals(OWNER, resolver().resolveOwnerId("Bearer " + jwt).orElseThrow());
     }
 
-    @Test void supportsConfiguredClaimName() throws Exception {
+    @Test void rejectsMissingContractOwnerClaimEvenWhenSubjectExists() throws Exception {
         String jwt = token(SECRET, "HS256", Map.of("sub", OWNER.toString(),
                 "exp", NOW.plusSeconds(120).getEpochSecond()));
-        JwtOwnerResolver subjectResolver = new JwtOwnerResolver(mapper, true, SECRET, "sub", CLOCK);
-        assertEquals(OWNER, subjectResolver.resolveOwnerId("Bearer " + jwt).orElseThrow());
+        assertThrows(OwnerResolver.AuthenticationException.class,
+                () -> resolver().resolveOwnerId("Bearer " + jwt));
     }
 
     @Test void disabledModePreservesExistingBehavior() {
-        JwtOwnerResolver disabled = new JwtOwnerResolver(mapper, false, "", "", CLOCK);
+        JwtOwnerResolver disabled = new JwtOwnerResolver(mapper, false, "", CLOCK);
         assertFalse(disabled.isEnabled());
         assertTrue(disabled.resolveOwnerId(null).isEmpty());
     }
@@ -61,7 +63,7 @@ class JwtOwnerResolverTest {
 
     @Test void rejectsExpiredOrMissingExp() throws Exception {
         String expired = token(SECRET, "HS256", Map.of("owner_id", OWNER.toString(),
-                "exp", NOW.minusSeconds(1).getEpochSecond()));
+                "exp", NOW.getEpochSecond()));
         String missing = token(SECRET, "HS256", Map.of("owner_id", OWNER.toString()));
         assertThrows(OwnerResolver.AuthenticationException.class,
                 () -> resolver().resolveOwnerId("Bearer " + expired));
@@ -69,11 +71,15 @@ class JwtOwnerResolverTest {
                 () -> resolver().resolveOwnerId("Bearer " + missing));
     }
 
-    @Test void rejectsFutureNbf() throws Exception {
-        String jwt = token(SECRET, "HS256", Map.of("owner_id", OWNER.toString(),
+    @Test void rejectsFutureOrMalformedNbf() throws Exception {
+        String future = token(SECRET, "HS256", Map.of("owner_id", OWNER.toString(),
                 "exp", NOW.plusSeconds(120).getEpochSecond(), "nbf", NOW.plusSeconds(10).getEpochSecond()));
+        String malformed = token(SECRET, "HS256", Map.of("owner_id", OWNER.toString(),
+                "exp", NOW.plusSeconds(120).getEpochSecond(), "nbf", "not-a-timestamp"));
         assertThrows(OwnerResolver.AuthenticationException.class,
-                () -> resolver().resolveOwnerId("Bearer " + jwt));
+                () -> resolver().resolveOwnerId("Bearer " + future));
+        assertThrows(OwnerResolver.AuthenticationException.class,
+                () -> resolver().resolveOwnerId("Bearer " + malformed));
     }
 
     @Test void rejectsUnsupportedAlgorithmAndInvalidOwnerUuid() throws Exception {
@@ -87,11 +93,21 @@ class JwtOwnerResolverTest {
                 () -> resolver().resolveOwnerId("Bearer " + wrongOwner));
     }
 
-    @Test void failsClosedWhenEnabledWithoutConfiguration() {
-        JwtOwnerResolver unconfigured = new JwtOwnerResolver(mapper, true, "short", "", CLOCK);
-        assertFalse(unconfigured.isConfigured());
+    @Test void rejectsNonCanonicalUuid() throws Exception {
+        String jwt = token(SECRET, "HS256", Map.of("owner_id", "0192f5a055557aaa8bbb0123456789ab",
+                "exp", NOW.plusSeconds(120).getEpochSecond()));
+        assertThrows(OwnerResolver.AuthenticationException.class,
+                () -> resolver().resolveOwnerId("Bearer " + jwt));
+    }
+
+    @Test void requiresAtLeast32SecretBytesWhenEnabled() {
+        JwtOwnerResolver tooShort = new JwtOwnerResolver(mapper, true, "1234567890123456789012345678901", CLOCK);
+        assertFalse(tooShort.isConfigured());
         assertThrows(OwnerResolver.ConfigurationException.class,
-                () -> unconfigured.resolveOwnerId("Bearer a.b.c"));
+                () -> tooShort.resolveOwnerId("Bearer a.b.c"));
+
+        JwtOwnerResolver validLength = new JwtOwnerResolver(mapper, true, SECRET, CLOCK);
+        assertTrue(validLength.isConfigured());
     }
 
     private String token(String secret, String algorithm, Map<String, Object> claims) throws Exception {
