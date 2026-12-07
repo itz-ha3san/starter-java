@@ -111,6 +111,28 @@ class S1JwksClientTest {
     }
 
     @Test
+    void ignoresKeysWhoseKeyOperationsDoNotPermitVerification() throws Exception {
+        String valid = jwk(KID, keyPair);
+        String signingOnly = jwk(KID + "-sign-only", keyPair)
+                .replace("\\"kid\\":\\""+KID+"-sign-only\\"", "\\"kid\\":\\""+KID+"-sign-only\\",\\"key_ops\\":[\\"sign\\"]");
+        stubJwksBody("{\\"keys\\":[" + valid + "," + signingOnly + "]}");
+
+        assertEquals(keyPair.getPublic(), client.findSigningKey(KID));
+        assertNull(client.findSigningKey(KID + "-sign-only"));
+    }
+
+    @Test
+    void refusesToFollowRedirectsFromPinnedJwksEndpoint() {
+        s1.stubFor(get(urlEqualTo("/.well-known/jwks.json"))
+                .willReturn(aResponse().withStatus(302)
+                        .withHeader("Location", "https://attacker.example/keys.json")));
+
+        assertThrows(S1JwksClient.JwksUnavailableException.class,
+                () -> client.findSigningKey(KID));
+        s1.verify(1, getRequestedFor(urlEqualTo("/.well-known/jwks.json")));
+    }
+
+    @Test
     void rejectsDuplicateKeyIdsInProviderDocument() throws Exception {
         String one = jwk(KID, keyPair);
         String body = "{\"keys\":[" + one + "," + one + "]}";
