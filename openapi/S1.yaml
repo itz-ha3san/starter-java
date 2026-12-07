@@ -127,6 +127,7 @@ paths:
                   value:
                     source:
                       account_id: 0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11
+                      owner_id: 0192f5a0-5555-7aaa-8bbb-0123456789ab
                       active: true
                       limit:
                         amount: 50000000
