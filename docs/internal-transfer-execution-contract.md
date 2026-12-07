@@ -8,7 +8,7 @@ The contract covers the order of S1 account validation, S4 risk assessment, and 
 
 ## 1. Service boundaries
 
-- **S1** is authoritative for account resolution, account eligibility, and internal/external classification. S3 must not infer the destination type from an account number or manufacture canonical account IDs.
+- **S1** is authoritative for account facts, eligibility, and canonical account IDs. In the current production API, S3 selects the internal path from the explicit `dest_account_number` request field (exactly one of internal account number or external IBAN is accepted); it must not infer the destination type from account-number patterns or manufacture canonical account IDs. The proposed AsyncAPI S1 v2 adds an authoritative `is_internal` response, but that is not the active runtime contract.
 - **S4** makes the risk decision. S3 must not reserve or move funds until a definitive approval is received.
 - **S2** owns ledger-side atomicity, available-funds checks, holds, postings, and reversals. S3 orchestrates the saga but does not calculate or simulate ledger balances.
 - **S3** owns the durable transfer record, workflow state, outbox publication, correlation, idempotency, and compensation decisions.
@@ -23,7 +23,7 @@ The active code paths matter:
 The internal-transfer path is sequential. A later financial step is not published until S3 has validated and durably recorded the matching result of the previous step.
 
 1. **Validate the request in S3.** Validate the source/destination details, positive integer amount, currency, and idempotency key. A repeated key with the same canonical request replays the original transfer; the same key with different business data is rejected as a conflict.
-2. **Check accounts with S1.** Resolve both account numbers and validate source/destination eligibility and the source transfer limit. S1 is authoritative for whether the transfer is internal. This check is not a funds reservation and does not move money. If it fails or is ambiguous, do not enqueue any S2 financial command.
+2. **Check accounts with S1.** For the internal request path, call the current S1 account-check client with the source and destination Sheba values; validate that both accounts are found and active and that the amount is within the source-account limit. Persist the canonical account UUIDs returned by S1. The check is not a funds reservation and does not move money. If it fails or is ambiguous, do not enqueue any S2 financial command.
 3. **Persist the transfer and S4 request.** Persist the immutable transfer facts, initial state, audit event, and S4 outbox request atomically. Do not report the transfer as accepted if this transaction fails. The S4 request must use a stable idempotency key across retries.
 4. **Wait for S4 risk decision.** Only a validated, definitive `APPROVED` decision may advance the internal-transfer saga to S2. A definitive `REJECTED` decision terminates before any hold or ledger posting. A real manual-review decision remains pending until the review is resolved. A timeout, missing response, or ambiguous S4 result is `UNKNOWN`/non-final and must not trigger a hold.
 5. **Reserve funds with S2 HoldFunds.** After S4 approval, publish one logical HoldFunds operation using the persisted transfer facts. Wait for the matching durable S2 result. Advance only on `outcome=APPLIED` with `data.status=HELD`. A definitive rejection means no hold was created. `PENDING` or `UNKNOWN` is not a successful hold and must remain non-final.
