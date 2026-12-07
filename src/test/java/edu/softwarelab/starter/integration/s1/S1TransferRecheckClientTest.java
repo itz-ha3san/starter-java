@@ -119,6 +119,19 @@ class S1TransferRecheckClientTest {
     }
 
     @Test
+    void doesNotFollowRedirectFromS1TransferRecheckEndpoint() {
+        s1.stubFor(post(urlEqualTo("/api/v1/accounts/transfer-recheck"))
+                .willReturn(aResponse().withStatus(302)
+                        .withHeader("Location", "/credential-capture")));
+
+        assertThrows(S1TransferRecheckClient.ServiceUnavailableException.class,
+                () -> client.recheck(internalTransfer(), CORRELATION_ID));
+        s1.verify(0, postRequestedFor(urlEqualTo("/credential-capture")));
+        s1.verify(0, getRequestedFor(urlEqualTo("/credential-capture")));
+        s1.verify(1, postRequestedFor(urlEqualTo("/api/v1/accounts/transfer-recheck")));
+    }
+
+    @Test
     void rejectsNonLocalHttpRecheckEndpointDuringConstruction() {
         assertThrows(IllegalArgumentException.class, () -> new S1TransferRecheckClient(
                 RestClient.builder(), tokenClient, "http://s1.internal:8081", 500, 1000));
