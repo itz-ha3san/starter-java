@@ -42,7 +42,7 @@ class S1ServiceTokenClientTest {
         assertEquals("s1-service-token-1", client.accessToken());
 
         s1.verify(1, postRequestedFor(urlEqualTo("/api/v1/auth/service-token"))
-                .withBasicAuth(CLIENT_ID, CLIENT_SECRET)
+                .withBasicAuth(new com.github.tomakehurst.wiremock.client.BasicCredentials(CLIENT_ID, CLIENT_SECRET))
                 .withRequestBody(containing("grant_type=client_credentials"))
                 .withRequestBody(containing("scope=accounts.transfer%3Arecheck")));
     }
