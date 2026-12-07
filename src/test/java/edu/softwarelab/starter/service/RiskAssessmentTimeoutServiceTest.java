@@ -1,15 +1,10 @@
 package edu.softwarelab.starter.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
@@ -35,29 +30,45 @@ class RiskAssessmentTimeoutServiceTest {
     }
 
     @Test
-    void movesTimedOutRiskCheckToManualReviewAndSetsReviewDeadline() {
+    void observesTimedOutS4RequestWithoutCreatingManualReviewOrChangingTransferState() {
         OffsetDateTime now = OffsetDateTime.parse("2026-12-06T12:00:00Z");
         Transfer transfer = transfer(TransferStatus.RISK_CHECKING, null, null, 3L);
         when(repository.lockTimedOutRiskChecks(now.minusSeconds(10), 50))
                 .thenReturn(List.of(transfer));
         when(repository.lockExpiredManualReviews(now, 50)).thenReturn(List.of());
-        when(repository.markRiskAssessmentTimedOut(
-                transfer.id(), now.plusHours(24), transfer.version())).thenReturn(true);
 
         RiskAssessmentTimeoutService.SweepResult result = service.sweepAt(now);
 
         assertEquals(new RiskAssessmentTimeoutService.SweepResult(1, 0), result);
-        verify(repository).markRiskAssessmentTimedOut(
-                transfer.id(), now.plusHours(24), 3L);
+        assertEquals(TransferStatus.RISK_CHECKING, transfer.status(),
+                "a transport timeout is UNKNOWN and must not become an S4 human-review decision");
+        verify(repository, never()).markManualReviewExpired(any(), any(), anyLong());
         verify(repository).saveEvent(org.mockito.ArgumentMatchers.argThat(event ->
                 event.eventType() == TransferEventType.RISK_ASSESSMENT_TIMEOUT
-                        && event.payload().contains("RISK_TIMEOUT")
-                        && event.payload().contains("RISK_MANUAL_REVIEW")
+                        && event.payload().contains("S4_ASSESSMENT_TIMEOUT_NO_RESPONSE")
+                        && event.payload().contains("\"next_status\":\"RISK_CHECKING\"")
+                        && event.payload().contains("\"review_created\":false")
+                        && event.payload().contains("RETRY_OUTBOX_WITH_SAME_IDEMPOTENCY_KEY")
                         && event.payload().contains("\"financial_action\":\"NONE\"")));
     }
 
     @Test
-    void expiresOverdueReviewAndEmitsOperationalReferralEvent() {
+    void recordsOneTimeoutObservationAndDoesNotEmitItAgainOnSubsequentSweeps() {
+        OffsetDateTime now = OffsetDateTime.parse("2026-12-06T12:00:00Z");
+        Transfer transfer = transfer(TransferStatus.RISK_CHECKING, null, null, 3L);
+        when(repository.lockTimedOutRiskChecks(now.minusSeconds(10), 50))
+                .thenReturn(List.of(transfer), List.of());
+        when(repository.lockExpiredManualReviews(now, 50)).thenReturn(List.of());
+
+        assertEquals(new RiskAssessmentTimeoutService.SweepResult(1, 0), service.sweepAt(now));
+        assertEquals(new RiskAssessmentTimeoutService.SweepResult(0, 0), service.sweepAt(now));
+
+        verify(repository, times(2)).lockTimedOutRiskChecks(now.minusSeconds(10), 50);
+        verify(repository, times(1)).saveEvent(any(TransferEvent.class));
+    }
+
+    @Test
+    void expiresOnlyExplicitS4ManualReviewAndEmitsOperationalReferralEvent() {
         OffsetDateTime now = OffsetDateTime.parse("2026-12-06T12:00:00Z");
         Transfer transfer = transfer(TransferStatus.RISK_MANUAL_REVIEW,
                 UUID.randomUUID(), now.minusMinutes(1), 4L);
@@ -79,17 +90,15 @@ class RiskAssessmentTimeoutServiceTest {
     }
 
     @Test
-    void doesNotEmitAuditEventWhenOptimisticUpdateLosesRace() {
+    void doesNotExpireAReviewBeforeItsDeadline() {
         OffsetDateTime now = OffsetDateTime.parse("2026-12-06T12:00:00Z");
-        Transfer transfer = transfer(TransferStatus.RISK_CHECKING, null, null, 3L);
         when(repository.lockTimedOutRiskChecks(now.minusSeconds(10), 50))
-                .thenReturn(List.of(transfer));
+                .thenReturn(List.of());
         when(repository.lockExpiredManualReviews(now, 50)).thenReturn(List.of());
-        when(repository.markRiskAssessmentTimedOut(
-                transfer.id(), now.plusHours(24), transfer.version())).thenReturn(false);
 
         assertEquals(new RiskAssessmentTimeoutService.SweepResult(0, 0), service.sweepAt(now));
-        org.mockito.Mockito.verify(repository, org.mockito.Mockito.never()).saveEvent(any());
+        verify(repository, never()).markManualReviewExpired(any(), any(), anyLong());
+        verify(repository, never()).saveEvent(any(TransferEvent.class));
     }
 
     private static Transfer transfer(TransferStatus status, UUID decisionId,
