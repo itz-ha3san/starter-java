@@ -43,15 +43,6 @@ public class S1TransferRecheckService {
         this.ownerAuthenticationEnabled = ownerAuthenticationEnabled;
     }
 
-    /** Test constructor; production configuration always comes from Spring. */
-    S1TransferRecheckService(S1TransferRecheckClient client,
-                             boolean enabled,
-                             boolean ownerAuthenticationEnabled) {
-        this.client = client;
-        this.enabled = enabled;
-        this.ownerAuthenticationEnabled = ownerAuthenticationEnabled;
-    }
-
     public RevalidationResult revalidate(Transfer transfer, String correlationId) {
         if (!enabled) {
             // Preserve local development only. Production Owner authentication
