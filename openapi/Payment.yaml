@@ -835,12 +835,16 @@ components:
           type: string
           enum: [PENDING, UNDER_REVIEW, UNKNOWN, SUCCEEDED, FAILED, REVERSED]
           description: >-
-            PENDING covers accepted/in-flight states including compensation.
+            PENDING covers accepted/in-flight states including RISK_CHECKING
+            while S4's initial assessment is outstanding and compensation.
+            An S4 timeout is UNKNOWN at the decision level, but does not create
+            a manual-review case or change the transfer from RISK_CHECKING.
             UNDER_REVIEW is returned only when S3 has persisted a matching S4
-            REVIEW decision_id. UNKNOWN is used when a manual-review state has
-            no verified initial S4 REVIEW decision. SUCCEEDED requires confirmed
-            settlement; FAILED is terminal only after no funds were reserved or
-            required compensation was confirmed; REVERSED means a confirmed reversal.
+            REVIEW decision_id. UNKNOWN is retained for legacy/inconsistent
+            manual-review rows without a verified S4 REVIEW decision; it never
+            authorizes financial work. SUCCEEDED requires confirmed settlement;
+            FAILED is terminal only after no funds were reserved or required
+            compensation was confirmed; REVERSED means a confirmed reversal.
         reason_code:
           type: string
           enum: [REVIEW_EXPIRED]
