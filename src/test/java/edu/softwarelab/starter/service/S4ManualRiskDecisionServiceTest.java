@@ -180,6 +180,138 @@ class S4ManualRiskDecisionServiceTest {
     }
 
     @Test
+    void sameDecisionWithDifferentDeliveryIdIsStillIdempotent() throws Exception {
+        var originalRequest = request(INITIAL_DECISION_ID, "APPROVE");
+        ReviewDecisionRecord persisted = new ReviewDecisionRecord(
+                DELIVERY_ID, INITIAL_DECISION_ID, TRANSFER_ID, "APPROVE",
+                originalRequest.evaluatedAt(), mapper.writeValueAsString(originalRequest.reasons()),
+                fingerprint(originalRequest), "APPLIED", OffsetDateTime.now(ZoneOffset.UTC));
+        UUID retryDeliveryId = UUID.fromString("0192f5a0-8888-7aaa-8bbb-0123456789ab");
+        when(repository.findReviewDecisionByDecisionId(INITIAL_DECISION_ID))
+                .thenReturn(Optional.of(persisted));
+
+        var outcome = service.receive(
+                TRANSFER_ID, retryDeliveryId, originalRequest, CORRELATION_ID);
+
+        assertEquals(S4ManualRiskDecisionService.Outcome.DUPLICATE, outcome);
+        verify(repository, never()).findById(any());
+        verify(repository, never()).findByIdForUpdate(any());
+        verify(repository, never()).saveReviewDecision(any());
+        verify(repository, never()).updateStatus(any(), any(), anyLong());
+        verifyNoInteractions(recheckService);
+    }
+
+    @Test
+    void reusedDecisionIdWithDifferentPayloadIsAuditedAsConflict() throws Exception {
+        var originalRequest = request(INITIAL_DECISION_ID, "APPROVE");
+        ReviewDecisionRecord persisted = new ReviewDecisionRecord(
+                DELIVERY_ID, INITIAL_DECISION_ID, TRANSFER_ID, "APPROVE",
+                originalRequest.evaluatedAt(), mapper.writeValueAsString(originalRequest.reasons()),
+                fingerprint(originalRequest), "APPLIED", OffsetDateTime.now(ZoneOffset.UTC));
+        Transfer transfer = waitingTransfer(
+                TransferStatus.RISK_MANUAL_REVIEW, INITIAL_DECISION_ID,
+                OffsetDateTime.now(ZoneOffset.UTC).plusHours(2));
+        when(repository.findReviewDecisionByDecisionId(INITIAL_DECISION_ID))
+                .thenReturn(Optional.of(persisted));
+        when(repository.findById(TRANSFER_ID)).thenReturn(Optional.of(transfer));
+        when(repository.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
+
+        var contradictory = new S4ManualRiskDecisionRequest(
+                INITIAL_DECISION_ID, TRANSFER_ID, "REJECT", originalRequest.evaluatedAt(),
+                originalRequest.reasons());
+        UUID retryDeliveryId = UUID.fromString("0192f5a0-9998-7aaa-8bbb-0123456789ab");
+
+        var outcome = service.receive(
+                TRANSFER_ID, retryDeliveryId, contradictory, CORRELATION_ID);
+
+        assertEquals(S4ManualRiskDecisionService.Outcome.CONFLICT, outcome);
+        verify(repository).saveReviewDecision(argThat(record ->
+                record.deliveryId().equals(retryDeliveryId)
+                        && record.applicationStatus().equals("CONFLICT")));
+        verify(repository).saveEvent(argThat(event ->
+                event.eventType().name().equals("RISK_REVIEW_DECISION_CONFLICT")
+                        && event.payload().contains("DECISION_ID_REUSED")));
+        verify(repository, never()).updateStatus(any(), any(), anyLong());
+        verifyNoInteractions(recheckService);
+    }
+
+    @Test
+    void decisionTimestampAfterDeadlineIsLateEvenWhenCallbackArrivesBeforeDeadline() {
+        OffsetDateTime deadline = OffsetDateTime.now(ZoneOffset.UTC).plusHours(2);
+        Transfer transfer = waitingTransfer(
+                TransferStatus.RISK_MANUAL_REVIEW, INITIAL_DECISION_ID, deadline);
+        when(repository.findById(TRANSFER_ID)).thenReturn(Optional.of(transfer));
+        when(repository.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
+        var lateRequest = new S4ManualRiskDecisionRequest(
+                INITIAL_DECISION_ID, TRANSFER_ID, "APPROVE", deadline.plusSeconds(1),
+                List.of(new S4ManualRiskDecisionRequest.DecisionReason(
+                        "MANUAL_APPROVE", "Decision was made after deadline", null, null)));
+
+        var outcome = service.receive(
+                TRANSFER_ID, DELIVERY_ID, lateRequest, CORRELATION_ID);
+
+        assertEquals(S4ManualRiskDecisionService.Outcome.LATE, outcome);
+        verify(repository).saveReviewDecision(argThat(record ->
+                record.applicationStatus().equals("LATE")));
+        verify(repository, never()).updateStatus(any(), any(), anyLong());
+        verifyNoInteractions(recheckService);
+    }
+
+    @Test
+    void missingReviewDeadlineFailsClosedAndDoesNotApplyDecision() {
+        Transfer transfer = waitingTransfer(
+                TransferStatus.RISK_MANUAL_REVIEW, INITIAL_DECISION_ID, null);
+        when(repository.findById(TRANSFER_ID)).thenReturn(Optional.of(transfer));
+        when(repository.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
+
+        var outcome = service.receive(
+                TRANSFER_ID, DELIVERY_ID, request(INITIAL_DECISION_ID, "APPROVE"), CORRELATION_ID);
+
+        assertEquals(S4ManualRiskDecisionService.Outcome.CONFLICT, outcome);
+        verify(repository).saveReviewDecision(argThat(record ->
+                record.applicationStatus().equals("CONFLICT")));
+        verify(repository).saveEvent(argThat(event ->
+                event.eventType().name().equals("RISK_REVIEW_DECISION_CONFLICT")
+                        && event.payload().contains("REVIEW_DEADLINE_MISSING")));
+        verify(repository, never()).updateStatus(any(), any(), anyLong());
+        verifyNoInteractions(recheckService);
+    }
+
+    @Test
+    void pathAndBodyTransactionMismatchIsRejectedBeforeRepositoryAccess() {
+        UUID otherTransaction = UUID.fromString("0192f5a0-aaaa-7aaa-8bbb-0123456789ab");
+        var mismatched = new S4ManualRiskDecisionRequest(
+                INITIAL_DECISION_ID, otherTransaction, "APPROVE",
+                OffsetDateTime.now(ZoneOffset.UTC),
+                List.of(new S4ManualRiskDecisionRequest.DecisionReason(
+                        "MANUAL_APPROVE", "Mismatched transaction", null, null)));
+
+        assertThrows(IllegalArgumentException.class, () -> service.receive(
+                TRANSFER_ID, DELIVERY_ID, mismatched, CORRELATION_ID));
+
+        verifyNoInteractions(repository, recheckService);
+    }
+
+    @Test
+    void missingOrUnsupportedDecisionIsRejectedBeforeRepositoryAccess() {
+        var missingDecision = new S4ManualRiskDecisionRequest(
+                INITIAL_DECISION_ID, TRANSFER_ID, null, OffsetDateTime.now(ZoneOffset.UTC),
+                List.of(new S4ManualRiskDecisionRequest.DecisionReason(
+                        "MANUAL_APPROVE", "Missing decision", null, null)));
+        var unsupportedDecision = new S4ManualRiskDecisionRequest(
+                INITIAL_DECISION_ID, TRANSFER_ID, "MANUAL", OffsetDateTime.now(ZoneOffset.UTC),
+                List.of(new S4ManualRiskDecisionRequest.DecisionReason(
+                        "MANUAL_APPROVE", "Unsupported decision", null, null)));
+
+        assertThrows(IllegalArgumentException.class, () -> service.receive(
+                TRANSFER_ID, DELIVERY_ID, missingDecision, CORRELATION_ID));
+        assertThrows(IllegalArgumentException.class, () -> service.receive(
+                TRANSFER_ID, DELIVERY_ID, unsupportedDecision, CORRELATION_ID));
+
+        verifyNoInteractions(repository, recheckService);
+    }
+
+    @Test
     void approvedHumanDecisionIsRejectedWhenS1RevalidationReportsAnInactiveOrOverLimitAccount() {
         UUID ownerId = UUID.fromString("0192f5a0-9999-7aaa-8bbb-0123456789ab");
         Transfer transfer = waitingTransferWithOwner(
