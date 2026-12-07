@@ -61,8 +61,8 @@ public class RiskAssessmentTimeoutService {
 
     /**
      * Public clock-controlled entry point for deterministic tests.
-     * The caller's transaction holds every SKIP LOCKED row until both the
-     * state update and its append-only audit event have committed.
+     * The caller's transaction holds each SKIP LOCKED row until its timeout
+     * observation or expiry state change and append-only audit event commit.
      */
     @Transactional
     public SweepResult sweepAt(OffsetDateTime now) {
