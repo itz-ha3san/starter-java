@@ -1,0 +1,162 @@
+package edu.softwarelab.starter.integration.s2;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.util.UUID;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.stubbing.Scenario;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class S2RestHoldClientTest {
+    private static final UUID ACCOUNT_ID =
+            UUID.fromString("0192a7d1-0001-7000-8000-00000000a001");
+    private static final UUID TRANSFER_ID =
+            UUID.fromString("0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11");
+    private static final UUID CORRELATION_ID =
+            UUID.fromString("0192a7e5-3b0d-7c55-9a51-0c7e2b1d8f40");
+    private static final UUID HOLD_ID =
+            UUID.fromString("0192a7e5-9c40-7a12-8d33-5b6f1e2a4c77");
+
+    private WireMockServer s2Stub;
+    private S2RestHoldClient client;
+
+    @BeforeEach
+    void setUp() {
+        s2Stub = new WireMockServer(0);
+        s2Stub.start();
+        client = new S2RestHoldClient(s2Stub.baseUrl(), 500, 1_000, 3, 900);
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (s2Stub != null) s2Stub.stop();
+    }
+
+    @Test
+    void createsHoldUsingTheDocumentedBodyAndStableHeaders() {
+        s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(successResponse())));
+
+        var result = client.createHold(ACCOUNT_ID, 2_500_000L, "IRR",
+                TRANSFER_ID, CORRELATION_ID);
+
+        assertEquals(HOLD_ID, result.holdId());
+        assertEquals("ACTIVE", result.status());
+        assertEquals(2_500_000L, result.amount().amount());
+        assertEquals("IRR", result.amount().currency());
+        s2Stub.verify(postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .withHeader("Idempotency-Key", equalTo(TRANSFER_ID + ":hold"))
+                .withHeader("X-Correlation-ID", equalTo(CORRELATION_ID.toString()))
+                .withHeader("Content-Type", containing("application/json"))
+                .withRequestBody(equalToJson("""
+                        {
+                          "account_id": "%s",
+                          "amount": {"amount": 2500000, "currency": "IRR"},
+                          "transfer_id": "%s",
+                          "expires_in_seconds": 900
+                        }
+                        """.formatted(ACCOUNT_ID, TRANSFER_ID))));
+    }
+
+    @Test
+    void retriesTransientServerFailureWithExactlyTheSameIdempotencyKeyAndPayload() {
+        s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .inScenario("s2-hold-retry")
+                .whenScenarioStateIs(Scenario.STARTED)
+                .willReturn(aResponse().withStatus(503))
+                .willSetStateTo("recovered"));
+        s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .inScenario("s2-hold-retry")
+                .whenScenarioStateIs("recovered")
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(successResponse())));
+
+        var result = client.createHold(ACCOUNT_ID, 2_500_000L, "IRR",
+                TRANSFER_ID, CORRELATION_ID);
+
+        assertEquals(HOLD_ID, result.holdId());
+        s2Stub.verify(2, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .withHeader("Idempotency-Key", equalTo(TRANSFER_ID + ":hold"))
+                .withHeader("X-Correlation-ID", equalTo(CORRELATION_ID.toString())));
+        var requests = s2Stub.findAll(postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH)));
+        assertEquals(requests.get(0).getBodyAsString(), requests.get(1).getBodyAsString());
+    }
+
+    @Test
+    void doesNotRetryDefinitiveValidationRejection() {
+        s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .willReturn(aResponse().withStatus(400)
+                        .withHeader("Content-Type", "application/problem+json")
+                        .withBody("{\"status\":400,\"code\":\"VALIDATION_ERROR\"}")));
+
+        var error = assertThrows(S2RestHoldClient.S2HoldRejectedException.class,
+                () -> client.createHold(ACCOUNT_ID, 2_500_000L, "IRR",
+                        TRANSFER_ID, CORRELATION_ID));
+
+        assertEquals(400, error.httpStatus());
+        s2Stub.verify(1, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH)));
+    }
+
+    @Test
+    void exhaustedServerFailuresRemainUnknownInsteadOfBecomingAConfirmedFailure() {
+        s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .willReturn(aResponse().withStatus(503)));
+
+        assertThrows(S2RestHoldClient.S2HoldOutcomeUnknownException.class,
+                () -> client.createHold(ACCOUNT_ID, 2_500_000L, "IRR",
+                        TRANSFER_ID, CORRELATION_ID));
+
+        s2Stub.verify(3, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .withHeader("Idempotency-Key", equalTo(TRANSFER_ID + ":hold")));
+    }
+
+    @Test
+    void refusesToTreatAnIncompleteOrMismatched201AsAConfirmedHold() {
+        s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {
+                                  "hold_id": "%s",
+                                  "status": "ACTIVE",
+                                  "amount": {"amount": 2500001, "currency": "IRR"},
+                                  "expires_at": "2026-12-07T10:15:00Z"
+                                }
+                                """.formatted(HOLD_ID))));
+
+        assertThrows(S2RestHoldClient.S2HoldOutcomeUnknownException.class,
+                () -> client.createHold(ACCOUNT_ID, 2_500_000L, "IRR",
+                        TRANSFER_ID, CORRELATION_ID));
+    }
+
+    @Test
+    void validatesRequiredIdsAmountAndCurrencyBeforeCallingS2() {
+        assertThrows(IllegalArgumentException.class,
+                () -> client.createHold(null, 2_500_000L, "IRR", TRANSFER_ID, CORRELATION_ID));
+        assertThrows(IllegalArgumentException.class,
+                () -> client.createHold(ACCOUNT_ID, 0, "IRR", TRANSFER_ID, CORRELATION_ID));
+        assertThrows(IllegalArgumentException.class,
+                () -> client.createHold(ACCOUNT_ID, 2_500_000L, "USD", TRANSFER_ID, CORRELATION_ID));
+        assertThrows(IllegalArgumentException.class,
+                () -> client.createHold(ACCOUNT_ID, 2_500_000L, "IRR", TRANSFER_ID, null));
+        s2Stub.verify(0, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH)));
+    }
+
+    private static String successResponse() {
+        return """
+                {
+                  "hold_id": "%s",
+                  "status": "ACTIVE",
+                  "amount": {"amount": 2500000, "currency": "IRR"},
+                  "expires_at": "2026-12-07T10:15:00Z"
+                }
+                """.formatted(HOLD_ID);
+    }
+}
