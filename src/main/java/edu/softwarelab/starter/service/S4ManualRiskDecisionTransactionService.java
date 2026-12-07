@@ -38,6 +38,48 @@ public class S4ManualRiskDecisionTransactionService {
         this.objectMapper = objectMapper;
     }
 
+    /**
+     * Read-only idempotency preflight. It avoids repeating the remote S1 call
+     * for an already-applied delivery/decision or for a known conflicting
+     * decision. The authoritative checks are repeated under the DB lock in
+     * apply(); a concurrent delivery racing this preflight is still safe.
+     */
+    public Preflight preflight(UUID transactionId, UUID deliveryId,
+                               S4ManualRiskDecisionRequest request) {
+        if (transactionId == null || deliveryId == null || request == null
+                || request.transactionId() == null || request.decisionId() == null
+                || request.evaluatedAt() == null
+                || !transactionId.equals(request.transactionId())) {
+            throw new IllegalArgumentException("Callback transaction and decision fields must match the transfer");
+        }
+
+        String hash = payloadHash(request);
+        var existingDelivery = transferRepository.findReviewDecisionByDeliveryId(deliveryId);
+        if (existingDelivery.isPresent()) {
+            ReviewDecisionRecord existing = existingDelivery.get();
+            if (existing.transactionId().equals(transactionId)
+                    && existing.payloadHash().equals(hash)) {
+                return Preflight.completed(outcome(existing.applicationStatus()));
+            }
+            throw new S4ManualRiskDecisionService.IdempotencyKeyReusedException();
+        }
+
+        var existingDecision = transferRepository.findReviewDecisionByDecisionId(request.decisionId());
+        if (existingDecision.isPresent()) {
+            ReviewDecisionRecord existing = existingDecision.get();
+            boolean sameDecision = existing.transactionId().equals(transactionId)
+                    && existing.payloadHash().equals(hash);
+            if (sameDecision && "APPLIED".equals(existing.applicationStatus())) {
+                return Preflight.completed(S4ManualRiskDecisionService.Outcome.DUPLICATE);
+            }
+            // A previously seen decision id that is late or contradictory
+            // must be audited by apply(), but it must not trigger another
+            // remote revalidation before that audit is recorded.
+            return Preflight.skipRevalidation();
+        }
+        return Preflight.proceed();
+    }
+
     @Transactional
     public S4ManualRiskDecisionService.Outcome apply(
             UUID transactionId,
@@ -220,6 +262,19 @@ public class S4ManualRiskDecisionTransactionService {
             return objectMapper.writeValueAsString(payload);
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Could not serialize S4 review audit event", ex);
+        }
+    }
+
+    public record Preflight(S4ManualRiskDecisionService.Outcome completedOutcome,
+                            boolean skipRevalidation) {
+        static Preflight completed(S4ManualRiskDecisionService.Outcome outcome) {
+            return new Preflight(outcome, true);
+        }
+        static Preflight skipRevalidation() {
+            return new Preflight(null, true);
+        }
+        static Preflight proceed() {
+            return new Preflight(null, false);
         }
     }
 
