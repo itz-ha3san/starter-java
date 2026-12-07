@@ -131,7 +131,7 @@ class S1TransferRecheckServiceTest {
                 TRANSFER_ID, "001200456789", "001200987654", null,
                 SOURCE_ID, DESTINATION_ID, 250000L, "IRR", TransferStatus.RISK_MANUAL_REVIEW,
                 true, "reviewed transfer", "idem-test", UUID.randomUUID(),
-                "REVIEW", null, null, now.minusMinutes(1),
+                "a".repeat(64), "REVIEW", null, null, now.minusMinutes(1),
                 now, 4L, OWNER_ID, UUID.randomUUID(),
                 "MANUAL_REVIEW", now.plusHours(1), null);
     }
