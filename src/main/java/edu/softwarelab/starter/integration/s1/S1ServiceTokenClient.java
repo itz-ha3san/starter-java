@@ -96,7 +96,7 @@ public class S1ServiceTokenClient {
     }
 
     private CachedToken acquireToken(Instant now) {
-        if (clientId.isBlank() || clientSecret.length() < 32) {
+        if (clientId.isBlank() || clientSecret.getBytes(StandardCharsets.UTF_8).length < 32) {
             throw new ConfigurationException();
         }
 
