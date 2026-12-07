@@ -1,6 +1,8 @@
 package edu.softwarelab.starter.integration.s1;
 
+import java.io.IOException;
 import java.math.BigInteger;
+import java.net.HttpURLConnection;
 import java.net.URI;
 import java.security.KeyFactory;
 import java.security.PublicKey;
@@ -30,6 +32,7 @@ import org.springframework.web.client.RestClientException;
 @Component
 public class S1JwksClient implements OwnerSigningKeyProvider {
     private static final int MIN_RSA_BITS = 2048;
+    private static final int MAX_RSA_BITS = 4096;
     private static final int MAX_JWKS_DOCUMENT_CHARS = 256 * 1024;
 
     private final RestClient restClient;
@@ -67,7 +70,16 @@ public class S1JwksClient implements OwnerSigningKeyProvider {
         this.cacheSeconds = cacheSeconds;
         this.clock = clock;
         this.objectMapper = objectMapper;
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory() {
+            @Override
+            protected void prepareConnection(HttpURLConnection connection, String httpMethod)
+                    throws IOException {
+                super.prepareConnection(connection, httpMethod);
+                // The JWKS URL is pinned by deployment configuration. Never
+                // follow a provider-controlled redirect to another host.
+                connection.setInstanceFollowRedirects(false);
+            }
+        };
         factory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
         factory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
         this.restClient = builder.requestFactory(factory).build();
@@ -158,6 +170,13 @@ public class S1JwksClient implements OwnerSigningKeyProvider {
                     || !"RS256".equals(jwk.path("alg").asText())) {
                 continue;
             }
+            if (jwk.has("key_ops")) {
+                JsonNode keyOps = jwk.path("key_ops");
+                if (!keyOps.isArray() || keyOps.size() != 1
+                        || !"verify".equals(keyOps.get(0).asText())) {
+                    continue;
+                }
+            }
 
             String kid = jwk.path("kid").asText();
             String modulus = jwk.path("n").asText();
@@ -171,7 +190,9 @@ public class S1JwksClient implements OwnerSigningKeyProvider {
             byte[] eBytes = Base64.getUrlDecoder().decode(exponent);
             BigInteger n = new BigInteger(1, nBytes);
             BigInteger e = new BigInteger(1, eBytes);
-            if (n.bitLength() < MIN_RSA_BITS || e.signum() <= 0 || !e.testBit(0)) {
+            if (n.bitLength() < MIN_RSA_BITS || n.bitLength() > MAX_RSA_BITS
+                    || e.compareTo(BigInteger.valueOf(3)) < 0
+                    || e.bitLength() > 32 || !e.testBit(0)) {
                 throw new JwksUnavailableException();
             }
 
