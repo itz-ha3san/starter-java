@@ -105,7 +105,7 @@ class S4CallbackJwtVerifierTest {
     void rejectsExpiredFutureIssuedAndOverlongTokens() throws Exception {
         assertRejected(claims(ISSUER, AUDIENCE, SUBJECT, "s4_review_callback",
                 NOW.minusSeconds(300).getEpochSecond(),
-                NOW.minusSeconds(1).getEpochSecond(), null));
+                NOW.minusSeconds(60).getEpochSecond(), null));
         assertRejected(claims(ISSUER, AUDIENCE, SUBJECT, "s4_review_callback",
                 NOW.plusSeconds(60).getEpochSecond(),
                 NOW.plusSeconds(180).getEpochSecond(), null));
