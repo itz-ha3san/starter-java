@@ -164,18 +164,30 @@ paths:
       operationId: createTransfer
       summary: Create a new transfer request
       description: >-
-        Requires the customer's S1-issued Bearer access token. S3 first calls
-        S1 transfer-check with source_sheba and the destination Sheba (for
-        external transfers the dest_iban value is used); it persists only real
-        account UUIDs returned by S1. It then queues the S4-RSK REST assessment
-        through the transactional outbox. S4's initial REVIEW result waits for
-        a later asynchronous HTTP callback; no funds move before that decision
-        and the downstream Saga permits it. The Idempotency-Key header is
-        required for idempotent API creation.
+        Requires two independent credentials. Authorization contains the
+        short-lived S1-issued Owner JWT for audience labbank-s3-pay. The
+        X-S1-Customer-Token header contains the raw S1 customer access token
+        without a Bearer prefix; S3 forwards it to S1 as Authorization: Bearer
+        for transfer-check. S3 compares the source.owner_id returned by S1 with
+        the Owner JWT owner_id before persisting a transfer or creating any
+        outbox command. A mismatch or incomplete S1 identity response fails
+        closed. S3 persists only account UUIDs returned by S1. It then queues
+        the S4-RSK REST assessment through the transactional outbox. S4's
+        initial REVIEW result waits for a later asynchronous HTTP callback; no
+        funds move before that decision and the downstream Saga permits it.
+        The Idempotency-Key header is required for idempotent API creation.
       tags: [transfers]
       security:
-        - s1CustomerBearerAuth: []
+        - bearerAuth: []
       parameters:
+        - name: X-S1-Customer-Token
+          in: header
+          required: true
+          description: Raw S1 customer access token; do not include the Bearer prefix. S3 forwards it only to S1 transfer-check.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 8192
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/CorrelationId'
       requestBody:
@@ -327,15 +339,9 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: >-
-        S3 customer/owner token for owner-scoped read APIs. Token signing,
-        issuer and owner claim are configured through the S1/S3 agreement.
-    s1CustomerBearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-      description: >-
-        Customer access token issued by S1. S3 forwards this token to S1's
-        transfer-check endpoint and does not use it as an S4 service credential.
+        Short-lived S1-issued RS256 Owner JWT. S3 validates it against the
+        pinned S1 JWKS with issuer labbank-s1-acc, audience labbank-s3-pay,
+        token_use=s3_owner and owner_id UUID.
   parameters:
     TransferId:
       name: id
