@@ -1,0 +1,170 @@
+package edu.softwarelab.starter.integration.s2;
+
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.UUID;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import edu.softwarelab.starter.integration.OutboundHttpRetry;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
+
+/**
+ * First REST adapter increment for the S2 contract: create a funds Hold.
+ *
+ * <p>The S2 v1.0 design document explicitly defines this request and its 201
+ * response. Other mutations are deliberately not implemented here: their
+ * request/response semantics, service authentication and authoritative
+ * recovery inquiry still require provider confirmation. The existing Kafka
+ * adapter remains the only production dispatch path until the complete REST
+ * contract and durable hold/entry identifier mapping are implemented.
+ */
+@Component
+public class S2RestHoldClient {
+    public static final String HOLD_PATH = "/api/v1/holds";
+    private static final String CURRENCY_IRR = "IRR";
+
+    private final RestClient restClient;
+    private final int maxAttempts;
+    private final long holdTtlSeconds;
+
+    @Autowired
+    public S2RestHoldClient(
+            RestClient.Builder builder,
+            @Value("${s2.rest.base-url:http://localhost:8082}") String baseUrl,
+            @Value("${s2.rest.connect-timeout-ms:500}") int connectTimeoutMs,
+            @Value("${s2.rest.read-timeout-ms:2000}") int readTimeoutMs,
+            @Value("${s2.rest.max-attempts:3}") int maxAttempts,
+            @Value("${s2.rest.hold-ttl-seconds:900}") long holdTtlSeconds) {
+        this(builder, baseUrl, connectTimeoutMs, readTimeoutMs, maxAttempts, holdTtlSeconds);
+    }
+
+    public S2RestHoldClient(String baseUrl, int connectTimeoutMs, int readTimeoutMs,
+                            int maxAttempts, long holdTtlSeconds) {
+        this(RestClient.builder(), baseUrl, connectTimeoutMs, readTimeoutMs,
+                maxAttempts, holdTtlSeconds);
+    }
+
+    private S2RestHoldClient(RestClient.Builder builder, String baseUrl,
+                             int connectTimeoutMs, int readTimeoutMs,
+                             int maxAttempts, long holdTtlSeconds) {
+        if (baseUrl == null || baseUrl.isBlank()
+                || connectTimeoutMs < 1 || readTimeoutMs < 1
+                || maxAttempts < 1 || maxAttempts > 3
+                || holdTtlSeconds < 1 || holdTtlSeconds > 86_400) {
+            throw new IllegalArgumentException("S2 REST client configuration is outside safe bounds");
+        }
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
+        requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
+        this.restClient = builder.baseUrl(baseUrl).requestFactory(requestFactory).build();
+        this.maxAttempts = maxAttempts;
+        this.holdTtlSeconds = holdTtlSeconds;
+    }
+
+    /**
+     * Requests a Hold using the documented stable key format: {transfer_id}:hold.
+     * A timeout or server-side ambiguity is surfaced as UNKNOWN; callers must
+     * reconcile before attempting any different financial mutation.
+     */
+    public HoldResponse createHold(UUID sourceAccountId, long amount,
+                                   String currency, UUID transferId,
+                                   UUID correlationId) {
+        if (sourceAccountId == null || transferId == null || correlationId == null) {
+            throw new IllegalArgumentException("S2 Hold requires source account, transfer and correlation IDs");
+        }
+        if (amount <= 0 || !CURRENCY_IRR.equals(currency)) {
+            throw new IllegalArgumentException("S2 Hold amount must be positive and currency must be IRR");
+        }
+
+        String idempotencyKey = transferId + ":hold";
+        HoldRequest request = new HoldRequest(sourceAccountId,
+                new Money(amount, CURRENCY_IRR), transferId, holdTtlSeconds);
+        final HoldResponse response;
+        try {
+            response = OutboundHttpRetry.execute(
+                    "S2 POST " + HOLD_PATH, correlationId.toString(), maxAttempts,
+                    () -> restClient.post()
+                            .uri(HOLD_PATH)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .accept(MediaType.APPLICATION_JSON)
+                            .header("Idempotency-Key", idempotencyKey)
+                            .header("X-Correlation-ID", correlationId.toString())
+                            .body(request)
+                            .retrieve()
+                            .body(HoldResponse.class));
+        } catch (RestClientResponseException ex) {
+            int status = ex.getStatusCode().value();
+            if (status == 401 || status == 403) {
+                throw new S2HoldAuthenticationException(status, ex);
+            }
+            if (status == 408 || status == 429 || status >= 500) {
+                throw new S2HoldOutcomeUnknownException(
+                        "S2 Hold outcome is unknown after HTTP " + status, ex);
+            }
+            throw new S2HoldRejectedException(status, ex);
+        } catch (RestClientException ex) {
+            throw new S2HoldOutcomeUnknownException(
+                    "S2 Hold outcome is unknown after an HTTP transport/response failure", ex);
+        }
+
+        if (response == null || response.holdId() == null
+                || !"ACTIVE".equals(response.status())
+                || response.amount() == null
+                || response.amount().amount() != amount
+                || !CURRENCY_IRR.equals(response.amount().currency())
+                || response.expiresAt() == null) {
+            // A 201 may already have created a hold. Never retry with a new
+            // key or treat an incomplete response as proof that no hold exists.
+            throw new S2HoldOutcomeUnknownException(
+                    "S2 returned an incomplete or inconsistent Hold response");
+        }
+        return response;
+    }
+
+    public record HoldRequest(
+            @JsonProperty("account_id") UUID accountId,
+            @JsonProperty("amount") Money amount,
+            @JsonProperty("transfer_id") UUID transferId,
+            @JsonProperty("expires_in_seconds") long expiresInSeconds) { }
+
+    public record Money(
+            @JsonProperty("amount") long amount,
+            @JsonProperty("currency") String currency) { }
+
+    public record HoldResponse(
+            @JsonProperty("hold_id") UUID holdId,
+            @JsonProperty("status") String status,
+            @JsonProperty("amount") Money amount,
+            @JsonProperty("expires_at") OffsetDateTime expiresAt) { }
+
+    public static class S2HoldRejectedException extends RuntimeException {
+        private final int httpStatus;
+        public S2HoldRejectedException(int httpStatus, Throwable cause) {
+            super("S2 rejected the Hold request with HTTP " + httpStatus, cause);
+            this.httpStatus = httpStatus;
+        }
+        public int httpStatus() { return httpStatus; }
+    }
+
+    public static class S2HoldAuthenticationException extends RuntimeException {
+        private final int httpStatus;
+        public S2HoldAuthenticationException(int httpStatus, Throwable cause) {
+            super("S2 service authentication failed with HTTP " + httpStatus, cause);
+            this.httpStatus = httpStatus;
+        }
+        public int httpStatus() { return httpStatus; }
+    }
+
+    public static class S2HoldOutcomeUnknownException extends RuntimeException {
+        public S2HoldOutcomeUnknownException(String message) { super(message); }
+        public S2HoldOutcomeUnknownException(String message, Throwable cause) { super(message, cause); }
+    }
+}
