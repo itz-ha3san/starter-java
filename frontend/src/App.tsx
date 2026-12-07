@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api } from './api/client'
+import TransferHistory from './components/TransferHistory'
 
 type Transfer = {
   id: string
@@ -250,6 +251,8 @@ export default function App() {
     >
       <h1>S3 — Payment Orchestration</h1>
       <p>Frontend connected to <code>openapi/Payment.yaml</code> via openapi-fetch.</p>
+
+      <TransferHistory accessToken={customerToken} />
 
       <hr style={{ margin: '24px 0' }} />
 
