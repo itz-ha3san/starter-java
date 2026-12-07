@@ -119,6 +119,12 @@ class S1TransferRecheckClientTest {
     }
 
     @Test
+    void rejectsNonLocalHttpRecheckEndpointDuringConstruction() {
+        assertThrows(IllegalArgumentException.class, () -> new S1TransferRecheckClient(
+                RestClient.builder(), tokenClient, "http://s1.internal:8081", 500, 1000));
+    }
+
+    @Test
     void refusesToBuildRecheckRequestWithoutPersistedOwnerOrAccountIdentity() {
         Transfer transfer = new Transfer(
                 TRANSFER_ID, "001200456789", "001200987654", null,
