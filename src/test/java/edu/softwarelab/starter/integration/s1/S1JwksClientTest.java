@@ -65,12 +65,14 @@ class S1JwksClientTest {
 
     @Test
     void ignoresKeysNotExplicitlyMarkedForRs256SignatureUse() throws Exception {
+        String valid = jwk(KID, keyPair);
         String body = """
                 {"keys":[
+                  %s,
                   {"kty":"RSA","use":"enc","alg":"RS256","kid":"enc-key","n":"AQ","e":"AQ"},
                   {"kty":"RSA","use":"sig","alg":"PS256","kid":"ps-key","n":"AQ","e":"AQ"}
                 ]}
-                """;
+                """.formatted(valid);
         stubJwks(body);
 
         assertNull(client.findSigningKey("enc-key"));
