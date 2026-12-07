@@ -67,7 +67,8 @@ class S1TransferRecheckClientTest {
                 .withRequestBody(matchingJsonPath("$.destination_account_id", equalTo(DESTINATION_ID.toString())))
                 .withRequestBody(matchingJsonPath("$.amount", equalTo("250000"))));
         s1.verify(1, postRequestedFor(urlEqualTo("/api/v1/auth/service-token"))
-                .withBasicAuth("s3-payment-service", "s3-service-secret-0123456789abcdef"));
+                .withBasicAuth(new com.github.tomakehurst.wiremock.client.BasicCredentials(
+                        "s3-payment-service", "s3-service-secret-0123456789abcdef")));
     }
 
     @Test
@@ -143,7 +144,7 @@ class S1TransferRecheckClientTest {
                 TRANSFER_ID, "001200456789", "001200987654", null,
                 SOURCE_ID, DESTINATION_ID, 250000L, "IRR", TransferStatus.RISK_MANUAL_REVIEW,
                 true, "test", "idem-test", UUID.fromString(CORRELATION_ID),
-                "REVIEW", null, null, OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(1),
+                "a".repeat(64), "REVIEW", null, null, OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(1),
                 OffsetDateTime.now(ZoneOffset.UTC), 4L, null,
                 UUID.randomUUID(), "MANUAL_REVIEW",
                 OffsetDateTime.now(ZoneOffset.UTC).plusHours(1), null);
