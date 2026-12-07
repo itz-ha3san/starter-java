@@ -1,5 +1,6 @@
 package edu.softwarelab.starter.integration.s1;
 
+import java.net.URI;
 import java.time.Duration;
 import java.util.UUID;
 
@@ -36,11 +37,32 @@ public class S1TransferRecheckClient {
         if (connectTimeoutMs < 1 || readTimeoutMs < 1) {
             throw new IllegalArgumentException("S1 transfer-recheck timeouts must be positive");
         }
+        validateBaseUrl(baseUrl);
         var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
         factory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
         this.restClient = builder.baseUrl(baseUrl).requestFactory(factory).build();
         this.tokenClient = tokenClient;
+    }
+
+    private static void validateBaseUrl(String baseUrl) {
+        final URI uri;
+        try {
+            uri = URI.create(baseUrl);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("S1 transfer-recheck base URL is invalid", ex);
+        }
+        boolean localHttp = "http".equalsIgnoreCase(uri.getScheme())
+                && uri.getHost() != null
+                && ("localhost".equalsIgnoreCase(uri.getHost())
+                    || "127.0.0.1".equals(uri.getHost())
+                    || "host.docker.internal".equalsIgnoreCase(uri.getHost()));
+        boolean https = "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null;
+        if ((!https && !localHttp) || uri.getUserInfo() != null
+                || uri.getQuery() != null || uri.getFragment() != null) {
+            throw new IllegalArgumentException(
+                    "S1 transfer-recheck endpoint must use pinned HTTPS outside local development");
+        }
     }
 
     public TransferRecheckResponse recheck(Transfer transfer, String correlationId) {
