@@ -834,6 +834,13 @@ components:
         status:
           type: string
           enum: [PENDING, UNDER_REVIEW, UNKNOWN, SUCCEEDED, FAILED, REVERSED]
+          description: >-
+            PENDING covers accepted/in-flight states including compensation.
+            UNDER_REVIEW is returned only when S3 has persisted a matching S4
+            REVIEW decision_id. UNKNOWN is used when a manual-review state has
+            no verified initial S4 REVIEW decision. SUCCEEDED requires confirmed
+            settlement; FAILED is terminal only after no funds were reserved or
+            required compensation was confirmed; REVERSED means a confirmed reversal.
         reason_code:
           type: string
           enum: [REVIEW_EXPIRED]
