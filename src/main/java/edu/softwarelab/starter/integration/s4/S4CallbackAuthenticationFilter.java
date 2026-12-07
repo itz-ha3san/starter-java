@@ -58,6 +58,16 @@ public class S4CallbackAuthenticationFilter extends OncePerRequestFilter {
 
         try {
             verifier.verify(authorization.substring("Bearer ".length()).trim());
+        } catch (S4CallbackJwtVerifier.KeySourceUnavailableException ex) {
+            // A trust-store outage is an infrastructure failure, not a bad token.
+            // S4 retries the callback; no lifecycle or financial state is changed.
+            writeProblem(response, request, 503, "SERVICE_UNAVAILABLE",
+                    "S4 callback identity keys are temporarily unavailable");
+            return;
+        } catch (S4CallbackJwtVerifier.ConfigurationException ex) {
+            writeProblem(response, request, 503, "SERVICE_UNAVAILABLE",
+                    "S4 callback authentication is not configured");
+            return;
         } catch (S4CallbackJwtVerifier.VerificationException ex) {
             // Deliberately do not log or echo credentials or token claims.
             writeProblem(response, request, 401, "UNAUTHORIZED",
