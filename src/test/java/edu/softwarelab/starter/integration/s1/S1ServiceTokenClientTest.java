@@ -56,6 +56,15 @@ class S1ServiceTokenClientTest {
     }
 
     @Test
+    void rejectsTokensThatIncludeAdditionalScopesBeyondTheDedicatedPermission() {
+        stubToken("s1-token-too-broad", 300,
+                "accounts.transfer:recheck accounts.read");
+
+        assertThrows(S1ServiceTokenClient.ServiceUnavailableException.class,
+                () -> client.accessToken());
+    }
+
+    @Test
     void failsClosedWhenTokenLifetimeExceedsContractMaximum() {
         stubToken("s1-token-too-long", 600, "accounts.transfer:recheck");
 
