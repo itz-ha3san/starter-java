@@ -178,11 +178,9 @@ public class S1ServiceTokenClient {
     }
 
     private static boolean hasRequiredScope(String scope) {
-        if (scope == null || scope.isBlank()) return false;
-        for (String granted : scope.trim().split("\\s+")) {
-            if (REQUIRED_SCOPE.equals(granted)) return true;
-        }
-        return false;
+        // This client is provisioned for exactly one permission. Do not accept
+        // a token that also grants broader/extra account or payment scopes.
+        return REQUIRED_SCOPE.equals(scope == null ? null : scope.trim());
     }
 
     private record CachedToken(String value, Instant expiresAt) { }
