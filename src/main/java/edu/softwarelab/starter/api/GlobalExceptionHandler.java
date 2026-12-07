@@ -159,6 +159,38 @@ public class GlobalExceptionHandler {
                 "A required service is temporarily unavailable");
     }
 
+    @ExceptionHandler(S1ServiceTokenClient.ConfigurationException.class)
+    public ResponseEntity<ProblemDetail> handleS1RecheckConfiguration(
+            S1ServiceTokenClient.ConfigurationException ignored) {
+        log.error("S1 service-to-service revalidation is required but its credentials are not configured");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Revalidation unavailable",
+                "A required account revalidation dependency is not configured");
+    }
+
+    @ExceptionHandler(S1ServiceTokenClient.ServiceUnavailableException.class)
+    public ResponseEntity<ProblemDetail> handleS1ServiceTokenUnavailable(
+            S1ServiceTokenClient.ServiceUnavailableException ignored) {
+        log.error("S1 service-token endpoint is unavailable or rejected the configured client");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Revalidation unavailable",
+                "A required account revalidation dependency is temporarily unavailable");
+    }
+
+    @ExceptionHandler(S1TransferRecheckClient.ServiceUnavailableException.class)
+    public ResponseEntity<ProblemDetail> handleS1TransferRecheckUnavailable(
+            S1TransferRecheckClient.ServiceUnavailableException ignored) {
+        log.error("S1 transfer-recheck endpoint is unavailable or returned an incomplete response");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Revalidation unavailable",
+                "A required account revalidation dependency is temporarily unavailable");
+    }
+
+    @ExceptionHandler(S1TransferRecheckService.ConfigurationException.class)
+    public ResponseEntity<ProblemDetail> handleS1RecheckRequiredButDisabled(
+            S1TransferRecheckService.ConfigurationException ignored) {
+        log.error("S1 revalidation cannot be skipped while Owner authentication is enabled");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Revalidation unavailable",
+                "Required account revalidation is not configured");
+    }
+
     @ExceptionHandler(S4ManualRiskDecisionService.IdempotencyKeyReusedException.class)
     public ResponseEntity<ProblemDetail> handleS4DeliveryKeyReused(
             S4ManualRiskDecisionService.IdempotencyKeyReusedException ex) {
