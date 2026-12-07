@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: S1 (Customer & Account) - Transfer account check
-  version: 1.0.0
+  version: 1.1.0
   description: |
     **Provider:** S1 (ACC1-S, port 8081). **Consumer:** S3 (Payment Orchestration).
 
@@ -17,8 +17,14 @@ info:
     `active` is `true` only when the account status is ACTIVE and its owner is ACTIVE.
     The source `limit` is the transfer limit of the source account (GEN-03 money object, IRR).
 
-    Assumptions to confirm with S3: account numbers are Sheba (`IR` + 24 digits); the token is the customer
-    access token issued by S1 login, and "valid" means: signature and expiry are fine AND its user owns the source account.
+    S3 uses two separate credentials: a short-lived S1 Owner JWT for S3 authorization and the
+    customer's S1 access token for this account check. The Owner JWT is never accepted in place
+    of the customer access token. A successful response includes source.owner_id so S3 can bind
+    the two independently authenticated identities before creating a transfer.
+
+    Owner JWT profile: RS256 only, RSA key >=2048 bits, issuer labbank-s1-acc, audience
+    labbank-s3-pay, token_use=s3_owner, owner_id UUID equal to sub, iat/exp/jti required,
+    nbf optional, maximum lifetime 300 seconds. S1 publishes public keys through JWKS.
 servers:
   - url: http://localhost:8081
     description: S1 on a developer machine
@@ -26,6 +32,52 @@ tags:
   - name: transfer-check
     description: Pre-check of the accounts of a transfer
 paths:
+  /.well-known/jwks.json:
+    get:
+      operationId: getS3OwnerSigningKeys
+      summary: Publish public keys used to validate S3 Owner JWTs
+      description: |
+        Standard JWKS endpoint. Only public RSA signing keys are exposed. S1
+        retains a previous public key until every token signed by it has expired
+        plus the maximum 30-second clock-skew allowance. S3 pins this endpoint;
+        it never follows a key URL supplied by a token.
+      security: []
+      responses:
+        '200':
+          description: Active and still-valid previous RS256 verification keys
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JwkSet'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/auth/s3-owner-token:
+    post:
+      operationId: issueS3OwnerToken
+      summary: Exchange a customer access token for a short-lived S3 Owner JWT
+      description: |
+        Requires a valid S1 customer access token in Authorization. S1 resolves
+        the customer's stable owner identity server-side; clients cannot submit
+        an owner_id or select another owner. Returns a five-minute RS256 Owner
+        JWT for audience labbank-s3-pay. No refresh token is issued; obtain a
+        replacement by repeating this exchange with a valid customer token.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Short-lived S3 Owner JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/S3OwnerTokenResponse'
+              example:
+                access_token: eyJraWQiOiJzMS0yMDI2LTAxIiwiYWxnIjoiUlMyNTYifQ...
+                token_type: Bearer
+                expires_in: 300
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /api/v1/accounts/transfer-check:
     post:
       tags: [transfer-check]
@@ -61,6 +113,7 @@ paths:
                   value:
                     source:
                       account_id: 0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11
+                      owner_id: 0192f5a0-5555-7aaa-8bbb-0123456789ab
                       active: true
                       limit:
                         amount: 50000000
@@ -97,8 +150,8 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: |
-        Access token of the customer (issued by `POST /api/v1/auth/login`). It is read only after the
-        source account was found (see the order of the checks).
+        Customer access token issued by S1 login. This is distinct from the S3
+        Owner JWT. S1 validates that this customer owns the source account.
   parameters:
     CorrelationId:
       name: X-Correlation-ID
@@ -113,6 +166,52 @@ components:
       schema:
         type: string
   schemas:
+    S3OwnerTokenResponse:
+      type: object
+      additionalProperties: false
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token:
+          type: string
+          description: RS256-signed S1 Owner JWT for audience labbank-s3-pay.
+        token_type:
+          type: string
+          const: Bearer
+        expires_in:
+          type: integer
+          const: 300
+    JwkSet:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            $ref: '#/components/schemas/OwnerVerificationJwk'
+    OwnerVerificationJwk:
+      type: object
+      additionalProperties: false
+      required: [kty, use, alg, kid, n, e]
+      properties:
+        kty:
+          type: string
+          const: RSA
+        use:
+          type: string
+          const: sig
+        alg:
+          type: string
+          const: RS256
+        kid:
+          type: string
+          minLength: 1
+          maxLength: 128
+        n:
+          type: string
+          description: Base64url-encoded RSA modulus, minimum 2048 bits.
+        e:
+          type: string
+          description: Base64url-encoded RSA public exponent.
     TransferCheckRequest:
       type: object
       required: [source_sheba, destination_sheba]
@@ -142,11 +241,15 @@ components:
           enum: [IRR]
     SourceAccount:
       type: object
-      required: [account_id, active, limit]
+      required: [account_id, owner_id, active, limit]
       properties:
         account_id:
           type: string
           format: uuid
+        owner_id:
+          type: string
+          format: uuid
+          description: Stable owner UUID authenticated by the customer token and compared by S3 with the Owner JWT.
         active:
           type: boolean
           description: true if the account may send money.
