@@ -14,12 +14,14 @@ info:
     transaction_id identifies the original S3 transfer, evaluated_at is the
     operator decision time, and reasons contains the operator's final reason.
 
-    Authentication profile note: S4's provider OpenAPI specifies Bearer JWT but
-    does not define the S4-to-S3 JWT algorithm, audience, key distribution or
-    rotation. The current S3 implementation supports a fail-closed HS256 profile
-    (issuer labbank-s4-rsk, audience s3-payment-service, >=32-byte shared secret)
-    as a proposal only. S4 must explicitly confirm these values or provide an
-    alternative verifiable key/JWKS profile before production enablement.
+    Authentication profile: S4 issues a dedicated RS256 callback JWT. S4 owns
+    the RSA private key (>=2048 bits) and publishes only public signing keys at
+    GET /.well-known/jwks-s3-callback.json. S3 pins that URI and requires
+    iss=labbank-s4-rsk, aud=labbank-s3-pay-callback,
+    sub=s4-review-service, token_use=s4_review_callback, UUID jti, NumericDate
+    iat/exp, <=300-second lifetime and <=30-second clock skew. This callback
+    identity has its own key set and audience; it is not the S3 service-account
+    token used for outbound calls to S4 and is unrelated to S1 Owner JWTs.
 servers:
   - url: http://localhost:8083
     description: Local S3 development
@@ -115,7 +117,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '503':
-          description: Callback JWT profile is not configured, or the initial S4 result has not yet been committed locally; retry delivery.
+          description: S4 callback JWKS is unavailable/not configured, or the initial S4 result has not yet been committed locally; retry delivery.
           content:
             application/problem+json:
               schema:
@@ -126,7 +128,7 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: S4 service-to-service callback token; exact JWT profile requires explicit S4 confirmation.
+      description: Dedicated S4-RSK RS256 callback JWT with iss=labbank-s4-rsk, aud=labbank-s3-pay-callback, sub=s4-review-service and token_use=s4_review_callback. Public keys come only from the pinned S4 callback JWKS URI.
   schemas:
     Decision:
       type: string
