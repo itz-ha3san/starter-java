@@ -92,7 +92,8 @@ public class OutboxRepository {
 
     @Transactional
     public void markFailed(UUID id, String error) {
-        jdbc.update("""
+        String safeError = error == null ? "Unknown Kafka publishing error" : error;
+        int changed = jdbc.update("""
                 UPDATE outbox_messages
                    SET status = 'PENDING',
                        -- Full-jitter style exponential delay capped at five minutes.
@@ -103,6 +104,39 @@ public class OutboxRepository {
                        locked_until = NULL,
                        last_error = left(?, 2000)
                  WHERE id = ? AND status = 'PROCESSING'
-                """, error == null ? "Unknown Kafka publishing error" : error, id);
+                """, safeError, id);
+        if (changed != 1) {
+            return; // A stale/duplicate failure callback must not count twice.
+        }
+
+        // Tie failed Release delivery attempts back to the durable Saga step.
+        // This is intentionally a separate operational counter from the outbox
+        // delivery count: the step remains non-terminal until S2 confirms RELEASED.
+        List<Integer> sagaAttempts = jdbc.query("""
+                UPDATE saga_steps s
+                   SET attempts = s.attempts + 1,
+                       last_error = left(?, 2000)
+                  FROM outbox_messages o
+                 WHERE o.id = ?
+                   AND o.aggregate_id = s.transfer_id
+                   AND o.topic = 'lab.s3.s2.command.funds.release.v3'
+                   AND s.step = 's2-release'
+                RETURNING s.attempts
+                """, (rs, rowNum) -> rs.getInt("attempts"), safeError, id);
+        if (!sagaAttempts.isEmpty() && sagaAttempts.get(0) == 5) {
+            UUID transferId = jdbc.queryForObject(
+                    "SELECT aggregate_id FROM outbox_messages WHERE id = ?",
+                    UUID.class, id);
+            String payload = """
+                    {"reason":"S2_RELEASE_DELIVERY_RETRY_THRESHOLD_EXCEEDED",
+                     "attempts":5,
+                     "action":"OPERATOR_REVIEW_REQUIRED",
+                     "retry_policy":"CONTINUE_WITH_EXPONENTIAL_BACKOFF"}
+                    """;
+            jdbc.update("""
+                    INSERT INTO transfer_events (id, transfer_id, event_type, payload, occurred_at)
+                    VALUES (?, ?, 'COMPENSATION_STUCK', ?::jsonb, now())
+                    """, UUID.randomUUID(), transferId, payload);
+        }
     }
 }

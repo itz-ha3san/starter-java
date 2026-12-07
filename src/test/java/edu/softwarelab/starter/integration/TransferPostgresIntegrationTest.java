@@ -278,6 +278,82 @@ class TransferPostgresIntegrationTest {
     }
 
     @Test
+    void failedS2ReleaseRetriesAreTrackedAndEscalatedWithoutDroppingTheCommand() {
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        UUID transferId = UUID.randomUUID();
+        TransferRepository transfers = new TransferRepository(jdbc);
+        transfers.save(deadlineFixture(
+                transferId, "pg-compensation-retry-" + transferId,
+                TransferStatus.COMPENSATING, now, null, null, null));
+
+        TransactionTemplate tx = new TransactionTemplate(
+                context.getBean(PlatformTransactionManager.class));
+        edu.softwarelab.starter.domain.SagaStepRepository steps =
+                new edu.softwarelab.starter.domain.SagaStepRepository(jdbc);
+        tx.execute(status -> {
+            steps.ensureStep(transferId, "s2-release");
+            return null;
+        });
+
+        UUID messageId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO outbox_messages (
+                    id, aggregate_id, topic, message_key, payload, status, attempts, available_at
+                ) VALUES (?, ?, 'lab.s3.s2.command.funds.release.v3', ?, '{}'::jsonb,
+                          'PENDING', 0, now())
+                """, messageId, transferId, transferId.toString());
+
+        OutboxRepository outbox = new OutboxRepository(jdbc);
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            jdbc.update("""
+                    UPDATE outbox_messages
+                       SET status = 'PENDING', available_at = now(), locked_until = NULL
+                     WHERE id = ?
+                    """, messageId);
+            Integer claimed = tx.execute(status -> outbox.claimBatch(10).size());
+            assertEquals(Integer.valueOf(1), claimed, "the failed financial command must remain retryable");
+
+            tx.executeWithoutResult(status -> outbox.markFailed(messageId, "Kafka broker unavailable"));
+
+            assertEquals("PENDING", jdbc.queryForObject(
+                    "SELECT status FROM outbox_messages WHERE id = ?", String.class, messageId));
+            assertEquals(attempt, jdbc.queryForObject(
+                    "SELECT attempts FROM saga_steps WHERE transfer_id = ? AND step = 's2-release'",
+                    Integer.class, transferId));
+            assertEquals("Kafka broker unavailable", jdbc.queryForObject(
+                    "SELECT last_error FROM saga_steps WHERE transfer_id = ? AND step = 's2-release'",
+                    String.class, transferId));
+            assertEquals("COMPENSATING", jdbc.queryForObject(
+                    "SELECT status FROM transfers WHERE id = ?", String.class, transferId));
+        }
+
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM transfer_events
+                 WHERE transfer_id = ? AND event_type = 'COMPENSATION_STUCK'
+                """, Integer.class, transferId),
+                "crossing the fifth failed Release delivery must create one operator escalation event");
+        assertTrue(jdbc.queryForObject("""
+                SELECT payload->>'action' = 'OPERATOR_REVIEW_REQUIRED'
+                   AND payload->>'retry_policy' = 'CONTINUE_WITH_EXPONENTIAL_BACKOFF'
+                  FROM transfer_events
+                 WHERE transfer_id = ? AND event_type = 'COMPENSATION_STUCK'
+                """, Boolean.class, transferId));
+
+        // A stale duplicate failure callback is fenced by PROCESSING status and
+        // cannot inflate the saga retry count or emit a second escalation event.
+        tx.executeWithoutResult(status -> outbox.markFailed(messageId, "duplicate stale failure"));
+        assertEquals(5, jdbc.queryForObject(
+                "SELECT attempts FROM saga_steps WHERE transfer_id = ? AND step = 's2-release'",
+                Integer.class, transferId));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM transfer_events
+                 WHERE transfer_id = ? AND event_type = 'COMPENSATION_STUCK'
+                """, Integer.class, transferId));
+        assertEquals("PENDING", jdbc.queryForObject(
+                "SELECT status FROM outbox_messages WHERE id = ?", String.class, messageId));
+    }
+
+    @Test
     void riskTimeoutAndReviewExpiryAreAtomicAndNeverIssueFinancialCommands() {
         TransferRepository repository = new TransferRepository(jdbc);
         ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
