@@ -26,7 +26,7 @@ describe('TransferHistory', () => {
 
     await user.click(screen.getByRole('button', { name: 'اعمال فیلتر و دریافت تاریخچه' }))
 
-    expect(await screen.findByText('در حال جبران')).toBeInTheDocument()
+    expect(await screen.findByRole('cell', { name: 'در حال جبران' })).toBeInTheDocument()
     expect(screen.getByText('125,000 IRR')).toBeInTheDocument()
     expect(mock.get).toHaveBeenCalledWith('/transfers', expect.objectContaining({
       headers: { Authorization: 'Bearer customer-token' },
