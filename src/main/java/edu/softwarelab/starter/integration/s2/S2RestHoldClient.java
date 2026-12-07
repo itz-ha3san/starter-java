@@ -45,7 +45,7 @@ public class S2RestHoldClient {
         if (baseUrl == null || baseUrl.isBlank()
                 || connectTimeoutMs < 1 || readTimeoutMs < 1
                 || maxAttempts < 1 || maxAttempts > 3
-                || holdTtlSeconds < 1 || holdTtlSeconds > 86_400) {
+                || holdTtlSeconds < 1) {
             throw new IllegalArgumentException("S2 REST client configuration is outside safe bounds");
         }
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
