@@ -259,6 +259,12 @@ public class TransferRepository {
                           AND o.first_attempted_at IS NOT NULL
                           AND o.first_attempted_at <= ?
                    )
+                   AND NOT EXISTS (
+                       SELECT 1
+                         FROM transfer_events e
+                        WHERE e.transfer_id = t.id
+                          AND e.event_type = 'RISK_ASSESSMENT_TIMEOUT'
+                   )
                  ORDER BY t.created_at ASC, t.id ASC
                  LIMIT ?
                  FOR UPDATE OF t SKIP LOCKED
@@ -287,23 +293,6 @@ public class TransferRepository {
                  LIMIT ?
                  FOR UPDATE OF t SKIP LOCKED
                 """, TRANSFER_ROW_MAPPER, now, boundedLimit);
-    }
-
-    @Transactional
-    public boolean markRiskAssessmentTimedOut(UUID id, OffsetDateTime reviewDeadlineAt,
-                                              long expectedVersion) {
-        int rows = jdbc.update("""
-                UPDATE transfers
-                   SET status = 'RISK_MANUAL_REVIEW',
-                       review_reason = 'RISK_TIMEOUT',
-                       review_deadline_at = ?,
-                       failure_reason = NULL
-                 WHERE id = ?
-                   AND status = 'RISK_CHECKING'
-                   AND risk_decision_id IS NULL
-                   AND version = ?
-                """, reviewDeadlineAt, id, expectedVersion);
-        return rows > 0;
     }
 
     @Transactional

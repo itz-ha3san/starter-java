@@ -354,7 +354,7 @@ class TransferPostgresIntegrationTest {
     }
 
     @Test
-    void riskTimeoutAndReviewExpiryAreAtomicAndNeverIssueFinancialCommands() {
+    void s4TimeoutStaysUnknownWhileOnlyExplicitReviewCanExpireAndNoFinancialCommandIsIssued() {
         TransferRepository repository = new TransferRepository(jdbc);
         ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
@@ -377,7 +377,7 @@ class TransferPostgresIntegrationTest {
                 """, UUID.randomUUID(), timedOutId, UUID.randomUUID().toString(), requestTime);
 
         // A PENDING request not yet claimed by OutboxDispatcher has no first
-        // attempt timestamp and must not enter manual review from queue delay.
+        // attempt timestamp and must not be observed as a response timeout.
         UUID notDispatchedId = UUID.randomUUID();
         repository.save(deadlineFixture(
                 notDispatchedId, "pg-risk-not-dispatched", TransferStatus.RISK_CHECKING,
@@ -400,24 +400,23 @@ class TransferPostgresIntegrationTest {
         repository.save(expired);
 
         RiskAssessmentTimeoutService timeoutService =
-                new RiskAssessmentTimeoutService(repository, mapper, 10, 24, 50);
+                new RiskAssessmentTimeoutService(repository, mapper, 10, 50);
         TransactionTemplate tx = new TransactionTemplate(
                 context.getBean(PlatformTransactionManager.class));
         RiskAssessmentTimeoutService.SweepResult result =
                 tx.execute(status -> timeoutService.sweepAt(now));
 
         assertEquals(new RiskAssessmentTimeoutService.SweepResult(1, 1), result);
-        assertEquals("RISK_MANUAL_REVIEW", jdbc.queryForObject(
-                "SELECT status FROM transfers WHERE id = ?", String.class, timedOutId));
+        assertEquals("RISK_CHECKING", jdbc.queryForObject(
+                "SELECT status FROM transfers WHERE id = ?", String.class, timedOutId),
+                "a transport timeout is UNKNOWN; it must not create an S4 human-review case");
         assertEquals("RISK_CHECKING", jdbc.queryForObject(
                 "SELECT status FROM transfers WHERE id = ?", String.class, notDispatchedId),
                 "a queued but not-yet-dispatched S4 request must not time out");
-        assertEquals("RISK_TIMEOUT", jdbc.queryForObject(
+        assertNull(jdbc.queryForObject(
                 "SELECT review_reason FROM transfers WHERE id = ?", String.class, timedOutId));
-        OffsetDateTime timeoutDeadline = jdbc.queryForObject(
-                "SELECT review_deadline_at FROM transfers WHERE id = ?",
-                OffsetDateTime.class, timedOutId);
-        assertTrue(timeoutDeadline.isAfter(now.plusHours(23)));
+        assertNull(jdbc.queryForObject(
+                "SELECT review_deadline_at FROM transfers WHERE id = ?", OffsetDateTime.class, timedOutId));
 
         assertEquals("FAILED", jdbc.queryForObject(
                 "SELECT status FROM transfers WHERE id = ?", String.class, expiredId));
@@ -427,10 +426,28 @@ class TransferPostgresIntegrationTest {
                 SELECT COUNT(*) FROM transfer_events
                  WHERE transfer_id = ? AND event_type = 'RISK_ASSESSMENT_TIMEOUT'
                 """, Integer.class, timedOutId));
+        assertTrue(jdbc.queryForObject("""
+                SELECT payload->>'next_status' = 'RISK_CHECKING'
+                   AND payload->>'review_created' = 'false'
+                   AND payload->>'recovery_action' = 'RETRY_OUTBOX_WITH_SAME_IDEMPOTENCY_KEY'
+                   AND payload->>'financial_action' = 'NONE'
+                  FROM transfer_events
+                 WHERE transfer_id = ? AND event_type = 'RISK_ASSESSMENT_TIMEOUT'
+                """, Boolean.class, timedOutId));
         assertEquals(1, jdbc.queryForObject("""
                 SELECT COUNT(*) FROM transfer_events
                  WHERE transfer_id = ? AND event_type = 'RISK_REVIEW_EXPIRED'
                 """, Integer.class, expiredId));
+
+        // The persisted observation makes later scheduler sweeps idempotent.
+        RiskAssessmentTimeoutService.SweepResult secondSweep =
+                tx.execute(status -> timeoutService.sweepAt(now.plusSeconds(5)));
+        assertEquals(new RiskAssessmentTimeoutService.SweepResult(0, 0), secondSweep);
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM transfer_events
+                 WHERE transfer_id = ? AND event_type = 'RISK_ASSESSMENT_TIMEOUT'
+                """, Integer.class, timedOutId));
+
         assertEquals(0, count("saga_steps"),
                 "timeouts and review expiry must not create financial Saga steps");
         assertEquals(2, jdbc.queryForObject("""
@@ -444,8 +461,8 @@ class TransferPostgresIntegrationTest {
                 """, Integer.class),
                 "timeouts and review expiry must not enqueue financial commands");
 
-        // A late automated S4 answer cannot revive a transfer already moved to
-        // manual review by the timeout sweep.
+        // A delayed but valid S4 answer remains applicable because the timeout
+        // observer did not turn the transfer into a fake manual-review state.
         S4RiskAssessmentService riskService = new S4RiskAssessmentService(repository, mapper, 24L);
         UUID lateDecisionId = UUID.randomUUID();
         tx.execute(status -> {
@@ -453,9 +470,9 @@ class TransferPostgresIntegrationTest {
                     lateDecisionId, timedOutId, "APPROVE", now.minusSeconds(1), List.of()));
             return null;
         });
-        assertEquals("RISK_MANUAL_REVIEW", jdbc.queryForObject(
+        assertEquals("RISK_APPROVED", jdbc.queryForObject(
                 "SELECT status FROM transfers WHERE id = ?", String.class, timedOutId));
-        assertNull(jdbc.queryForObject(
+        assertEquals(lateDecisionId, jdbc.queryForObject(
                 "SELECT risk_decision_id FROM transfers WHERE id = ?", UUID.class, timedOutId));
     }
 

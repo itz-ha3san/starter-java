@@ -13,17 +13,20 @@ import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferEvent;
 import edu.softwarelab.starter.domain.TransferEventType;
 import edu.softwarelab.starter.domain.TransferRepository;
+import edu.softwarelab.starter.domain.TransferStatus;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Moves unanswered S4 risk checks to manual review and expires reviews whose
- * S3-owned deadline has passed. Each sweep claims rows with SKIP LOCKED and
- * commits the state change and audit event in the same PostgreSQL transaction.
+ * Observes unanswered S4 risk checks without treating them as actual manual
+ * reviews, and expires only reviews created by an explicit S4 REVIEW result.
+ * Each sweep claims rows with SKIP LOCKED and commits the audit event together
+ * in the same PostgreSQL transaction.
  *
- * <p>This service deliberately has no Outbox/Saga dependency: a timeout is
- * never interpreted as approval or rejection and never issues a financial
+ * <p>A timeout observation does not mutate transfer state or fabricate an S4
+ * review decision. The durable HTTP outbox remains responsible for retrying the
+ * same S4 request/idempotency key. This service never issues a financial
  * Hold, Execute, Release, Capture or Reverse command.
  */
 @Service
@@ -32,14 +35,12 @@ public class RiskAssessmentTimeoutService {
     private final TransferRepository transferRepository;
     private final ObjectMapper objectMapper;
     private final long riskTimeoutSeconds;
-    private final long reviewTimeoutHours;
     private final int batchSize;
 
     public RiskAssessmentTimeoutService(
             TransferRepository transferRepository,
             ObjectMapper objectMapper,
             @Value("${s3.risk-assessment.timeout-seconds:10}") long riskTimeoutSeconds,
-            @Value("${s3.review.timeout-hours:24}") long reviewTimeoutHours,
             @Value("${s3.review.timeout-batch-size:50}") int batchSize) {
         this.transferRepository = transferRepository;
         this.objectMapper = objectMapper;
@@ -47,14 +48,10 @@ public class RiskAssessmentTimeoutService {
             throw new IllegalArgumentException(
                     "s3.risk-assessment.timeout-seconds must be between 1 and 86400");
         }
-        if (reviewTimeoutHours < 1 || reviewTimeoutHours > 24 * 30) {
-            throw new IllegalArgumentException("s3.review.timeout-hours must be between 1 and 720");
-        }
         if (batchSize < 1 || batchSize > 200) {
             throw new IllegalArgumentException("s3.review.timeout-batch-size must be between 1 and 200");
         }
         this.riskTimeoutSeconds = riskTimeoutSeconds;
-        this.reviewTimeoutHours = reviewTimeoutHours;
         this.batchSize = batchSize;
     }
 
@@ -65,8 +62,8 @@ public class RiskAssessmentTimeoutService {
 
     /**
      * Public clock-controlled entry point for deterministic tests.
-     * The caller's transaction holds every SKIP LOCKED row until both the
-     * state update and its append-only audit event have committed.
+     * The caller's transaction holds each SKIP LOCKED row until its timeout
+     * observation or expiry state change and append-only audit event commit.
      */
     @Transactional
     public SweepResult sweepAt(OffsetDateTime now) {
@@ -76,17 +73,19 @@ public class RiskAssessmentTimeoutService {
                 now.minusSeconds(riskTimeoutSeconds), batchSize);
         int timedOutCount = 0;
         for (Transfer transfer : timedOut) {
-            OffsetDateTime reviewDeadline = now.plusHours(reviewTimeoutHours);
-            if (transferRepository.markRiskAssessmentTimedOut(
-                    transfer.id(), reviewDeadline, transfer.version())) {
-                recordEvent(transfer.id(), TransferEventType.RISK_ASSESSMENT_TIMEOUT, Map.of(
-                        "reason_code", "RISK_TIMEOUT",
-                        "timed_out_at", now,
-                        "review_deadline_at", reviewDeadline,
-                        "next_status", "RISK_MANUAL_REVIEW",
-                        "financial_action", "NONE"), now);
-                timedOutCount++;
-            }
+            // A missing S4 response is UNKNOWN, not a human-review decision.
+            // S4 only creates a review queue item for an explicit REVIEW result.
+            // Keep the transfer in RISK_CHECKING so the durable HTTP outbox can
+            // retry the same request/idempotency key and a late, valid S4 result
+            // can still be applied by S4RiskAssessmentService.
+            recordEvent(transfer.id(), TransferEventType.RISK_ASSESSMENT_TIMEOUT, Map.of(
+                    "reason_code", "S4_ASSESSMENT_TIMEOUT_NO_RESPONSE",
+                    "observed_at", now,
+                    "next_status", TransferStatus.RISK_CHECKING.name(),
+                    "review_created", false,
+                    "recovery_action", "RETRY_OUTBOX_WITH_SAME_IDEMPOTENCY_KEY",
+                    "financial_action", "NONE"), now);
+            timedOutCount++;
         }
 
         List<Transfer> expired = transferRepository.lockExpiredManualReviews(now, batchSize);
