@@ -39,6 +39,7 @@ public class S1JwksClient implements OwnerSigningKeyProvider {
     private final Clock clock;
     private final Object refreshLock = new Object();
     private volatile CachedJwks cached;
+    private Instant lastUnknownKidRefresh = Instant.MIN;
 
     @Autowired
     public S1JwksClient(RestClient.Builder builder,
@@ -76,13 +77,26 @@ public class S1JwksClient implements OwnerSigningKeyProvider {
     public PublicKey findSigningKey(String kid) {
         if (kid == null || kid.isBlank()) return null;
 
+        CachedJwks beforeLookup = cached;
+        boolean cacheWasFresh = isFresh(beforeLookup);
         Map<String, PublicKey> keys = load(false);
         PublicKey key = keys.get(kid);
         if (key != null) return key;
 
-        // A newly rotated key may not be in the current cache. Refresh once,
-        // then reject the token if S1 still does not publish this kid.
-        return load(true).get(kid);
+        // If load(false) just fetched a stale/empty cache, that network read
+        // already checked the current key set. Otherwise force one refresh for
+        // a potential S1 key rotation. Throttle unknown-kid refreshes globally
+        // to prevent attacker-controlled random kids from hammering S1.
+        if (!cacheWasFresh) return null;
+        synchronized (refreshLock) {
+            Instant now = Instant.now(clock);
+            if (now.isBefore(lastUnknownKidRefresh.plusSeconds(5))) {
+                CachedJwks current = cached;
+                return current == null ? null : current.keys().get(kid);
+            }
+            lastUnknownKidRefresh = now;
+            return load(true).get(kid);
+        }
     }
 
     private Map<String, PublicKey> load(boolean forceRefresh) {
