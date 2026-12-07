@@ -107,18 +107,26 @@ public class S1JwksClient implements OwnerSigningKeyProvider {
             snapshot = cached;
             if (!forceRefresh && isFresh(snapshot)) return snapshot.keys();
 
+            boolean https = jwksUri != null && "https".equalsIgnoreCase(jwksUri.getScheme());
+            boolean localHttp = jwksUri != null
+                    && "http".equalsIgnoreCase(jwksUri.getScheme())
+                    && ("localhost".equalsIgnoreCase(jwksUri.getHost())
+                        || "127.0.0.1".equals(jwksUri.getHost())
+                        || "host.docker.internal".equalsIgnoreCase(jwksUri.getHost()));
             if (jwksUri == null || jwksUri.getHost() == null
                     || jwksUri.getUserInfo() != null || jwksUri.getFragment() != null
-                    || jwksUri.getQuery() != null
-                    || !("http".equalsIgnoreCase(jwksUri.getScheme())
-                    || "https".equalsIgnoreCase(jwksUri.getScheme()))) {
+                    || jwksUri.getQuery() != null || (!https && !localHttp)) {
                 throw new JwksConfigurationException();
             }
             try {
-                JsonNode document = restClient.get().uri(jwksUri).retrieve().body(JsonNode.class);
+                byte[] payload = restClient.get().uri(jwksUri).retrieve().body(byte[].class);
+                if (payload == null || payload.length == 0
+                        || payload.length > MAX_JWKS_DOCUMENT_CHARS) {
+                    throw new JwksUnavailableException();
+                }
+                JsonNode document = objectMapper.readTree(payload);
                 if (document == null || !document.isObject()
-                        || !document.path("keys").isArray()
-                        || document.toString().length() > MAX_JWKS_DOCUMENT_CHARS) {
+                        || !document.path("keys").isArray()) {
                     throw new JwksUnavailableException();
                 }
                 Map<String, PublicKey> keys = parseKeys(document.path("keys"));
