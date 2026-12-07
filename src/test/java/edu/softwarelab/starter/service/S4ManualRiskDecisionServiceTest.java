@@ -275,7 +275,7 @@ class S4ManualRiskDecisionServiceTest {
                 original.destIban(), original.sourceAccountId(), original.destAccountId(),
                 original.amount(), original.currency(), original.status(), original.isInternal(),
                 original.description(), original.idempotencyKey(), original.correlationId(),
-                original.riskDecision(), original.riskScore(), original.externalReference(),
+                original.requestHash(), original.riskDecision(), original.riskScore(), original.externalReference(),
                 original.createdAt(), original.updatedAt(), original.version(), ownerId,
                 original.riskDecisionId(), original.reviewReason(), original.reviewDeadlineAt(),
                 original.failureReason());
@@ -286,7 +286,7 @@ class S4ManualRiskDecisionServiceTest {
                 original.destIban(), original.sourceAccountId(), original.destAccountId(),
                 original.amount(), original.currency(), original.status(), original.isInternal(),
                 original.description(), original.idempotencyKey(), original.correlationId(),
-                original.riskDecision(), original.riskScore(), original.externalReference(),
+                original.requestHash(), original.riskDecision(), original.riskScore(), original.externalReference(),
                 original.createdAt(), original.updatedAt(), version, original.ownerId(),
                 original.riskDecisionId(), original.reviewReason(), original.reviewDeadlineAt(),
                 original.failureReason());
