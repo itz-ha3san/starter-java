@@ -116,7 +116,7 @@ class S1JwksClientTest {
         String signingOnly = jwk(KID + "-sign-only", keyPair);
         signingOnly = signingOnly.substring(0, signingOnly.length() - 1)
                 + ",\"key_ops\":[\"sign\"]}";
-        stubJwksBody("{\\"keys\\":[" + valid + "," + signingOnly + "]}");
+        stubJwksBody("{\"keys\":[" + valid + "," + signingOnly + "]}");
 
         assertEquals(keyPair.getPublic(), client.findSigningKey(KID));
         assertNull(client.findSigningKey(KID + "-sign-only"));
