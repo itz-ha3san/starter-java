@@ -17,6 +17,7 @@ class S1TransferAccountCheckServiceTest {
     private static final String TOKEN = "s1-customer-access-token";
     private static final String CORRELATION_ID = "f18c2e22-80c8-4e1f-bc73-1ccfc21d1c9f";
     private static final String SOURCE_ID = "0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11";
+    private static final UUID OWNER_ID = UUID.fromString("0192f5a0-5555-7aaa-8bbb-0123456789ab");
     private static final String DESTINATION_ID = "0192a7e5-1c2d-7a90-8b33-4d6e9f0a1b22";
 
     private WireMockServer s1Stub;
@@ -46,6 +47,37 @@ class S1TransferAccountCheckServiceTest {
         assertEquals(50_000_000L, checked.sourceTransferLimit());
         assertEquals("IRR", checked.currency());
         verifyExpectedRequest();
+    }
+
+    @Test
+    void acceptsTransferOnlyWhenS1SourceOwnerMatchesVerifiedOwnerJwt() {
+        stubS1(200, destinationFoundResponseWithOwner(OWNER_ID));
+
+        var checked = service.check(
+                SOURCE_SHEBA, DESTINATION_SHEBA, TOKEN, 25_000_000L, CORRELATION_ID, OWNER_ID);
+
+        assertEquals(UUID.fromString(SOURCE_ID), checked.sourceAccountId());
+        verifyExpectedRequest();
+    }
+
+    @Test
+    void rejectsCustomerCredentialBoundToAnotherOwnerBeforeTransferCreation() {
+        UUID otherOwner = UUID.fromString("0192f5a0-9999-7aaa-8bbb-0123456789ab");
+        stubS1(200, destinationFoundResponseWithOwner(otherOwner));
+
+        assertThrows(S1TransferAccountCheckService.OwnerIdentityMismatchException.class,
+                () -> service.check(
+                        SOURCE_SHEBA, DESTINATION_SHEBA, TOKEN, 1_000L, CORRELATION_ID, OWNER_ID));
+        verifyExpectedRequest();
+    }
+
+    @Test
+    void failsClosedWhenAuthenticatedS1ResponseOmitsSourceOwnerIdentity() {
+        stubS1(200, destinationFoundResponse());
+
+        assertThrows(S1AccountClient.S1UnavailableException.class,
+                () -> service.check(
+                        SOURCE_SHEBA, DESTINATION_SHEBA, TOKEN, 1_000L, CORRELATION_ID, OWNER_ID));
     }
 
     @Test
@@ -240,6 +272,24 @@ class S1TransferAccountCheckServiceTest {
     // These payloads intentionally mirror the named 200 examples in openapi/S1.yaml.
     private static String destinationFoundResponse() {
         return destinationFoundResponse(true, true);
+    }
+
+    private static String destinationFoundResponseWithOwner(UUID ownerId) {
+        return """
+                {
+                  "source": {
+                    "account_id": "%s",
+                    "owner_id": "%s",
+                    "active": true,
+                    "limit": {"amount": 50000000, "currency": "IRR"}
+                  },
+                  "destination": {
+                    "found": true,
+                    "account_id": "%s",
+                    "active": true
+                  }
+                }
+                """.formatted(SOURCE_ID, ownerId, DESTINATION_ID);
     }
 
     private static String destinationFoundResponse(boolean sourceActive, boolean destinationActive) {
