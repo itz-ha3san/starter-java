@@ -46,8 +46,10 @@ public class S4ManualRiskDecisionService {
     public Outcome receive(UUID transactionId, UUID deliveryId,
                            S4ManualRiskDecisionRequest request,
                            String correlationId) {
-        if (request == null || !transactionId.equals(request.transactionId())) {
-            throw new IllegalArgumentException("Callback transaction_id must match the transfer path");
+        if (transactionId == null || request == null || request.transactionId() == null
+                || request.decisionId() == null || request.evaluatedAt() == null
+                || !transactionId.equals(request.transactionId())) {
+            throw new IllegalArgumentException("Callback transaction_id and decision fields must match the transfer path");
         }
         // Acquire a transaction-scoped lock before checking the idempotency
         // record, so concurrent duplicate deliveries cannot race to INSERT.
@@ -115,8 +117,16 @@ public class S4ManualRiskDecisionService {
 
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         OffsetDateTime deadline = transfer.reviewDeadlineAt();
-        boolean late = deadline != null
-                && (now.isAfter(deadline) || request.evaluatedAt().isAfter(deadline));
+        if (deadline == null) {
+            // A review without its S3-owned deadline is corrupt/incomplete state.
+            // Never fail open by accepting an operator decision without a bounded review window.
+            transferRepository.saveReviewDecision(record(
+                    transactionId, deliveryId, request, payloadHash, "CONFLICT"));
+            appendEvent(transfer, TransferEventType.RISK_REVIEW_DECISION_CONFLICT,
+                    eventPayload(deliveryId, request, "REVIEW_DEADLINE_MISSING", correlationId));
+            return Outcome.CONFLICT;
+        }
+        boolean late = now.isAfter(deadline) || request.evaluatedAt().isAfter(deadline);
         if (late) {
             transferRepository.saveReviewDecision(record(
                     transactionId, deliveryId, request, payloadHash, "LATE"));
