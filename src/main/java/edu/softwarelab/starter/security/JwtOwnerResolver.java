@@ -76,7 +76,7 @@ public class JwtOwnerResolver implements OwnerResolver {
             JsonNode header = readSegment(parts[0]);
             if (header == null || !header.isObject()
                     || !"RS256".equals(header.path("alg").asText())
-                    || (header.has("typ") && !"JWT".equalsIgnoreCase(header.path("typ").asText()))
+                    || !"JWT".equalsIgnoreCase(header.path("typ").asText())
                     || header.has("crit") || header.has("jku")
                     || header.has("x5u") || header.has("jwk")) {
                 throw new AuthenticationException();
@@ -145,10 +145,9 @@ public class JwtOwnerResolver implements OwnerResolver {
 
     private boolean hasAudience(JsonNode aud) {
         if (aud.isTextual()) return audience.equals(aud.asText());
-        if (aud.isArray()) {
-            for (JsonNode value : aud) {
-                if (value.isTextual() && audience.equals(value.asText())) return true;
-            }
+        if (aud.isArray() && aud.size() == 1) {
+            JsonNode value = aud.get(0);
+            return value.isTextual() && audience.equals(value.asText());
         }
         return false;
     }
