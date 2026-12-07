@@ -14,43 +14,37 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-import org.springframework.beans.factory.annotation.Autowired;
 
-/** Strict HS256 verifier for the S1-issued JWT used by S3 owner-scoped APIs. */
+/** Strict verifier for the S1-issued HS256 owner JWT used by S3 owner-scoped APIs. */
 @Component
 public class JwtOwnerResolver implements OwnerResolver {
     private static final int MAX_TOKEN_LENGTH = 8192;
     private static final int MIN_SECRET_BYTES = 32;
     private static final int SIGNATURE_BYTES = 32;
+    private static final String OWNER_CLAIM = "owner_id";
 
     private final ObjectMapper objectMapper;
     private final boolean enabled;
     private final String secret;
-    private final String ownerClaim;
     private final Clock clock;
 
-    @Autowired
     public JwtOwnerResolver(ObjectMapper objectMapper,
                             @Value("${s3.auth.enabled:false}") boolean enabled,
-                            @Value("${s3.auth.jwt-secret:}") String secret,
-                            @Value("${s3.auth.owner-claim:}") String ownerClaim) {
-        this(objectMapper, enabled, secret, ownerClaim, Clock.systemUTC());
+                            @Value("${s3.auth.jwt-secret:}") String secret) {
+        this(objectMapper, enabled, secret, Clock.systemUTC());
     }
 
-    JwtOwnerResolver(ObjectMapper objectMapper, boolean enabled, String secret,
-                     String ownerClaim, Clock clock) {
+    JwtOwnerResolver(ObjectMapper objectMapper, boolean enabled, String secret, Clock clock) {
         this.objectMapper = objectMapper;
         this.enabled = enabled;
         this.secret = secret == null ? "" : secret;
-        this.ownerClaim = ownerClaim == null ? "" : ownerClaim;
         this.clock = clock;
     }
 
     @Override public boolean isEnabled() { return enabled; }
 
     public boolean isConfigured() {
-        return secret.getBytes(StandardCharsets.UTF_8).length >= MIN_SECRET_BYTES
-                && !ownerClaim.isBlank();
+        return secret.getBytes(StandardCharsets.UTF_8).length >= MIN_SECRET_BYTES;
     }
 
     /**
@@ -89,7 +83,8 @@ public class JwtOwnerResolver implements OwnerResolver {
                 throw new AuthenticationException();
             }
 
-            JsonNode owner = claims.path(ownerClaim);
+            // The S1 contract requires this exact claim name; it is not configurable.
+            JsonNode owner = claims.path(OWNER_CLAIM);
             if (!owner.isTextual() || owner.asText().isBlank()) throw new AuthenticationException();
             String rawId = owner.asText();
             UUID ownerId;
@@ -129,7 +124,7 @@ public class JwtOwnerResolver implements OwnerResolver {
         if (!node.isIntegralNumber() || !node.canConvertToLong()) return false;
         long timestamp = node.asLong();
         long now = Instant.now(clock).getEpochSecond();
-        return expiry == (timestamp > now);
+        return expiry ? timestamp > now : timestamp <= now;
     }
 
     private byte[] hmac(String signingInput) throws Exception {
