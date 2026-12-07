@@ -18,12 +18,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Moves unanswered S4 risk checks to manual review and expires reviews whose
- * S3-owned deadline has passed. Each sweep claims rows with SKIP LOCKED and
- * commits the state change and audit event in the same PostgreSQL transaction.
+ * Observes unanswered S4 risk checks without treating them as actual manual
+ * reviews, and expires only reviews created by an explicit S4 REVIEW result.
+ * Each sweep claims rows with SKIP LOCKED and commits the audit event together
+ * in the same PostgreSQL transaction.
  *
- * <p>This service deliberately has no Outbox/Saga dependency: a timeout is
- * never interpreted as approval or rejection and never issues a financial
+ * <p>A timeout observation does not mutate transfer state or fabricate an S4
+ * review decision. The durable HTTP outbox remains responsible for retrying the
+ * same S4 request/idempotency key. This service never issues a financial
  * Hold, Execute, Release, Capture or Reverse command.
  */
 @Service
@@ -76,17 +78,19 @@ public class RiskAssessmentTimeoutService {
                 now.minusSeconds(riskTimeoutSeconds), batchSize);
         int timedOutCount = 0;
         for (Transfer transfer : timedOut) {
-            OffsetDateTime reviewDeadline = now.plusHours(reviewTimeoutHours);
-            if (transferRepository.markRiskAssessmentTimedOut(
-                    transfer.id(), reviewDeadline, transfer.version())) {
-                recordEvent(transfer.id(), TransferEventType.RISK_ASSESSMENT_TIMEOUT, Map.of(
-                        "reason_code", "RISK_TIMEOUT",
-                        "timed_out_at", now,
-                        "review_deadline_at", reviewDeadline,
-                        "next_status", "RISK_MANUAL_REVIEW",
-                        "financial_action", "NONE"), now);
-                timedOutCount++;
-            }
+            // A missing S4 response is UNKNOWN, not a human-review decision.
+            // S4 only creates a review queue item for an explicit REVIEW result.
+            // Keep the transfer in RISK_CHECKING so the durable HTTP outbox can
+            // retry the same request/idempotency key and a late, valid S4 result
+            // can still be applied by S4RiskAssessmentService.
+            recordEvent(transfer.id(), TransferEventType.RISK_ASSESSMENT_TIMEOUT, Map.of(
+                    "reason_code", "S4_ASSESSMENT_TIMEOUT_NO_RESPONSE",
+                    "observed_at", now,
+                    "next_status", TransferStatus.RISK_CHECKING.name(),
+                    "review_created", false,
+                    "recovery_action", "RETRY_OUTBOX_WITH_SAME_IDEMPOTENCY_KEY",
+                    "financial_action", "NONE"), now);
+            timedOutCount++;
         }
 
         List<Transfer> expired = transferRepository.lockExpiredManualReviews(now, batchSize);
