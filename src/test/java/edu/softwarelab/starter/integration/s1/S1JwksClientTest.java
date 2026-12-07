@@ -113,8 +113,9 @@ class S1JwksClientTest {
     @Test
     void ignoresKeysWhoseKeyOperationsDoNotPermitVerification() throws Exception {
         String valid = jwk(KID, keyPair);
-        String signingOnly = jwk(KID + "-sign-only", keyPair)
-                .replace("\\"kid\\":\\""+KID+"-sign-only\\"", "\\"kid\\":\\""+KID+"-sign-only\\",\\"key_ops\\":[\\"sign\\"]");
+        String signingOnly = jwk(KID + "-sign-only", keyPair);
+        signingOnly = signingOnly.substring(0, signingOnly.length() - 1)
+                + ",\"key_ops\":[\"sign\"]}";
         stubJwksBody("{\\"keys\\":[" + valid + "," + signingOnly + "]}");
 
         assertEquals(keyPair.getPublic(), client.findSigningKey(KID));
