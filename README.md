@@ -84,12 +84,19 @@ curl http://localhost:8083/health
 # آمادگی (DB + Kafka)
 curl http://localhost:8083/ready
 
-# ساخت یک انتقال داخلی
+# ابتدا با Customer Access Token از S1 یک Owner JWT کوتاه‌عمر بگیرید.
+# S1_CUSTOMER_TOKEN باید از login واقعی S1 آمده باشد.
+export S1_OWNER_JWT="$(curl -fsS -X POST http://localhost:8081/api/v1/auth/s3-owner-token \
+  -H "Authorization: Bearer $S1_CUSTOMER_TOKEN" | jq -r '.access_token')"
+
+# ساخت انتقال: Authorization برای S3 Owner JWT است؛ هدر X-S1-Customer-Token خام است.
 curl -X POST http://localhost:8083/api/v1/transfers \
+  -H "Authorization: Bearer $S1_OWNER_JWT" \
+  -H "X-S1-Customer-Token: $S1_CUSTOMER_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: my-key-001" \
   -H "X-Correlation-ID: $(uuidgen)" \
-  -d '{"source_account_number":"001200456789","dest_account_number":"001200987654","amount":2500000,"currency":"IRR"}'
+  -d '{"source_account_number":"001200456789","dest_account_number":"001200987654","source_sheba":"IR120990000000000000000001","destination_sheba":"IR330990000000000000000002","amount":2500000,"currency":"IRR"}'
 
 # Swagger UI
 open http://localhost:8088
