@@ -44,7 +44,7 @@ class S1JwksClientTest {
 
     @Test
     void loadsTrustedRs256RsaKeyAndCachesIt() throws Exception {
-        stubJwks(jwk(KID, keyPair));
+        stubSingleJwk(jwk(KID, keyPair));
 
         var first = client.findSigningKey(KID);
         var second = client.findSigningKey(KID);
@@ -57,7 +57,7 @@ class S1JwksClientTest {
 
     @Test
     void refreshesExactlyOnceWhenKidIsUnknownInFreshCache() throws Exception {
-        stubJwks(jwk(KID, keyPair));
+        stubSingleJwk(jwk(KID, keyPair));
 
         assertNotNull(client.findSigningKey(KID)); // prime the cache
         assertNull(client.findSigningKey("not-published"));
@@ -68,14 +68,14 @@ class S1JwksClientTest {
 
     @Test
     void discoversNewRotationKeyWithOneForcedRefreshAndKeepsOldKeyUsable() throws Exception {
-        stubJwks(jwk(KID, keyPair));
+        stubSingleJwk(jwk(KID, keyPair));
         assertEquals(keyPair.getPublic(), client.findSigningKey(KID));
 
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(2048);
         KeyPair rotated = generator.generateKeyPair();
         s1.resetAll();
-        stubJwks("{\"keys\":[" + jwk(KID, keyPair) + ","
+        stubJwksBody("{\"keys\":[" + jwk(KID, keyPair) + ","
                 + jwk("s1-rsa-2026-02", rotated) + "]}");
 
         assertEquals(rotated.getPublic(), client.findSigningKey("s1-rsa-2026-02"));
@@ -93,14 +93,14 @@ class S1JwksClientTest {
                   {"kty":"RSA","use":"sig","alg":"PS256","kid":"ps-key","n":"AQ","e":"AQ"}
                 ]}
                 """.formatted(valid);
-        stubJwks(body);
+        stubJwksBody(body);
 
         assertNull(client.findSigningKey("enc-key"));
     }
 
     @Test
     void failsClosedForMalformedOrWeakRsaKey() {
-        stubJwks("""
+        stubJwksBody("""
                 {"keys":[
                   {"kty":"RSA","use":"sig","alg":"RS256","kid":"weak","n":"AQ","e":"Aw"}
                 ]}
@@ -114,7 +114,7 @@ class S1JwksClientTest {
     void rejectsDuplicateKeyIdsInProviderDocument() throws Exception {
         String one = jwk(KID, keyPair);
         String body = "{\"keys\":[" + one + "," + one + "]}";
-        stubJwks(body);
+        stubJwksBody(body);
 
         assertThrows(S1JwksClient.JwksUnavailableException.class,
                 () -> client.findSigningKey(KID));
@@ -137,11 +137,11 @@ class S1JwksClientTest {
                 () -> client.findSigningKey(KID));
     }
 
-    private void stubJwks(String key) {
-        stubJwks("{\"keys\":[" + key + "]}");
+    private void stubSingleJwk(String key) {
+        stubJwksBody("{\"keys\":[" + key + "]}");
     }
 
-    private void stubJwks(String body) {
+    private void stubJwksBody(String body) {
         s1.stubFor(get(urlEqualTo("/.well-known/jwks.json"))
                 .willReturn(aResponse().withStatus(200)
                         .withHeader("Content-Type", "application/json")
