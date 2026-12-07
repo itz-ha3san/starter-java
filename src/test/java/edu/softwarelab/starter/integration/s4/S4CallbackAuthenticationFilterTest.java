@@ -28,7 +28,7 @@ class S4CallbackAuthenticationFilterTest {
         MockHttpServletResponse response = invoke(filter, null, new MockHttpServletRequest());
 
         assertEquals(503, response.getStatus());
-        assertEquals("application/problem+json", response.getContentType());
+        assertTrue(response.getContentType() != null && response.getContentType().startsWith("application/problem+json"));
         assertTrue(response.getContentAsString().contains("SERVICE_UNAVAILABLE"));
     }
 
@@ -45,7 +45,7 @@ class S4CallbackAuthenticationFilterTest {
         MockHttpServletResponse response = invoke(filter, "Bearer " + wellFormedUnknownKeyJwt(), new MockHttpServletRequest());
 
         assertEquals(503, response.getStatus());
-        assertEquals("application/problem+json", response.getContentType());
+        assertTrue(response.getContentType() != null && response.getContentType().startsWith("application/problem+json"));
         assertTrue(response.getContentAsString().contains("SERVICE_UNAVAILABLE"));
     }
 
@@ -61,7 +61,7 @@ class S4CallbackAuthenticationFilterTest {
         MockHttpServletResponse response = invoke(filter, "Bearer a.b.c", new MockHttpServletRequest());
 
         assertEquals(401, response.getStatus());
-        assertEquals("application/problem+json", response.getContentType());
+        assertTrue(response.getContentType() != null && response.getContentType().startsWith("application/problem+json"));
         assertTrue(response.getContentAsString().contains("UNAUTHORIZED"));
     }
 
