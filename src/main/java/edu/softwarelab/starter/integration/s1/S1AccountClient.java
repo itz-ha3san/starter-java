@@ -127,7 +127,7 @@ public class S1AccountClient {
     }
 
     public record Money(long amount, String currency) { }
-    public record SourceAccount(UUID account_id, boolean active, Money limit) { }
+    public record SourceAccount(UUID account_id, UUID owner_id, boolean active, Money limit) { }
     public record DestinationAccount(boolean found, UUID account_id, Boolean active) { }
     public record TransferCheckResponse(SourceAccount source, DestinationAccount destination) { }
 
