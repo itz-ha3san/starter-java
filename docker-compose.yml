@@ -99,7 +99,6 @@ services:
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       S3_AUTH_ENABLED: ${S3_AUTH_ENABLED:-false}
       S3_JWT_SECRET: ${S3_JWT_SECRET:-}
-      S3_OWNER_CLAIM: ${S3_OWNER_CLAIM:-owner_id}
       S4_RSK_BASE_URL: ${S4_RSK_BASE_URL:-http://host.docker.internal:8084}
       S4_RSK_USERNAME: ${S4_RSK_USERNAME:-}
       S4_RSK_PASSWORD: ${S4_RSK_PASSWORD:-}
