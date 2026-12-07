@@ -8,7 +8,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import edu.softwarelab.starter.integration.OutboundHttpRetry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -43,18 +42,6 @@ public class S2RestHoldClient {
             @Value("${s2.rest.read-timeout-ms:2000}") int readTimeoutMs,
             @Value("${s2.rest.max-attempts:3}") int maxAttempts,
             @Value("${s2.rest.hold-ttl-seconds:900}") long holdTtlSeconds) {
-        this(builder, baseUrl, connectTimeoutMs, readTimeoutMs, maxAttempts, holdTtlSeconds);
-    }
-
-    public S2RestHoldClient(String baseUrl, int connectTimeoutMs, int readTimeoutMs,
-                            int maxAttempts, long holdTtlSeconds) {
-        this(RestClient.builder(), baseUrl, connectTimeoutMs, readTimeoutMs,
-                maxAttempts, holdTtlSeconds);
-    }
-
-    private S2RestHoldClient(RestClient.Builder builder, String baseUrl,
-                             int connectTimeoutMs, int readTimeoutMs,
-                             int maxAttempts, long holdTtlSeconds) {
         if (baseUrl == null || baseUrl.isBlank()
                 || connectTimeoutMs < 1 || readTimeoutMs < 1
                 || maxAttempts < 1 || maxAttempts > 3
@@ -67,6 +54,12 @@ public class S2RestHoldClient {
         this.restClient = builder.baseUrl(baseUrl).requestFactory(requestFactory).build();
         this.maxAttempts = maxAttempts;
         this.holdTtlSeconds = holdTtlSeconds;
+    }
+
+    public S2RestHoldClient(String baseUrl, int connectTimeoutMs, int readTimeoutMs,
+                            int maxAttempts, long holdTtlSeconds) {
+        this(RestClient.builder(), baseUrl, connectTimeoutMs, readTimeoutMs,
+                maxAttempts, holdTtlSeconds);
     }
 
     /**
