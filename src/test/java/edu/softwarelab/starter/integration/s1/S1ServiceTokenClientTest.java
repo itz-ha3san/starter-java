@@ -80,7 +80,8 @@ class S1ServiceTokenClientTest {
 
         assertThrows(S1ServiceTokenClient.ServiceUnavailableException.class,
                 () -> client.accessToken());
-        s1.verify(0, anyRequestedFor(urlEqualTo("/credential-capture")));
+        s1.verify(0, postRequestedFor(urlEqualTo("/credential-capture")));
+        s1.verify(0, getRequestedFor(urlEqualTo("/credential-capture")));
         s1.verify(1, postRequestedFor(urlEqualTo("/api/v1/auth/service-token")));
     }
 
