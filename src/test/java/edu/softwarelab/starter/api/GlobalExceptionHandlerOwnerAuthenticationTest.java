@@ -32,4 +32,23 @@ class GlobalExceptionHandlerOwnerAuthenticationTest {
         assertEquals(503, response.getBody().getStatus());
         assertEquals("SERVICE_UNAVAILABLE", response.getBody().getProperties().get("code"));
     }
+
+    @Test void mapsUnavailableS1JwksTo503RatherThan401() {
+        ResponseEntity<ProblemDetail> response = handler.handleS1JwksUnavailable(
+                new edu.softwarelab.starter.integration.s1.S1JwksClient.JwksUnavailableException());
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals(503, response.getBody().getStatus());
+        assertEquals("SERVICE_UNAVAILABLE", response.getBody().getProperties().get("code"));
+    }
+
+    @Test void mapsOwnerCustomerBindingMismatchToGenericUnauthorized() {
+        ResponseEntity<ProblemDetail> response = handler.handleOwnerIdentityMismatch(
+                new edu.softwarelab.starter.integration.s1.S1TransferAccountCheckService.OwnerIdentityMismatchException());
+        assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals(401, response.getBody().getStatus());
+        assertEquals("UNAUTHORIZED", response.getBody().getProperties().get("code"));
+        assertTrue(response.getBody().getDetail().contains("not bound"));
+    }
 }
