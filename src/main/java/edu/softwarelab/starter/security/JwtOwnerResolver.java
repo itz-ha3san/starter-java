@@ -33,7 +33,7 @@ public class JwtOwnerResolver implements OwnerResolver {
 
     @Autowired
     public JwtOwnerResolver(ObjectMapper objectMapper,
-                            OwnerSigningKeyProvider signingKeyProvider,
+                            edu.softwarelab.starter.integration.s1.S1JwksClient signingKeyProvider,
                             @Value("${s3.auth.enabled:false}") boolean enabled,
                             @Value("${s1.owner-jwt.issuer:labbank-s1-acc}") String issuer,
                             @Value("${s1.owner-jwt.audience:labbank-s3-pay}") String audience,
