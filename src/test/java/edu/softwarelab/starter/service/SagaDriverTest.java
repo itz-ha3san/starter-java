@@ -3,7 +3,7 @@ package edu.softwarelab.starter.service;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -14,6 +14,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import edu.softwarelab.starter.domain.SagaDriverRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository;
@@ -29,6 +30,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 @ExtendWith(MockitoExtension.class)
 class SagaDriverTest {
     private static final UUID TRANSFER_ID = UUID.fromString("0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8b");
+    private static final UUID HOLD_MESSAGE_ID = UUID.nameUUIDFromBytes(
+            ("labbank-saga-message:s2-hold:" + TRANSFER_ID).getBytes(java.nio.charset.StandardCharsets.UTF_8));
 
     @Mock private SagaDriverRepository candidates;
     @Mock private SagaStepRepository steps;
@@ -118,6 +121,52 @@ class SagaDriverTest {
         verifyNoInteractions(s2Commands);
     }
 
+    @Test
+    void repairsExistingSagaStepWhenItsCanonicalCommandPayloadIsStillMissing() {
+        Transfer transfer = transfer(TransferStatus.HOLDING, true);
+        when(candidates.claimByStatus(TransferStatus.HOLDING, 50)).thenReturn(List.of(transfer));
+        when(steps.find(TRANSFER_ID, "s2-hold")).thenReturn(Optional.of(
+                new SagaStep(UUID.randomUUID(), TRANSFER_ID, "s2-hold", UUID.randomUUID(),
+                        "PENDING", 0, null, null, null)));
+
+        driver.drive();
+
+        verify(s2Commands).publishHoldFunds(transfer);
+    }
+
+    @Test
+    void secondDriverPassAfterPersistedHoldCommandDoesNotPublishDuplicate() {
+        Transfer transfer = transfer(TransferStatus.HOLDING, true);
+        AtomicReference<SagaStep> persistedStep = new AtomicReference<>();
+        when(candidates.claimByStatus(TransferStatus.HOLDING, 50)).thenReturn(List.of(transfer));
+        when(steps.find(TRANSFER_ID, "s2-hold"))
+                .thenAnswer(invocation -> Optional.ofNullable(persistedStep.get()));
+        doAnswer(invocation -> {
+            persistedStep.set(new SagaStep(
+                    UUID.randomUUID(), TRANSFER_ID, "s2-hold",
+                    UUID.nameUUIDFromBytes(("labbank-saga-operation:s2-hold:" + TRANSFER_ID)
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                    "PENDING", 0, "{\"message_type\":\"HoldFunds.v3\"}", null, null));
+            return HOLD_MESSAGE_ID;
+        }).when(s2Commands).publishHoldFunds(transfer);
+
+        driver.drive();
+        driver.drive();
+
+        verify(s2Commands).publishHoldFunds(transfer);
+    }
+
+    @Test
+    void driverDoesNotCreateFinancialCommandsForStatesItDoesNotOwn() {
+        when(candidates.claimByStatus(TransferStatus.HOLDING, 50)).thenReturn(List.of());
+        when(candidates.claimByStatus(TransferStatus.EXECUTING, 50)).thenReturn(List.of());
+        when(candidates.claimByStatus(TransferStatus.COMPENSATING, 50)).thenReturn(List.of());
+
+        driver.drive();
+
+        verifyNoInteractions(s2Commands, sagaCommands);
+    }
+
     private static Transfer transfer(TransferStatus status, boolean internal) {
         return new Transfer(
                 TRANSFER_ID,
@@ -130,8 +179,8 @@ class SagaDriverTest {
                 "IRR",
                 status,
                 internal,
-                "KAN-95 test transfer",
-                "kan95-" + status,
+                "KAN-97 test transfer",
+                "kan97-" + status,
                 UUID.randomUUID(),
                 "request-hash",
                 "APPROVED",

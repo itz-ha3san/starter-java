@@ -1,12 +1,12 @@
 package edu.softwarelab.starter.integration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -15,10 +15,16 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.softwarelab.starter.domain.OutboxRepository;
 import edu.softwarelab.starter.domain.SagaDriverRepository;
+import edu.softwarelab.starter.domain.SagaStepRepository;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
+import edu.softwarelab.starter.service.S2CommandPublisher;
+import edu.softwarelab.starter.service.SagaCommandService;
+import edu.softwarelab.starter.service.SagaDriver;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,8 +36,11 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * PostgreSQL locking test. CI/local test DB must be disposable and selected
- * explicitly through S3_TEST_DB_URL / USER / PASSWORD.
+ * PostgreSQL integration coverage for concurrent row claiming and durable
+ * Driver recovery after a process/instance restart.
+ *
+ * The test database must be disposable and selected explicitly through
+ * S3_TEST_DB_URL / S3_TEST_DB_USER / S3_TEST_DB_PASSWORD.
  */
 @EnabledIfEnvironmentVariable(named = "S3_TEST_DB_URL", matches = "^jdbc:postgresql:.*")
 class SagaDriverPostgresIntegrationTest {
@@ -41,6 +50,9 @@ class SagaDriverPostgresIntegrationTest {
     private JdbcTemplate jdbc;
     private TransactionTemplate transactions;
     private SagaDriverRepository candidates;
+    private SagaStepRepository steps;
+    private OutboxRepository outbox;
+    private Transfer seededTransfer;
 
     @BeforeEach
     void setUp() {
@@ -60,11 +72,13 @@ class SagaDriverPostgresIntegrationTest {
         Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema)
                 .createSchemas(true).locations("classpath:db/migration").load().migrate();
         jdbc = new JdbcTemplate(dataSource);
-        jdbc.execute("TRUNCATE TABLE transfers RESTART IDENTITY CASCADE");
         transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         candidates = new SagaDriverRepository(jdbc);
+        steps = new SagaStepRepository(jdbc);
+        outbox = new OutboxRepository(jdbc);
 
-        new TransferRepository(jdbc).save(holdingTransfer());
+        seededTransfer = holdingTransfer();
+        new TransferRepository(jdbc).save(seededTransfer);
     }
 
     @AfterEach
@@ -103,15 +117,9 @@ class SagaDriverPostgresIntegrationTest {
             assertEquals(1, first.get(5, TimeUnit.SECONDS));
 
             Integer claimableAfterCommit = transactions.execute(status ->
-                    candidates.claimByStatus(TransferStatus.HOLDING, 10).size()
-            );
-
-            assertEquals(
-                    1,
-                    claimableAfterCommit.intValue(),
-                    "the row becomes claimable again after the first transaction commits"
-            );
-
+                    candidates.claimByStatus(TransferStatus.HOLDING, 10).size());
+            assertEquals(1, claimableAfterCommit.intValue(),
+                    "the row becomes claimable again after the first transaction commits");
         } finally {
             allowFirstDriverToCommit.countDown();
             workers.shutdownNow();
@@ -119,13 +127,53 @@ class SagaDriverPostgresIntegrationTest {
         }
     }
 
+    @Test
+    void restartedDriverReusesPersistedSagaStepAndOutboxCommandWithoutDuplicate() throws Exception {
+        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        S2CommandPublisher publisher = new S2CommandPublisher(steps, outbox, mapper);
+        SagaCommandService sagaCommands = new SagaCommandService(outbox, mapper);
+
+        SagaDriver firstInstance = new SagaDriver(candidates, steps, publisher, sagaCommands);
+        firstInstance.drive();
+
+        UUID expectedMessageId = UUID.nameUUIDFromBytes(
+                ("labbank-saga-message:s2-hold:" + seededTransfer.id())
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Integer firstOutboxCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM outbox_messages WHERE id = ?",
+                Integer.class, expectedMessageId);
+        assertEquals(1, firstOutboxCount.intValue());
+
+        String firstPayload = jdbc.queryForObject(
+                "SELECT command_payload::text FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
+                String.class, seededTransfer.id());
+        assertNotNull(firstPayload);
+
+        // A new Driver instance models process restart. It must observe the
+        // already persisted command payload and leave the outbox unchanged.
+        SagaDriver restartedInstance = new SagaDriver(candidates, steps, publisher, sagaCommands);
+        restartedInstance.drive();
+
+        Integer secondOutboxCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM outbox_messages WHERE id = ?",
+                Integer.class, expectedMessageId);
+        String secondPayload = jdbc.queryForObject(
+                "SELECT command_payload::text FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
+                String.class, seededTransfer.id());
+
+        assertEquals(1, secondOutboxCount.intValue(),
+                "restarting the Driver must not enqueue a second financial command");
+        assertEquals(firstPayload, secondPayload,
+                "the persisted canonical command body must remain unchanged across restart");
+    }
+
     private static Transfer holdingTransfer() {
         UUID id = UUID.randomUUID();
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         return new Transfer(id, "001200456789", "001200987654", null,
                 UUID.randomUUID(), UUID.randomUUID(), 250000L, "IRR", TransferStatus.HOLDING,
-                true, "KAN-95 concurrent driver test", "kan95-lock-" + id, UUID.randomUUID(),
-                sha256("KAN-95 concurrent driver test"), "APPROVED", 10, null, now, now, 0L,
+                true, "KAN-97 concurrent and restart test", "kan97-lock-" + id, UUID.randomUUID(),
+                sha256("KAN-97 concurrent and restart test"), "APPROVED", 10, null, now, now, 0L,
                 UUID.randomUUID(), UUID.randomUUID(), null, null, null);
     }
 
@@ -134,7 +182,6 @@ class SagaDriverPostgresIntegrationTest {
             byte[] digest = java.security.MessageDigest
                     .getInstance("SHA-256")
                     .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-
             return java.util.HexFormat.of().formatHex(digest);
         } catch (java.security.NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
