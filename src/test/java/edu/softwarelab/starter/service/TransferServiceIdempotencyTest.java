@@ -163,8 +163,23 @@ class TransferServiceIdempotencyTest {
                         request, "idem-owner-001", UUID.randomUUID(), "customer-token", otherOwner));
         assertEquals(owner, stored.get().ownerId(),
                 "an idempotent retry must never replace the original owner");
+        verify(s1TransferAccountCheckService, times(1)).check(
+                anyString(), anyString(), anyString(), anyLong(), anyString(), eq(owner));
         verify(outboxRepository, times(1)).enqueue(
                 any(UUID.class), any(UUID.class), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void databaseInsertFailureDoesNotQueueRiskAssessment() {
+        var request = new TransferService.CreateTransferRequest(
+                "001200456789", "001200987654", null, 2_500_000L, "IRR", "db failure");
+        when(transferRepository.save(any(Transfer.class)))
+                .thenThrow(new IllegalStateException("database unavailable"));
+
+        assertThrows(IllegalStateException.class,
+                () -> service.createTransfer(request, "idem-db-failure", UUID.randomUUID()));
+
+        verifyNoInteractions(outboxRepository);
     }
 
     @Test

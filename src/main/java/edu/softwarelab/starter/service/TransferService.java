@@ -181,6 +181,16 @@ public class TransferService {
                                    String customerBearerToken,
                                    UUID ownerId) {
         validate(req);
+        validateIdempotencyKey(idempotencyKey);
+
+        // Replay an existing resource before calling S1 again. A retry must
+        // remain available even if the account-check provider is temporarily
+        // unavailable, and must not repeat a remote validation request.
+        Optional<Transfer> existing = transferRepository.findByIdempotencyKey(idempotencyKey);
+        if (existing.isPresent()) {
+            return replayResponse(existing.get(), idempotencyKey, fingerprint(req), ownerId);
+        }
+
         if (s1TransferAccountCheckService == null) {
             throw new IllegalStateException("S1 account-check integration is not configured");
         }
@@ -212,12 +222,7 @@ public class TransferService {
                                             UUID ownerId) {
 
         validate(req);
-        if (idempotencyKey == null || idempotencyKey.isBlank()) {
-            throw new IllegalArgumentException("Idempotency-Key header is required");
-        }
-        if (idempotencyKey.length() > 255) {
-            throw new IllegalArgumentException("Idempotency-Key must be at most 255 characters");
-        }
+        validateIdempotencyKey(idempotencyKey);
         UUID correlation = correlationId != null ? correlationId : UUID.randomUUID();
 
         // GEN-07: same key + same canonical request replays the original resource;
@@ -561,6 +566,15 @@ public class TransferService {
     }
 
     /* ----------------------------------------------------------------- */
+
+    private static void validateIdempotencyKey(String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new IllegalArgumentException("Idempotency-Key header is required");
+        }
+        if (idempotencyKey.length() > 255) {
+            throw new IllegalArgumentException("Idempotency-Key must be at most 255 characters");
+        }
+    }
 
     private void validate(CreateTransferRequest req) {
         if (req == null) {
