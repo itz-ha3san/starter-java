@@ -1,0 +1,143 @@
+package edu.softwarelab.starter.integration;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.Properties;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import edu.softwarelab.starter.domain.SagaDriverRepository;
+import edu.softwarelab.starter.domain.Transfer;
+import edu.softwarelab.starter.domain.TransferRepository;
+import edu.softwarelab.starter.domain.TransferStatus;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * PostgreSQL locking test. CI/local test DB must be disposable and selected
+ * explicitly through S3_TEST_DB_URL / USER / PASSWORD.
+ */
+@EnabledIfEnvironmentVariable(named = "S3_TEST_DB_URL", matches = "^jdbc:postgresql:.*")
+class SagaDriverPostgresIntegrationTest {
+    private String schema;
+    private DriverManagerDataSource adminDataSource;
+    private DriverManagerDataSource dataSource;
+    private JdbcTemplate jdbc;
+    private TransactionTemplate transactions;
+    private SagaDriverRepository candidates;
+
+    @BeforeEach
+    void setUp() {
+        String url = System.getenv("S3_TEST_DB_URL");
+        String user = System.getenv("S3_TEST_DB_USER");
+        String password = System.getenv("S3_TEST_DB_PASSWORD");
+        if (user == null || user.isBlank() || password == null || password.isBlank()) {
+            throw new IllegalStateException("S3_TEST_DB_USER and S3_TEST_DB_PASSWORD are required");
+        }
+        schema = "s3driver_" + UUID.randomUUID().toString().replace("-", "");
+        adminDataSource = new DriverManagerDataSource(url, user, password);
+        dataSource = new DriverManagerDataSource(url, user, password);
+        Properties properties = new Properties();
+        properties.setProperty("currentSchema", schema);
+        dataSource.setConnectionProperties(properties);
+
+        Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema)
+                .createSchemas(true).locations("classpath:db/migration").load().migrate();
+        jdbc = new JdbcTemplate(dataSource);
+        jdbc.execute("TRUNCATE TABLE transfers RESTART IDENTITY CASCADE");
+        transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        candidates = new SagaDriverRepository(jdbc);
+
+        new TransferRepository(jdbc).save(holdingTransfer());
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (adminDataSource != null && schema != null) {
+            new JdbcTemplate(adminDataSource).execute("DROP SCHEMA IF EXISTS \"" + schema + "\" CASCADE");
+        }
+    }
+
+    @Test
+    void concurrentDriversNeverClaimTheSameLockedTransfer() throws Exception {
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        CountDownLatch firstDriverLockedRow = new CountDownLatch(1);
+        CountDownLatch allowFirstDriverToCommit = new CountDownLatch(1);
+        try {
+            Future<Integer> first = workers.submit(() -> transactions.execute(status -> {
+                List<Transfer> claimed = candidates.claimByStatus(TransferStatus.HOLDING, 10);
+                assertEquals(1, claimed.size());
+                firstDriverLockedRow.countDown();
+                try {
+                    assertTrue(allowFirstDriverToCommit.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+                return claimed.size();
+            }));
+
+            assertTrue(firstDriverLockedRow.await(5, TimeUnit.SECONDS));
+            Future<Integer> second = workers.submit(() -> transactions.execute(status ->
+                    candidates.claimByStatus(TransferStatus.HOLDING, 10).size()));
+
+            assertEquals(0, second.get(5, TimeUnit.SECONDS),
+                    "FOR UPDATE SKIP LOCKED must make the second Driver skip the first Driver's row");
+            allowFirstDriverToCommit.countDown();
+            assertEquals(1, first.get(5, TimeUnit.SECONDS));
+
+            Integer claimableAfterCommit = transactions.execute(status ->
+                    candidates.claimByStatus(TransferStatus.HOLDING, 10).size()
+            );
+
+            assertEquals(
+                    1,
+                    claimableAfterCommit.intValue(),
+                    "the row becomes claimable again after the first transaction commits"
+            );
+
+        } finally {
+            allowFirstDriverToCommit.countDown();
+            workers.shutdownNow();
+            assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    private static Transfer holdingTransfer() {
+        UUID id = UUID.randomUUID();
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        return new Transfer(id, "001200456789", "001200987654", null,
+                UUID.randomUUID(), UUID.randomUUID(), 250000L, "IRR", TransferStatus.HOLDING,
+                true, "KAN-95 concurrent driver test", "kan95-lock-" + id, UUID.randomUUID(),
+                sha256("KAN-95 concurrent driver test"), "APPROVED", 10, null, now, now, 0L,
+                UUID.randomUUID(), UUID.randomUUID(), null, null, null);
+    }
+
+    private static String sha256(String value) {
+        try {
+            byte[] digest = java.security.MessageDigest
+                    .getInstance("SHA-256")
+                    .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}
