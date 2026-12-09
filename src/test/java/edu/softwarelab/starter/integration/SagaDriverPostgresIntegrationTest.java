@@ -125,7 +125,19 @@ class SagaDriverPostgresIntegrationTest {
         return new Transfer(id, "001200456789", "001200987654", null,
                 UUID.randomUUID(), UUID.randomUUID(), 250000L, "IRR", TransferStatus.HOLDING,
                 true, "KAN-95 concurrent driver test", "kan95-lock-" + id, UUID.randomUUID(),
-                "a".repeat(64), "APPROVED", 10, null, now, now, 0L,
+                sha256("KAN-95 concurrent driver test"), "APPROVED", 10, null, now, now, 0L,
                 UUID.randomUUID(), UUID.randomUUID(), null, null, null);
+    }
+
+    private static String sha256(String value) {
+        try {
+            byte[] digest = java.security.MessageDigest
+                    .getInstance("SHA-256")
+                    .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }
