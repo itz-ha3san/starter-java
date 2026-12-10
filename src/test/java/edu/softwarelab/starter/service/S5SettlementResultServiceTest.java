@@ -89,6 +89,38 @@ class S5SettlementResultServiceTest {
     }
 
     @Test
+    void definitiveS5SettlementResolvesEarlierUnknownAndPendingWithoutRelease() {
+        Transfer transfer = transfer(TransferStatus.CLEARING);
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer), Optional.of(transfer), Optional.of(transfer));
+        when(transfers.registerProcessedEvent(eq("S5"), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(true);
+        when(transfers.registerS5FinalDecision(eq(TRANSFER_ID), eq("SETTLED"), eq(SECOND_EVENT_ID), anyString()))
+                .thenReturn(TransferRepository.S5FinalDecisionRegistration.RECORDED);
+        when(transfers.updateExternalReferenceAndStatus(
+                eq(TRANSFER_ID), eq("S5-REF-001"), eq(TransferStatus.CLEARING), eq(4L))).thenReturn(true);
+
+        UUID pendingEventId = UUID.randomUUID();
+        MessageEnvelope unknown = nonFinalEnvelope(EVENT_ID, "UNKNOWN");
+        MessageEnvelope pending = nonFinalEnvelope(pendingEventId, "PENDING");
+        MessageEnvelope settled = envelope(SECOND_EVENT_ID, "APPLIED", "SETTLED", Map.of());
+
+        assertEquals(S5SettlementResultService.Outcome.APPLIED, service.receive(EVENT_ID, unknown));
+        assertEquals(S5SettlementResultService.Outcome.APPLIED, service.receive(pendingEventId, pending));
+        verify(transfers, never()).registerS5FinalDecision(any(), anyString(), any(), anyString());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+
+        assertEquals(S5SettlementResultService.Outcome.APPLIED, service.receive(SECOND_EVENT_ID, settled));
+
+        verify(transfers).registerS5FinalDecision(TRANSFER_ID, "SETTLED", SECOND_EVENT_ID,
+                org.mockito.ArgumentMatchers.anyString());
+        verify(outbox, times(1)).enqueue(any(UUID.class), eq(TRANSFER_ID),
+                eq(SagaCommandService.S2_CAPTURE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
+        verify(outbox, never()).enqueue(any(UUID.class), eq(TRANSFER_ID),
+                eq(SagaCommandService.S2_RELEASE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
+    }
+
+    @Test
     void duplicateDeliveryReturnsDuplicateAndDoesNotQueueSecondEffect() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.FUNDS_RESERVED)));
