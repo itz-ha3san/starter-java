@@ -131,7 +131,7 @@ class SagaDriverPostgresIntegrationTest {
     void restartedDriverReusesPersistedSagaStepAndOutboxCommandWithoutDuplicate() throws Exception {
         ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
         S2CommandPublisher publisher = new S2CommandPublisher(steps, outbox, mapper);
-        SagaCommandService sagaCommands = new SagaCommandService(outbox, mapper);
+        SagaCommandService sagaCommands = new SagaCommandService(outbox, steps, mapper);
 
         SagaDriver firstInstance = new SagaDriver(candidates, steps, publisher, sagaCommands);
         firstInstance.drive();

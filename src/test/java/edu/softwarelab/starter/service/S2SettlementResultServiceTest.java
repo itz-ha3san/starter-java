@@ -36,21 +36,27 @@ class S2SettlementResultServiceTest {
     void setUp() {
         transfers = mock(TransferRepository.class);
         outbox = mock(OutboxRepository.class);
-        commands = new SagaCommandService(outbox, new ObjectMapper().findAndRegisterModules());
         steps = mock(SagaStepRepository.class);
+
+        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        commands = new SagaCommandService(outbox, steps, mapper);
+
         when(steps.ensureStep(any(UUID.class), anyString())).thenAnswer(invocation -> {
             UUID transferId = invocation.getArgument(0);
             String step = invocation.getArgument(1);
             return new SagaStepRepository.SagaStep(UUID.randomUUID(), transferId, step,
                     commands.operationId(step, transferId), "PENDING", 0, null, null, null);
         });
+
         when(steps.persistCommandPayload(any(UUID.class), anyString(), anyString()))
                 .thenAnswer(invocation -> invocation.getArgument(2));
-        s2Commands = new S2CommandPublisher(steps, outbox, new ObjectMapper().findAndRegisterModules());
-        when(steps.recordResult(any(UUID.class), anyString(), anyString(), anyString())).thenReturn(true);
-        service = new S2SettlementResultService(
-                transfers, steps, commands, s2Commands, new ObjectMapper().findAndRegisterModules());
+        s2Commands = new S2CommandPublisher(steps, outbox, mapper);
+        when(steps.recordResult(any(UUID.class), anyString(), anyString(), anyString()))
+                .thenReturn(true);
+
+        service = new S2SettlementResultService(transfers, steps, commands, s2Commands, mapper);
     }
+
 
     @Test
     void holdFundsAppliedQueuesS5OnlyAfterS2ConfirmsHeld() {

@@ -38,7 +38,7 @@ class S2SettlementResultResilienceTest {
         outbox = mock(OutboxRepository.class);
         steps = mock(SagaStepRepository.class);
         ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
-        commands = new SagaCommandService(outbox, mapper);
+        commands = new SagaCommandService(outbox, steps, mapper);
         S2CommandPublisher publisher = new S2CommandPublisher(steps, outbox, mapper);
         service = new S2SettlementResultService(transfers, steps, commands, publisher, mapper);
     }

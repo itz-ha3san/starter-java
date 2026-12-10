@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.softwarelab.starter.domain.SagaStepRepository;
 import edu.softwarelab.starter.domain.OutboxRepository;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferEvent;
@@ -28,6 +29,7 @@ class S5SettlementResultServiceTest {
     private static final String IBAN = "IR430120000000000000000001";
     private TransferRepository transfers;
     private OutboxRepository outbox;
+    private SagaStepRepository sagaSteps;
     private SagaCommandService commands;
     private S5SettlementResultService service;
 
@@ -35,8 +37,15 @@ class S5SettlementResultServiceTest {
     void setUp() {
         transfers = mock(TransferRepository.class);
         outbox = mock(OutboxRepository.class);
-        commands = new SagaCommandService(outbox, new ObjectMapper().findAndRegisterModules());
-        service = new S5SettlementResultService(transfers, commands, new ObjectMapper().findAndRegisterModules());
+        sagaSteps = mock(SagaStepRepository.class);
+        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+
+        when(sagaSteps.persistCommandPayload(
+                any(UUID.class), anyString(), anyString()))
+                .thenAnswer(invocation -> invocation.getArgument(2));
+
+        commands = new SagaCommandService(outbox, sagaSteps, mapper);
+        service = new S5SettlementResultService(transfers, commands, mapper);
     }
 
     @Test
@@ -74,6 +83,9 @@ class S5SettlementResultServiceTest {
         verify(outbox).enqueue(any(UUID.class), eq(TRANSFER_ID),
                 eq(SagaCommandService.S2_CAPTURE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
         verify(transfers, never()).updateStatus(eq(TRANSFER_ID), eq(TransferStatus.SETTLED), anyLong());
+
+        verify(sagaSteps).ensureStep(TRANSFER_ID, "s2-capture");
+        verify(sagaSteps).persistCommandPayload(eq(TRANSFER_ID), eq("s2-capture"), anyString());
     }
 
     @Test
@@ -130,6 +142,9 @@ class S5SettlementResultServiceTest {
                 eq(SagaCommandService.S2_RELEASE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
         verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.COMPENSATING, 4L);
         verify(transfers, never()).updateStatus(TRANSFER_ID, TransferStatus.FAILED, 4L);
+
+        verify(sagaSteps).ensureStep(TRANSFER_ID, "s2-release");
+        verify(sagaSteps).persistCommandPayload(eq(TRANSFER_ID), eq("s2-release"), anyString());
     }
 
     @Test
