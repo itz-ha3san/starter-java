@@ -90,6 +90,37 @@ class S2SettlementResultServiceTest {
     }
 
     @Test
+    void definitiveHoldResultResolvesEarlierUnknownUsingTheSameOperation() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)),
+                        Optional.of(transfer(TransferStatus.HOLDING, false)),
+                        Optional.of(transfer(TransferStatus.FUNDS_RESERVED, false, 5L)));
+        when(transfers.registerS2ResultMessage(any(UUID.class), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
+        when(transfers.updateStatus(TRANSFER_ID, TransferStatus.FUNDS_RESERVED, 4L)).thenReturn(true);
+        when(transfers.updateStatus(TRANSFER_ID, TransferStatus.CLEARING, 5L)).thenReturn(true);
+
+        MessageEnvelope unknown = envelope("HoldFundsResult.v3", "s2-hold", "UNKNOWN", null);
+        MessageEnvelope applied = envelope("HoldFundsResult.v3", "s2-hold", "APPLIED", "HELD");
+        applied.setMessageId(UUID.randomUUID());
+
+        assertEquals(unknown.getOperationId(), applied.getOperationId());
+        service.apply(unknown);
+        verify(transfers, never()).updateStatus(any(), any(), anyLong());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+
+        service.apply(applied);
+
+        verify(steps).recordResult(eq(TRANSFER_ID), eq("s2-hold"), eq("UNKNOWN"), anyString());
+        verify(steps).recordResult(eq(TRANSFER_ID), eq("s2-hold"), eq("APPLIED"), anyString());
+        verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.FUNDS_RESERVED, 4L);
+        verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.CLEARING, 5L);
+        verify(outbox).enqueue(any(UUID.class), eq(TRANSFER_ID),
+                eq(edu.softwarelab.starter.messaging.S5ExternalTransferProducer.TOPIC),
+                anyString(), anyString());
+    }
+
+    @Test
     void duplicateS2MessageIsAcknowledgedByNoOpWithoutAnotherEffect() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
