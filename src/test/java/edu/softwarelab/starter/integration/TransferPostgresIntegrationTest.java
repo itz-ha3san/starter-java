@@ -738,6 +738,60 @@ class TransferPostgresIntegrationTest {
     }
 
     @Test
+    void postgresRejectsMutationOfPersistedTransferIntent() {
+        TransferService service = context.getBean("normalService", TransferService.class);
+        Transfer created = service.createTransfer(
+                request(), "pg-transfer-intent-immutable-1", UUID.randomUUID());
+
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE transfers SET amount = amount + 1 WHERE id = ?", created.id()));
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE transfers SET source_account_number = '001200111111' WHERE id = ?", created.id()));
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE transfers SET dest_account_number = '001200222222' WHERE id = ?", created.id()));
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE transfers SET source_account_id = ? WHERE id = ?", UUID.randomUUID(), created.id()));
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE transfers SET dest_account_id = ? WHERE id = ?", UUID.randomUUID(), created.id()));
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE transfers SET currency = 'USD' WHERE id = ?", created.id()));
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE transfers SET idempotency_key = 'changed-key' WHERE id = ?", created.id()));
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE transfers SET correlation_id = ? WHERE id = ?", UUID.randomUUID(), created.id()));
+        assertThrows(RuntimeException.class, () -> jdbc.update(
+                "UPDATE transfers SET created_at = now() + interval '1 day' WHERE id = ?", created.id()));
+
+        assertEquals(created.amount(), jdbc.queryForObject(
+                "SELECT amount FROM transfers WHERE id = ?", Long.class, created.id()));
+        assertEquals(created.destAccountNumber(), jdbc.queryForObject(
+                "SELECT dest_account_number FROM transfers WHERE id = ?", String.class, created.id()));
+    }
+
+    @Test
+    void postgresIncrementsVersionAndRejectsStaleStatusUpdates() {
+        TransferService service = context.getBean("normalService", TransferService.class);
+        Transfer created = service.createTransfer(
+                request(), "pg-transfer-version-1", UUID.randomUUID());
+        TransferRepository repository = new TransferRepository(jdbc);
+        Transfer before = repository.findById(created.id()).orElseThrow();
+
+        assertTrue(repository.updateStatus(
+                created.id(), TransferStatus.RISK_APPROVED, before.version()));
+
+        Transfer after = repository.findById(created.id()).orElseThrow();
+        assertEquals(before.version() + 1, after.version());
+        assertFalse(after.updatedAt().isBefore(before.updatedAt()));
+
+        // A stale worker must not overwrite the newer lifecycle state.
+        assertFalse(repository.updateStatus(
+                created.id(), TransferStatus.FAILED, before.version()));
+        Transfer unchanged = repository.findById(created.id()).orElseThrow();
+        assertEquals(TransferStatus.RISK_APPROVED, unchanged.status());
+        assertEquals(after.version(), unchanged.version());
+    }
+
+    @Test
     void historyUsesUuidTieBreakerAndExcludesRowsInsertedAfterTheCursor() {
         TransferRepository repository = new TransferRepository(jdbc);
         TransferService service = new TransferService(
