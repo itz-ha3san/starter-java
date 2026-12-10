@@ -112,8 +112,8 @@ class S5SettlementResultServiceTest {
 
         assertEquals(S5SettlementResultService.Outcome.APPLIED, service.receive(SECOND_EVENT_ID, settled));
 
-        verify(transfers).registerS5FinalDecision(TRANSFER_ID, "SETTLED", SECOND_EVENT_ID,
-                org.mockito.ArgumentMatchers.anyString());
+        verify(transfers).registerS5FinalDecision(eq(TRANSFER_ID), eq("SETTLED"), eq(SECOND_EVENT_ID),
+                anyString());
         verify(outbox, times(1)).enqueue(any(UUID.class), eq(TRANSFER_ID),
                 eq(SagaCommandService.S2_CAPTURE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
         verify(outbox, never()).enqueue(any(UUID.class), eq(TRANSFER_ID),
