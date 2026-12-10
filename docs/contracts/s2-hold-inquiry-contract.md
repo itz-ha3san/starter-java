@@ -11,7 +11,7 @@ This document reconciles the S2 materials currently present in `main`. It delibe
 | Source | What it says | Status / limitation |
 |---|---|---|
 | `api.txt` (S2 section) | `POST /api/v1/ldg/hold` accepts `src_account_id`, `amount`, `transaction_id`; `POST /api/v1/ldg/inquiry` accepts `transaction_id`. | Legacy interface sketch. It gives only HTTP status codes; no response body, hold reference, error-code catalogue, or Inquiry response schema. |
-| S2 design `LB-PMO-SPEC-001-T v1.0`, as referenced by ADR-0004 and KAN-104 | REST `POST /api/v1/holds`, `GET /api/v1/holds/{holdId}`, release/capture by hold ID, reverse by entry ID. Create Hold returns `hold_id`. | Newer provider-design source. The complete PDF was not attached to KAN-30/KAN-104 or available in this repository during this change; verify exact field constraints and response/error examples with S2 before calling it signed off. |
+| S2 design `LB-PMO-SPEC-001-T v1.0`, as referenced by ADR-0004 and KAN-104 | REST `POST /api/v1/holds`, `GET /api/v1/holds/{holdId}`, release/capture by hold ID, reverse by entry ID. Create Hold returns `hold_id`. | Referenced provider-design source; exact revision/sign-off still needs confirmation. |\n| `docs/contracts/source/OpenApi_LedgerAndInventory.yaml` (OpenAPI 3.1.0, version 1.0.0) | Supplied S2 REST contract: Hold resource, `hold_id`, Hold lookup, Release, Capture, journal entries and reversals. | Source artifact supplied on 2026-12-10 and committed verbatim. It states no authentication is required in this version. No authoritative transaction/operation Inquiry endpoint is defined. Provider ownership/sign-off is not encoded in the file. |
 | `src/main/java/.../S2RestHoldClient.java` | Implements only `POST /api/v1/holds`, with stable idempotency and correlation headers; validates a 201 response containing `hold_id`. | S3 adapter foundation, not evidence that the provider deployed or approved the contract. It is not connected to production Saga dispatch and does not persist `hold_id`. |
 | `asyncapi/asyncS2.yaml` v0.4.0 | Proposes Kafka v3 commands/results, including `InquireLedgerOperation` and typed result with `data.state`. | Explicitly PROPOSED. KAN-70 completed schema/parser work but states that result bodies and Inquiry state semantics still need S2 approval. |
 | ADR-0004 | Proposes keeping Kafka and REST adapters, with one mutually-exclusive transport per deployment; Kafka remains the default until a final team decision. | Proposed ADR; does not supersede accepted ADR-0001 or constitute S2 approval. |
@@ -68,7 +68,7 @@ S3 must validate that `hold_id`, status, amount/currency, and expiry are present
 
 ### Low balance and validation rejection
 
-The legacy `api.txt` says HTTP 400 with a reason for rejection, but does not define stable codes or distinguish insufficient funds from malformed input. Do not hard-code a human-readable response string as a business rule. S2 must provide a stable machine-readable error code and confirm which 4xx responses guarantee that no Hold was created.
+The supplied OpenAPI defines `422` with machine-readable `code: INSUFFICIENT_FUNDS` (Problem Details), in addition to `ACCOUNT_BLOCKED`. This resolves the missing stable insufficient-funds code in the earlier legacy sketch. However, the Hold operation does not explicitly state that an `INSUFFICIENT_FUNDS` response guarantees no Hold was created; obtain that no-effect guarantee before treating the response as a definitive rejection.
 
 Until that catalogue is confirmed:
 - a documented, definitive validation/business rejection may be surfaced as rejected only when S2 guarantees no financial effect;
@@ -84,7 +84,7 @@ The newer design referenced by ADR-0004 names:
 - `POST /api/v1/holds/{holdId}/capture`
 - `POST /api/v1/journal-entries/{entryId}/reverse`
 
-The exact request bodies, response schemas, error semantics, idempotency behavior, and whether each mutation returns a durable `entry_id` are not fully represented in the checked-in source. Do not infer them from endpoint names. KAN-104 owns their adapter implementation and must consume the exact approved S2 shapes.
+The supplied OpenAPI now documents request/response schemas for Hold, Hold lookup, Release, Capture, and Reverse, including `entry_id` on Capture. KAN-104 must consume these shapes only after the provider confirms that this exact OpenAPI revision is the active contract. Do not infer undocumented semantics beyond the supplied schemas.
 
 ## 4. Inquiry and timeout semantics
 
@@ -98,7 +98,7 @@ It is **not sufficient evidence** that a later Capture or Reverse completed. A H
 
 ### Kafka v3 ledger-operation inquiry (proposal)
 
-The proposed AsyncAPI defines:
+The supplied REST OpenAPI defines `GET /api/v1/holds/{holdId}` only for the Hold resource; it does not define an authoritative transaction-wide or operation-level Inquiry endpoint. The proposed AsyncAPI defines:
 - command `InquireLedgerOperation.v3` on `lab.s3.s2.command.operation.inquire.v3`;
 - result `InquireLedgerOperationResult.v3` on the shared result topic;
 - envelope identifiers including `transaction_id`, `correlation_id`, `operation_id`, and `causation_id`;
@@ -124,10 +124,10 @@ A timeout is an observation about communication, not proof that S2 did not execu
 
 1. **Legacy vs newer REST paths:** `api.txt` uses `/api/v1/ldg/hold` and transaction_id-only Release/Capture/Inquiry; the newer design uses `/api/v1/holds` and resource IDs such as `hold_id` and `entry_id`. S2 must identify the active version and migration/deprecation policy.
 2. **Hold reference:** confirm that `hold_id` is the authoritative reference for Release/Capture and that the same ID is returned on idempotent replay.
-3. **Insufficient funds:** define a stable error code and guarantee that the response means no Hold was created.
-4. **Idempotency:** define key scope, retention, payload mismatch behavior, concurrent duplicate behavior, and whether a replay returns the original `hold_id` and original result.
+3. **Insufficient funds:** `422 INSUFFICIENT_FUNDS` is now defined in the supplied OpenAPI; S2 must still guarantee that this response means no Hold was created.
+4. **Idempotency:** the supplied OpenAPI specifies at least 24-hour retention, same-key/same-body replay, same-key/different-body `409 IDEMPOTENCY_KEY_REUSED`, one Hold per `transfer_id`, and conflict for a different account/amount under another key. Exact key scope and provider confirmation remain open.
 5. **Inquiry:** define an authoritative query for the entire transaction and for each operation; specify consistency/read-after-write guarantees and all state values. A Hold-only GET is not enough for Capture/Reverse ambiguity.
-6. **Security:** define service-to-service authentication, TLS, credential distribution/rotation, and authorization scope. No production REST activation until this is settled.
+6. **Security:** the supplied OpenAPI explicitly says no authentication is required in this version. This is a material production security gap; define service-to-service authentication, TLS, credential distribution/rotation, and authorization scope before any production REST activation.
 7. **Timeouts/retries:** publish provider SLA, rate limits, retry guidance, and whether 429/5xx can occur after a mutation has committed.
 8. **Wire examples:** supply complete request/response/problem examples for Hold, Hold lookup, Release, Capture, Reverse, and Inquiry.
 
@@ -152,3 +152,4 @@ A timeout is an observation about communication, not proof that S2 did not execu
 - [ ] Confirm idempotency scope/retention and Hold ID behavior on duplicate requests.
 
 **This PR documents the evidence and safe S3-side baseline. It does not claim that the unresolved provider decisions are approved, and it does not enable REST dispatch or change runtime behavior.**
+\n\n## 8. Supplied OpenAPI evidence (2026-12-10)\n\nThe full source artifact is preserved verbatim at `docs/contracts/source/OpenApi_LedgerAndInventory.yaml`. It is syntactically valid OpenAPI 3.1.0 (`info.version: 1.0.0`) and defines 17 paths. It confirms the REST resource model (`hold_id` for Hold operations and `entry_id` for reversal), the `422 INSUFFICIENT_FUNDS` problem code, and at-least-24-hour idempotency retention with same-key replay semantics.\n\nThis source does **not** close KAN-30 by itself: it explicitly states that no authentication is required in this version; it has no transaction-wide/operation-level Inquiry endpoint; and it does not explicitly guarantee that `422 INSUFFICIENT_FUNDS` means no Hold was created. Its upload is evidence of a supplied contract document, not proof of provider approval or production deployment. Kafka therefore remains the production default, and REST must remain inactive until security and authoritative Inquiry are resolved.\n
