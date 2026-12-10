@@ -14,7 +14,7 @@ import org.springframework.web.client.RestClientResponseException;
 
 /**
  * Bounded retry policy for outbound HTTP calls whose semantics permit replay.
- * Only connection/read failures and HTTP 429/502/503/504 are transient.
+ * Connection/read failures, HTTP 408/429, and all 5xx responses are transient.
  * Callers must ensure that POST operations carry a stable Idempotency-Key.
  */
 public final class OutboundHttpRetry {
@@ -53,7 +53,7 @@ public final class OutboundHttpRetry {
     public static boolean isRetryable(Throwable error) {
         if (error instanceof RestClientResponseException response) {
             int status = response.getStatusCode().value();
-            return status == 429 || status == 502 || status == 503 || status == 504;
+            return status == 408 || status == 429 || (status >= 500 && status <= 599);
         }
         return error instanceof ResourceAccessException;
     }

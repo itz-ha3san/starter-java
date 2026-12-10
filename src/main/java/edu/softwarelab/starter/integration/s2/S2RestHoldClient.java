@@ -5,6 +5,9 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.integration.OutboundHttpRetry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -29,6 +32,7 @@ import org.springframework.web.client.RestClientResponseException;
 public class S2RestHoldClient {
     public static final String HOLD_PATH = "/api/v1/holds";
     private static final String CURRENCY_IRR = "IRR";
+    private static final ObjectMapper ERROR_BODY_MAPPER = new ObjectMapper();
 
     private final RestClient restClient;
     private final int maxAttempts;
@@ -102,7 +106,11 @@ public class S2RestHoldClient {
                 throw new S2HoldOutcomeUnknownException(
                         "S2 Hold outcome is unknown after HTTP " + status, ex);
             }
-            throw new S2HoldRejectedException(status, ex);
+            if (isDefinitiveInsufficientFunds(ex)) {
+                throw new S2HoldRejectedException(status, ex);
+            }
+            throw new S2HoldOutcomeUnknownException(
+                    "S2 Hold outcome is ambiguous after HTTP " + status, ex);
         } catch (RestClientException ex) {
             throw new S2HoldOutcomeUnknownException(
                     "S2 Hold outcome is unknown after an HTTP transport/response failure", ex);
@@ -120,6 +128,16 @@ public class S2RestHoldClient {
                     "S2 returned an incomplete or inconsistent Hold response");
         }
         return response;
+    }
+
+    private static boolean isDefinitiveInsufficientFunds(RestClientResponseException ex) {
+        if (ex.getStatusCode().value() != 422) return false;
+        try {
+            JsonNode problem = ERROR_BODY_MAPPER.readTree(ex.getResponseBodyAsString());
+            return problem != null && "INSUFFICIENT_FUNDS".equals(problem.path("code").asText());
+        } catch (JsonProcessingException ignored) {
+            return false;
+        }
     }
 
     public record HoldRequest(
