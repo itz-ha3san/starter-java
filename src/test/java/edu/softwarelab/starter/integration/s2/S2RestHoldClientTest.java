@@ -4,6 +4,11 @@ import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.stubbing.Scenario;
@@ -147,6 +152,55 @@ class S2RestHoldClientTest {
         assertThrows(IllegalArgumentException.class,
                 () -> client.createHold(ACCOUNT_ID, 2_500_000L, "IRR", TRANSFER_ID, null));
         s2Stub.verify(0, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH)));
+    }
+
+
+    @Test
+    void concurrentRetriesForOneTransferReuseTheSameIdempotencyIdentityAndPayload()
+            throws Exception {
+        s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(successResponse())));
+
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<S2RestHoldClient.HoldResponse> first = workers.submit(() -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Timed out waiting for concurrent Hold start");
+                }
+                return client.createHold(ACCOUNT_ID, 2_500_000L, "IRR",
+                        TRANSFER_ID, CORRELATION_ID);
+            });
+            Future<S2RestHoldClient.HoldResponse> second = workers.submit(() -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Timed out waiting for concurrent Hold start");
+                }
+                return client.createHold(ACCOUNT_ID, 2_500_000L, "IRR",
+                        TRANSFER_ID, CORRELATION_ID);
+            });
+
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+
+            assertEquals(HOLD_ID, first.get(5, TimeUnit.SECONDS).holdId());
+            assertEquals(HOLD_ID, second.get(5, TimeUnit.SECONDS).holdId());
+            s2Stub.verify(2, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                    .withHeader("Idempotency-Key", equalTo(TRANSFER_ID + ":hold"))
+                    .withHeader("X-Correlation-ID", equalTo(CORRELATION_ID.toString())));
+
+            var requests = s2Stub.findAll(postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH)));
+            assertEquals(requests.get(0).getBodyAsString(), requests.get(1).getBodyAsString(),
+                    "concurrent attempts for one transfer must carry an identical Hold payload");
+        } finally {
+            start.countDown();
+            workers.shutdownNow();
+            assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS));
+        }
     }
 
     private static String successResponse() {
