@@ -74,7 +74,7 @@ class S2RestHoldClientTest {
         s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
                 .inScenario("s2-hold-retry")
                 .whenScenarioStateIs(Scenario.STARTED)
-                .willReturn(aResponse().withStatus(503))
+                .willReturn(aResponse().withStatus(500))
                 .willSetStateTo("recovered"));
         s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
                 .inScenario("s2-hold-retry")
@@ -95,17 +95,45 @@ class S2RestHoldClientTest {
     }
 
     @Test
-    void doesNotRetryDefinitiveValidationRejection() {
+    void treatsOnlyOwnerConfirmedInsufficientFundsAsDefinitiveRejection() {
         s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
-                .willReturn(aResponse().withStatus(400)
+                .willReturn(aResponse().withStatus(422)
                         .withHeader("Content-Type", "application/problem+json")
-                        .withBody("{\"status\":400,\"code\":\"VALIDATION_ERROR\"}")));
+                        .withBody("{\"status\":422,\"code\":\"INSUFFICIENT_FUNDS\"}")));
 
         var error = assertThrows(S2RestHoldClient.S2HoldRejectedException.class,
                 () -> client.createHold(ACCOUNT_ID, 2_500_000L, "IRR",
                         TRANSFER_ID, CORRELATION_ID));
 
-        assertEquals(400, error.httpStatus());
+        assertEquals(422, error.httpStatus());
+        s2Stub.verify(1, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH)));
+    }
+
+    @Test
+    void treatsUnconfirmedClientErrorsAsUnknown() {
+        s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .willReturn(aResponse().withStatus(400)
+                        .withHeader("Content-Type", "application/problem+json")
+                        .withBody("{\"status\":400,\"code\":\"VALIDATION_ERROR\"}")));
+
+        assertThrows(S2RestHoldClient.S2HoldOutcomeUnknownException.class,
+                () -> client.createHold(ACCOUNT_ID, 2_500_000L, "IRR",
+                        TRANSFER_ID, CORRELATION_ID));
+
+        s2Stub.verify(1, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH)));
+    }
+
+    @Test
+    void treatsAccountBlockedAsUnknownUntilS2ConfirmsItsNoEffectSemantics() {
+        s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .willReturn(aResponse().withStatus(422)
+                        .withHeader("Content-Type", "application/problem+json")
+                        .withBody("{\"status\":422,\"code\":\"ACCOUNT_BLOCKED\"}")));
+
+        assertThrows(S2RestHoldClient.S2HoldOutcomeUnknownException.class,
+                () -> client.createHold(ACCOUNT_ID, 2_500_000L, "IRR",
+                        TRANSFER_ID, CORRELATION_ID));
+
         s2Stub.verify(1, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH)));
     }
 
