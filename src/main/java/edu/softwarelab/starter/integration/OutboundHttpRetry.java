@@ -53,7 +53,7 @@ public final class OutboundHttpRetry {
     public static boolean isRetryable(Throwable error) {
         if (error instanceof RestClientResponseException response) {
             int status = response.getStatusCode().value();
-            return status == 429 || status == 502 || status == 503 || status == 504;
+            return status == 408 || status == 429 || (status >= 500 && status <= 599);
         }
         return error instanceof ResourceAccessException;
     }
