@@ -234,6 +234,20 @@ class S5SettlementResultServiceTest {
         verify(transfers, never()).findByIdForUpdate(any());
     }
 
+    private MessageEnvelope nonFinalEnvelope(UUID eventId, String outcome) {
+        var builder = MessageEnvelope.builder()
+                .messageId(eventId).schemaVersion("3.0").transactionId(TRANSFER_ID)
+                .correlationId(CORRELATION_ID).causationId(commands.messageId("s5-external-transfer", TRANSFER_ID))
+                .occurredAt(OffsetDateTime.now(ZoneOffset.UTC)).producer("S5-STL")
+                .messageType("ExecuteExternalTransferResult.v3")
+                .operationId(commands.operationId("s5-external-transfer", TRANSFER_ID))
+                .outcome(outcome);
+        if ("UNKNOWN".equals(outcome)) {
+            builder.error(Map.of("code", "SETTLEMENT_PENDING", "message", "S5 has no final result yet"));
+        }
+        return builder.build();
+    }
+
     private MessageEnvelope envelope(String outcome, String status, Map<String, Object> extra) {
         return envelope(EVENT_ID, outcome, status, extra);
     }
