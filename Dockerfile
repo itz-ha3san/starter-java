@@ -12,7 +12,15 @@ COPY pom.xml ./
 COPY src ./src
 RUN mvn -B package -DskipTests
 
-FROM eclipse-temurin:17-jre
+# Official Apache Kafka image, republished to GHCR by the release workflow.
+# The default Docker build target remains the application runtime below.
+FROM apache/kafka:4.4.0 AS kafka
+
+# Work around the Java4Shell issue affecting the JRE bundled in the Kafka 4.4.0
+# JVM image, as recommended by the Apache Kafka project.
+ENV KAFKA_OPTS="-XX:-UseBASE64Intrinsics"
+
+FROM eclipse-temurin:17-jre AS runtime
 WORKDIR /app
 # نام jar با finalName در pom.xml هماهنگ است (s3-payment-service)
 COPY --from=build /src/target/s3-payment-service.jar ./app.jar
