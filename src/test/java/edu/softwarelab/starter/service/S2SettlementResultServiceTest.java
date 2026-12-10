@@ -280,6 +280,32 @@ class S2SettlementResultServiceTest {
     }
 
     @Test
+    void definitiveReleaseResultResolvesEarlierUnknownWithoutAnotherMoneyMutation() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.COMPENSATING, false)),
+                        Optional.of(transfer(TransferStatus.COMPENSATING, false)));
+        when(transfers.registerS2ResultMessage(any(UUID.class), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
+        when(transfers.updateStatus(TRANSFER_ID, TransferStatus.FAILED, 4L)).thenReturn(true);
+
+        MessageEnvelope unknown = envelope("ReleaseFundsResult.v3", "s2-release", "UNKNOWN", null);
+        MessageEnvelope applied = envelope("ReleaseFundsResult.v3", "s2-release", "APPLIED", "RELEASED");
+        applied.setMessageId(UUID.randomUUID());
+
+        assertEquals(unknown.getOperationId(), applied.getOperationId());
+        service.apply(unknown);
+        verify(transfers, never()).updateStatus(any(), any(), anyLong());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+
+        service.apply(applied);
+
+        verify(steps).recordResult(eq(TRANSFER_ID), eq("s2-release"), eq("UNKNOWN"), anyString());
+        verify(steps).recordResult(eq(TRANSFER_ID), eq("s2-release"), eq("APPLIED"), anyString());
+        verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.FAILED, 4L);
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
     void rejectedCaptureNeverFallsBackToReleaseOfPotentiallyConsumedHold() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.CLEARING, false)));
