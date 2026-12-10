@@ -183,8 +183,17 @@ class SagaDriverPostgresIntegrationTest extends TestcontainersSupport {
                 "SELECT COUNT(*) FROM outbox_messages WHERE id = ?",
                 Integer.class,
                 expectedMessageId);
+        UUID firstOperationId = jdbc.queryForObject(
+                "SELECT operation_id FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
+                UUID.class,
+                seededTransfer.id());
 
         assertEquals(1, firstOutboxCount.intValue());
+        assertEquals("HOLDING", jdbc.queryForObject(
+                "SELECT status FROM transfers WHERE id = ?", String.class, seededTransfer.id()));
+        assertEquals("PENDING", jdbc.queryForObject(
+                "SELECT status FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
+                String.class, seededTransfer.id()));
 
         String firstPayload = jdbc.queryForObject(
                 """
@@ -225,10 +234,24 @@ class SagaDriverPostgresIntegrationTest extends TestcontainersSupport {
                 secondOutboxCount.intValue(),
                 "restarting the Driver must not enqueue a second financial command");
 
+        UUID secondOperationId = jdbc.queryForObject(
+                "SELECT operation_id FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
+                UUID.class,
+                seededTransfer.id());
+
         assertEquals(
                 firstPayload,
                 secondPayload,
                 "the persisted canonical command body must remain unchanged across restart");
+        assertEquals(firstOperationId, secondOperationId,
+                "a restarted Driver must keep the original logical operation identity");
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
+                Integer.class, seededTransfer.id()),
+                "restart must reuse the existing Saga step");
+        assertEquals("HOLDING", jdbc.queryForObject(
+                "SELECT status FROM transfers WHERE id = ?", String.class, seededTransfer.id()),
+                "a persisted Hold command is not proof that S2 applied it");
     }
 
     private static Transfer holdingTransfer() {
