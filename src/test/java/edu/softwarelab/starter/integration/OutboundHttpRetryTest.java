@@ -24,6 +24,24 @@ class OutboundHttpRetryTest {
     }
 
     @Test
+    void retriesAnyFiveHundredAndRequestTimeoutResponses() {
+        for (var status : new HttpStatus[] {HttpStatus.INTERNAL_SERVER_ERROR, HttpStatus.REQUEST_TIMEOUT}) {
+            AtomicInteger calls = new AtomicInteger();
+            String response = OutboundHttpRetry.execute("s2-test", "corr-retry", 3, () -> {
+                if (calls.incrementAndGet() == 1) {
+                    if (status.is5xxServerError()) {
+                        throw new HttpServerErrorException(status);
+                    }
+                    throw new HttpClientErrorException(status);
+                }
+                return "ok";
+            });
+            assertEquals("ok", response);
+            assertEquals(2, calls.get());
+        }
+    }
+
+    @Test
     void neverRetriesNonTransientFourHundredErrors() {
         AtomicInteger calls = new AtomicInteger();
         assertThrows(HttpClientErrorException.class, () -> OutboundHttpRetry.execute(
