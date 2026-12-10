@@ -254,6 +254,112 @@ class SagaDriverPostgresIntegrationTest extends TestcontainersSupport {
                 "a persisted Hold command is not proof that S2 applied it");
     }
 
+
+    @Test
+    void concurrentLateUnknownCannotOverwriteAnAlreadyCommittedDefinitiveResult()
+            throws Exception {
+        steps.ensureStep(seededTransfer.id(), "s2-hold");
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        CountDownLatch definitiveRecorded = new CountDownLatch(1);
+        CountDownLatch allowDefinitiveCommit = new CountDownLatch(1);
+        CountDownLatch unknownAttemptStarted = new CountDownLatch(1);
+
+        try {
+            Future<Boolean> definitive = workers.submit(() ->
+                    transactions.execute(status -> {
+                        boolean recorded = steps.recordResult(
+                                seededTransfer.id(), "s2-hold", "APPLIED",
+                                "{\"outcome\":\"APPLIED\"}");
+                        assertTrue(recorded);
+                        definitiveRecorded.countDown();
+                        await(allowDefinitiveCommit);
+                        return recorded;
+                    }));
+
+            assertTrue(definitiveRecorded.await(5, TimeUnit.SECONDS));
+            Future<Boolean> lateUnknown = workers.submit(() ->
+                    transactions.execute(status -> {
+                        unknownAttemptStarted.countDown();
+                        return steps.recordResult(seededTransfer.id(), "s2-hold", "UNKNOWN",
+                                "{\"outcome\":\"UNKNOWN\"}");
+                    }));
+
+            assertTrue(unknownAttemptStarted.await(5, TimeUnit.SECONDS));
+            allowDefinitiveCommit.countDown();
+
+            assertTrue(definitive.get(5, TimeUnit.SECONDS));
+            assertEquals(false, lateUnknown.get(5, TimeUnit.SECONDS));
+            assertEquals("APPLIED", jdbc.queryForObject(
+                    "SELECT status FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
+                    String.class, seededTransfer.id()));
+            assertEquals("APPLIED", jdbc.queryForObject(
+                    "SELECT result_payload->>'outcome' FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
+                    String.class, seededTransfer.id()));
+        } finally {
+            allowDefinitiveCommit.countDown();
+            workers.shutdownNow();
+            assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void concurrentDefinitiveResultSupersedesAnEarlierUnknownResult()
+            throws Exception {
+        steps.ensureStep(seededTransfer.id(), "s2-hold");
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        CountDownLatch unknownRecorded = new CountDownLatch(1);
+        CountDownLatch allowUnknownCommit = new CountDownLatch(1);
+        CountDownLatch definitiveAttemptStarted = new CountDownLatch(1);
+
+        try {
+            Future<Boolean> unknown = workers.submit(() ->
+                    transactions.execute(status -> {
+                        boolean recorded = steps.recordResult(
+                                seededTransfer.id(), "s2-hold", "UNKNOWN",
+                                "{\"outcome\":\"UNKNOWN\"}");
+                        assertTrue(recorded);
+                        unknownRecorded.countDown();
+                        await(allowUnknownCommit);
+                        return recorded;
+                    }));
+
+            assertTrue(unknownRecorded.await(5, TimeUnit.SECONDS));
+            Future<Boolean> definitive = workers.submit(() ->
+                    transactions.execute(status -> {
+                        definitiveAttemptStarted.countDown();
+                        return steps.recordResult(seededTransfer.id(), "s2-hold", "APPLIED",
+                                "{\"outcome\":\"APPLIED\"}");
+                    }));
+
+            assertTrue(definitiveAttemptStarted.await(5, TimeUnit.SECONDS));
+            allowUnknownCommit.countDown();
+
+            assertTrue(unknown.get(5, TimeUnit.SECONDS));
+            assertTrue(definitive.get(5, TimeUnit.SECONDS));
+            assertEquals("APPLIED", jdbc.queryForObject(
+                    "SELECT status FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
+                    String.class, seededTransfer.id()));
+            assertEquals("APPLIED", jdbc.queryForObject(
+                    "SELECT result_payload->>'outcome' FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
+                    String.class, seededTransfer.id()));
+        } finally {
+            allowUnknownCommit.countDown();
+            workers.shutdownNow();
+            assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting to release concurrent result transaction");
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(ex);
+        }
+    }
+
     private static Transfer holdingTransfer() {
         UUID id = UUID.randomUUID();
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
