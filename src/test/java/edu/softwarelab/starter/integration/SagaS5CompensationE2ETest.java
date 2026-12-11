@@ -11,6 +11,8 @@ import java.util.UUID;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.domain.*;
 import edu.softwarelab.starter.messaging.MessageEnvelope;
+import edu.softwarelab.starter.service.S2CommandPublisher;
+import edu.softwarelab.starter.service.S2SettlementResultService;
 import edu.softwarelab.starter.service.S5SettlementResultService;
 import edu.softwarelab.starter.service.SagaCommandService;
 import org.flywaydb.core.Flyway;
@@ -22,8 +24,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * PostgreSQL-backed S5 failure/compensation integration test.
- * Exercises the real S5 result consumer and settlement service.
+ * PostgreSQL-backed S5 failure/compensation integration tests.
+ * Verifies that a failed S5 settlement remains COMPENSATING until S2
+ * definitively confirms RELEASED.
  */
 @Testcontainers
 class SagaS5CompensationE2ETest extends TestcontainersSupport {
@@ -120,6 +123,61 @@ class SagaS5CompensationE2ETest extends TestcontainersSupport {
                 SELECT COUNT(*) FROM outbox_messages
                  WHERE aggregate_id = ? AND topic = ?
                 """, transfer.id(), SagaCommandService.S2_RELEASE_TOPIC));
+    }
+
+    @Test
+    void s2ReleaseConfirmationFinalizesS5FailureExactlyOnce() {
+        Transfer transfer = createExternalTransfer();
+        transfers.save(transfer);
+        commands.enqueueExternalTransfer(transfer);
+
+        MessageEnvelope failed = s5Failure(transfer, UUID.randomUUID());
+        transactions.executeWithoutResult(status -> receive(failed));
+
+        assertEquals("COMPENSATING", status(transfer.id()));
+
+        S2CommandPublisher s2Commands = new S2CommandPublisher(steps, outbox, mapper);
+        S2SettlementResultService s2Results = new S2SettlementResultService(
+                transfers, steps, commands, s2Commands, mapper);
+
+        MessageEnvelope released = MessageEnvelope.builder()
+                .messageId(UUID.randomUUID())
+                .schemaVersion("3.0")
+                .transactionId(transfer.id())
+                .correlationId(transfer.correlationId())
+                .causationId(commands.messageId("s2-release", transfer.id()))
+                .occurredAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .producer("S2-LDG")
+                .messageType("ReleaseFundsResult.v3")
+                .operationId(commands.operationId("s2-release", transfer.id()))
+                .data(Map.of("status", "RELEASED"))
+                .outcome("APPLIED")
+                .build();
+
+        transactions.executeWithoutResult(status -> s2Results.apply(released));
+
+        assertEquals("FAILED", status(transfer.id()));
+        assertEquals(1, count("""
+                SELECT COUNT(*) FROM outbox_messages
+                 WHERE aggregate_id = ? AND topic = ?
+                """, transfer.id(), SagaCommandService.S2_RELEASE_TOPIC));
+        assertEquals(1, count("""
+                SELECT COUNT(*) FROM s2_result_inbox
+                 WHERE message_id = ?
+                """, released.getMessageId()));
+
+        // Redelivery of the same S2 result must not apply another release effect.
+        transactions.executeWithoutResult(status -> s2Results.apply(released));
+
+        assertEquals("FAILED", status(transfer.id()));
+        assertEquals(1, count("""
+                SELECT COUNT(*) FROM outbox_messages
+                 WHERE aggregate_id = ? AND topic = ?
+                """, transfer.id(), SagaCommandService.S2_RELEASE_TOPIC));
+        assertEquals(1, count("""
+                SELECT COUNT(*) FROM s2_result_inbox
+                 WHERE message_id = ?
+                """, released.getMessageId()));
     }
 
     private S5SettlementResultService.Outcome receive(MessageEnvelope envelope) {
