@@ -84,7 +84,7 @@ jobs:
           if-no-files-found: ignore
 
   frontend:
-    name: Frontend (Node 20 / Vite / Vitest)
+    name: Frontend (Node 22 / Vite / Vitest)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -92,10 +92,10 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-      - name: Set up Node.js 20
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
       - name: Install dependencies
         run: |
           rm -f package-lock.json
@@ -120,10 +120,10 @@ jobs:
         uses: actions/checkout@v4
       - name: Validate Docker Compose configuration
         run: docker compose --env-file env.example config --quiet
-      - name: Set up Node.js 20
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
       - name: Lint Payment and neighbor OpenAPI contracts
         run: |
           npx --yes @redocly/cli lint openapi/Payment.yaml
@@ -135,7 +135,7 @@ jobs:
         run: |
           for spec in asyncapi/*.yaml; do
             echo "Validating $spec..."
-            npx --yes @asyncapi/cli validate "$spec"
+            npx --yes @asyncapi/cli@3.6.0 validate "$spec"
           done
 
   docker:
