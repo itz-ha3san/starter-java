@@ -22,7 +22,7 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -48,17 +48,16 @@ import org.springframework.transaction.support.TransactionTemplate;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Real PostgreSQL integration tests. CI supplies a dedicated PostgreSQL
- * service container; developers can run the tests by setting S3_TEST_DB_URL,
- * S3_TEST_DB_USER and S3_TEST_DB_PASSWORD to a disposable PostgreSQL database.
+ * PostgreSQL integration tests backed by the shared GHCR-based Testcontainers
+ * infrastructure.
  *
  * <p>Each test uses and drops only a randomly named schema. Flyway executes the
  * complete migration chain, including the neighbor seed migration. The seed
  * fixtures are checked and then cleared with TRUNCATE so assertions start from
  * deterministic empty tables. This affects only the test schema.
  */
-@EnabledIfEnvironmentVariable(named = "S3_TEST_DB_URL", matches = "^jdbc:postgresql:.*")
-class TransferPostgresIntegrationTest {
+@Testcontainers
+class TransferPostgresIntegrationTest extends TestcontainersSupport {
 
     @Configuration
     @EnableTransactionManagement
@@ -71,24 +70,16 @@ class TransferPostgresIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        String url = System.getenv("S3_TEST_DB_URL");
-        String user = System.getenv("S3_TEST_DB_USER");
-        String password = System.getenv("S3_TEST_DB_PASSWORD");
-
-        if (url == null || url.isBlank()
-                || user == null || user.isBlank()
-                || password == null || password.isBlank()) {
-            throw new IllegalStateException(
-                    "S3_TEST_DB_URL, S3_TEST_DB_USER and S3_TEST_DB_PASSWORD are required");
-        }
-        if (!url.startsWith("jdbc:postgresql:")) {
-            throw new IllegalArgumentException("S3_TEST_DB_URL must point to PostgreSQL");
-        }
+        String url = POSTGRES.getJdbcUrl();
+        String user = POSTGRES.getUsername();
+        String password = POSTGRES.getPassword();
 
         schema = "s3test_" + UUID.randomUUID().toString().replace("-", "");
         adminDataSource = new DriverManagerDataSource(url, user, password);
 
-        DriverManagerDataSource testDataSource = new DriverManagerDataSource(url, user, password);
+        DriverManagerDataSource testDataSource =
+                new DriverManagerDataSource(url, user, password);
+
         Properties props = new Properties();
         props.setProperty("currentSchema", schema);
         testDataSource.setConnectionProperties(props);
