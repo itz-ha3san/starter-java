@@ -1,0 +1,341 @@
+package edu.softwarelab.starter.integration;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Map;
+import java.util.Properties;
+import java.util.UUID;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.softwarelab.starter.domain.OutboxRepository;
+import edu.softwarelab.starter.domain.S5InquiryRepository;
+import edu.softwarelab.starter.domain.SagaStepRepository;
+import edu.softwarelab.starter.domain.Transfer;
+import edu.softwarelab.starter.domain.TransferRepository;
+import edu.softwarelab.starter.domain.TransferStatus;
+import edu.softwarelab.starter.messaging.MessageEnvelope;
+import edu.softwarelab.starter.service.S2CommandPublisher;
+import edu.softwarelab.starter.service.S2SettlementResultService;
+import edu.softwarelab.starter.service.S5InquiryCommandService;
+import edu.softwarelab.starter.service.S5InquiryResultService;
+import edu.softwarelab.starter.service.S5SettlementResultService;
+import edu.softwarelab.starter.service.SagaCommandService;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+@Testcontainers
+class SagaExternalTransferSettlementE2ETest extends TestcontainersSupport {
+    private String schema;
+    private DriverManagerDataSource adminDataSource;
+    private DriverManagerDataSource dataSource;
+    private JdbcTemplate jdbc;
+    private TransactionTemplate transactions;
+    private ObjectMapper mapper;
+
+    private TransferRepository transfers;
+    private OutboxRepository outbox;
+    private SagaStepRepository steps;
+
+    private SagaCommandService commands;
+    private S2CommandPublisher s2Commands;
+
+    private S2SettlementResultService s2Results;
+    private S5SettlementResultService s5Results;
+
+    private S5InquiryRepository inquiries;
+    private S5InquiryCommandService inquiryCommands;
+    private S5InquiryResultService inquiryResults;
+
+    @BeforeEach
+    void setUp() {
+        schema = "s3external_" + UUID.randomUUID().toString().replace("-", "");
+        adminDataSource = new DriverManagerDataSource(
+                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        dataSource = new DriverManagerDataSource(
+                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+
+        Properties properties = new Properties();
+        properties.setProperty("currentSchema", schema);
+        dataSource.setConnectionProperties(properties);
+
+        Flyway.configure()
+                .dataSource(dataSource)
+                .schemas(schema)
+                .defaultSchema(schema)
+                .createSchemas(true)
+                .locations("classpath:db/migration")
+                .load()
+                .migrate();
+
+        jdbc = new JdbcTemplate(dataSource);
+        transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+
+        mapper = new ObjectMapper().findAndRegisterModules();
+        transfers = new TransferRepository(jdbc);
+        outbox = new OutboxRepository(jdbc);
+        steps = new SagaStepRepository(jdbc);
+
+        commands = new SagaCommandService(outbox, steps, mapper);
+        s2Commands = new S2CommandPublisher(steps, outbox, mapper);
+        s2Results = new S2SettlementResultService(transfers, steps, commands, s2Commands, mapper);
+        s5Results = new S5SettlementResultService(transfers, commands, mapper);
+        inquiries = new S5InquiryRepository(jdbc);
+        inquiryCommands = new S5InquiryCommandService(inquiries, outbox, mapper);
+        inquiryResults = new S5InquiryResultService(transfers, inquiries, commands, mapper);
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (adminDataSource != null && schema != null)
+            new JdbcTemplate(adminDataSource).execute("DROP SCHEMA IF EXISTS \"" + schema + "\" CASCADE");
+    }
+
+    @Test
+    void externalTransferSettlesOnlyAfterS2ConfirmsCapture() {
+        Transfer transfer = createExternalTransfer();
+
+        transactions.executeWithoutResult(status -> {
+            transfers.save(transfer);
+            commands.enqueueExternalTransfer(transfer);
+        });
+
+        MessageEnvelope settledResult = s5ExecutionResult(transfer, "SETTLED");
+
+        S5SettlementResultService.Outcome s5Outcome = transactions.execute(status ->
+                s5Results.receive(settledResult.getMessageId(), settledResult));
+
+        assertEquals(S5SettlementResultService.Outcome.APPLIED, s5Outcome);
+
+        // S5 settlement alone must not finalize the S3 transfer.
+        assertEquals("CLEARING", status(transfer.id()));
+
+        assertEquals(1, count("SELECT COUNT(*) FROM outbox_messages " + "WHERE aggregate_id = ? AND topic = ?",
+                transfer.id(), SagaCommandService.S2_CAPTURE_TOPIC));
+
+        MessageEnvelope captureResult = s2Result(transfer, "s2-capture", "CaptureFundsResult.v3",
+                Map.of("status", "CAPTURED"));
+
+        transactions.executeWithoutResult(status -> s2Results.apply(captureResult));
+
+        assertEquals("SETTLED", status(transfer.id()));
+
+        assertEquals(1, count("SELECT COUNT(*) FROM transfer_events " +
+                "WHERE transfer_id = ? AND event_type = 'FUNDS_CAPTURED'", transfer.id()));
+
+        assertEquals(1, count("SELECT COUNT(*) FROM transfer_events " +
+                "WHERE transfer_id = ? AND event_type = 'TRANSFER_SETTLED'", transfer.id()));
+    }
+
+    @Test
+    void externalTransferFailsOnlyAfterS2ConfirmsRelease() {
+        Transfer transfer = createExternalTransfer();
+        prepareInquiry(transfer);
+        MessageEnvelope failedSnapshot = s5InquiryResult(transfer, "FAILED");
+
+        S5InquiryResultService.Outcome inquiryOutcome = transactions.execute(
+                status -> inquiryResults.receive(failedSnapshot));
+
+        assertEquals(S5InquiryResultService.Outcome.APPLIED, inquiryOutcome);
+
+        // An authoritative S5 failure starts compensation,
+        // but does not finalize the transfer yet.
+        assertEquals("COMPENSATING", status(transfer.id()));
+
+        assertEquals(1, count("SELECT COUNT(*) FROM outbox_messages " + "WHERE aggregate_id = ? AND topic = ?",
+                        transfer.id(), SagaCommandService.S2_RELEASE_TOPIC));
+
+        MessageEnvelope releaseResult = s2Result(transfer, "s2-release", "ReleaseFundsResult.v3",
+                Map.of("status", "RELEASED"));
+
+        transactions.executeWithoutResult(status -> s2Results.apply(releaseResult));
+        assertEquals("FAILED", status(transfer.id()));
+
+        assertEquals(1, count("SELECT COUNT(*) FROM transfer_events " +
+                        "WHERE transfer_id = ? AND event_type = 'FUNDS_RELEASED'",
+                        transfer.id()));
+
+        assertEquals(1, count("SELECT COUNT(*) FROM transfer_events " +
+                "WHERE transfer_id = ? AND event_type = 'TRANSFER_FAILED'",
+                transfer.id()));
+    }
+
+    @Test
+    void externalTransferSettlesOnlyAfterInquiryAndS2ConfirmCapture() {
+        Transfer transfer = createExternalTransfer();
+        prepareInquiry(transfer);
+
+        MessageEnvelope settledSnapshot = s5InquiryResult(transfer, "SETTLED");
+
+        S5InquiryResultService.Outcome inquiryOutcome = transactions.execute(
+                status -> inquiryResults.receive(settledSnapshot));
+
+        assertEquals(S5InquiryResultService.Outcome.APPLIED, inquiryOutcome);
+
+        // An authoritative Inquiry SETTLED snapshot queues CaptureFunds,
+        // but S3 must wait for S2's confirmation.
+        assertEquals("CLEARING", status(transfer.id()));
+
+        assertEquals(1, count("SELECT COUNT(*) FROM outbox_messages WHERE aggregate_id = ? AND topic = ?",
+                transfer.id(), SagaCommandService.S2_CAPTURE_TOPIC));
+
+        assertEquals(0, count("SELECT COUNT(*) FROM outbox_messages WHERE aggregate_id = ? AND topic = ?",
+                transfer.id(), SagaCommandService.S2_RELEASE_TOPIC));
+
+        MessageEnvelope captureResult = s2Result(transfer, "s2-capture", "CaptureFundsResult.v3",
+                Map.of("status", "CAPTURED"));
+
+        transactions.executeWithoutResult(
+                status -> s2Results.apply(captureResult));
+
+        assertEquals("SETTLED", status(transfer.id()));
+
+        assertEquals(1, count("SELECT COUNT(*) FROM transfer_events " +
+                "WHERE transfer_id = ? AND event_type = 'FUNDS_CAPTURED'", transfer.id()));
+
+        assertEquals(1, count("SELECT COUNT(*) FROM transfer_events " +
+                "WHERE transfer_id = ? AND event_type = 'TRANSFER_SETTLED'", transfer.id()));
+    }
+
+    private void prepareInquiry(Transfer transfer) {
+        transactions.executeWithoutResult(status -> {
+            transfers.save(transfer);
+            commands.enqueueExternalTransfer(transfer);
+            OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+
+            inquiries.startTracking(transfer.id(), now);
+            inquiryCommands.enqueue(transfer, 1, now.plusSeconds(60));
+        });
+    }
+
+    private MessageEnvelope s5ExecutionResult(Transfer transfer, String snapshotStatus) {
+        return MessageEnvelope.builder()
+                .messageId(UUID.randomUUID())
+                .schemaVersion("3.0")
+                .transactionId(transfer.id())
+                .correlationId(transfer.correlationId())
+                .causationId(commands.messageId(
+                        "s5-external-transfer", transfer.id()))
+                .occurredAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .producer("S5-STL")
+                .messageType("ExecuteExternalTransferResult.v3")
+                .operationId(commands.operationId(
+                        "s5-external-transfer", transfer.id()))
+                .outcome("APPLIED")
+                .data(Map.of(
+                        "dest_iban", transfer.destIban(),
+                        "amount", transfer.amount(),
+                        "currency", transfer.currency(),
+                        "external_reference", "S5-EXEC-" + transfer.id(),
+                        "status", snapshotStatus,
+                        "updated_at", OffsetDateTime.now(ZoneOffset.UTC).toString()))
+                .build();
+    }
+
+    private MessageEnvelope s5InquiryResult(Transfer transfer, String snapshotStatus) {
+        return MessageEnvelope.builder()
+                .messageId(UUID.randomUUID())
+                .schemaVersion("3.0")
+                .transactionId(transfer.id())
+                .correlationId(transfer.correlationId())
+                .causationId(currentInquiryMessageId(transfer.id()))
+                .occurredAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .producer("S5-STL")
+                .messageType("InquireExternalTransferResult.v3")
+                .operationId(currentInquiryOperationId(transfer.id()))
+                .outcome("APPLIED")
+                .data(Map.of(
+                        "dest_iban", transfer.destIban(),
+                        "amount", transfer.amount(),
+                        "currency", transfer.currency(),
+                        "external_reference", "S5-INQ-" + transfer.id(),
+                        "status", snapshotStatus,
+                        "updated_at", OffsetDateTime.now(ZoneOffset.UTC).toString()))
+                .build();
+    }
+
+    private MessageEnvelope s2Result(Transfer transfer, String step, String messageType, Map<String, Object> data) {
+        return MessageEnvelope.builder()
+                .messageId(UUID.randomUUID())
+                .schemaVersion("3.0")
+                .transactionId(transfer.id())
+                .correlationId(transfer.correlationId())
+                .causationId(commands.messageId(step, transfer.id()))
+                .occurredAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .producer("S2-LDG")
+                .messageType(messageType)
+                .operationId(commands.operationId(step, transfer.id()))
+                .outcome("APPLIED")
+                .data(data)
+                .build();
+    }
+
+    private UUID currentInquiryMessageId(UUID transferId) {
+        return jdbc.queryForObject("""
+                SELECT message_id
+                  FROM s5_inquiry_attempts
+                 WHERE transfer_id = ?
+                 ORDER BY attempt_no DESC
+                 LIMIT 1
+                """, UUID.class, transferId);
+    }
+
+    private UUID currentInquiryOperationId(UUID transferId) {
+        return jdbc.queryForObject("""
+                SELECT operation_id
+                  FROM s5_inquiry_attempts
+                 WHERE transfer_id = ?
+                 ORDER BY attempt_no DESC
+                 LIMIT 1
+                """, UUID.class, transferId);
+    }
+
+    private Transfer createExternalTransfer() {
+        UUID id = UUID.randomUUID();
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+
+        return new Transfer(
+                id,
+                "001200456789",
+                null,
+                "IR123456789012345678901234",
+                UUID.randomUUID(),
+                null,
+                2_500_000L,
+                "IRR",
+                TransferStatus.CLEARING,
+                false,
+                "KAN-37 external settlement",
+                "kan37-external-" + id,
+                UUID.randomUUID(),
+                "b".repeat(64),
+                "APPROVED",
+                10,
+                null,
+                now,
+                now,
+                0L,
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                null,
+                null,
+                null);
+    }
+
+    private String status(UUID transferId) {
+        return jdbc.queryForObject("SELECT status FROM transfers WHERE id = ?", String.class, transferId);
+    }
+
+    private int count(String sql, Object... args) {
+        Integer value = jdbc.queryForObject(sql, Integer.class, args);
+        return value == null ? 0 : value;
+    }
+}
