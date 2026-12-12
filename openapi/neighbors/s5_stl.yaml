@@ -3,13 +3,27 @@ info:
   title: S5-STL → S3-PAY Settlement Webhook (Consumer Proposal)
   version: 0.1.0
   description: >-
-    Consumer-side proposal added for Session 09. The current checked-in S5 AsyncAPI
-    contract defines Kafka results; the course task additionally requires an HTTP
-    Webhook. This file documents the S3 receiver shape only. It is not provider
-    approval. S5 must confirm callback URL, authentication, signing/key rotation,
-    retry schedule, timeout, and delivery identity rules before production exposure.
+    S5 external-transfer integration uses Kafka for ExecuteExternalTransfer
+    and InquireExternalTransfer commands and their result messages. S5 also
+    supports HTTP Webhook delivery for ExecuteExternalTransferResult.v3 as
+    an additional result-delivery transport.
+
+    Kafka and HTTP Webhook deliveries represent the same logical result event.
+    Both transports MUST preserve the same message_id and exact event payload.
+    S3 processes both transports through one shared result processor and
+    durable inbox, deduplicating by message_id. An exact duplicate must not
+    cause a second business effect; reuse of an event ID with a different
+    payload must be rejected and audited.
+
+    Kafka Inquiry remains the reconciliation and recovery mechanism.
+    Webhook delivery does not replace Inquiry and does not by itself establish
+    final settlement. S3 inspects the S5 snapshot status and waits for the
+    corresponding S2 CaptureFunds or ReleaseFunds confirmation.
+
+    This file documents the S3 receiver contract. Provider-specific callback
+    URL, authentication, signing and key rotation, retry schedule, timeout,
+    and delivery guarantees must be agreed with S5 before production exposure.
     Until then, keep the receiver behind the internal service network/API gateway.
-  x-contract-status: proposed-pending-s5-provider-approval
 servers:
   - url: http://localhost:8083/api/v1
     description: Local S3 consumer
