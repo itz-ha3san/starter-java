@@ -123,7 +123,7 @@ public class S5SettlementResultService {
             if (!claimFinalDecision(transfer, "FAILED", eventId, payloadHash, envelope)) {
                 return Outcome.IGNORED;
             }
-            beginRelease(transfer, eventId, envelope,
+            beginRelease(transfer, eventId, envelope, null,
                     Map.of("reason", "S5 rejected the external settlement command",
                             "error", envelope.getError()));
             return Outcome.APPLIED;
@@ -167,12 +167,29 @@ public class S5SettlementResultService {
                 if (!claimFinalDecision(transfer, "FAILED", eventId, payloadHash, envelope)) {
                     return Outcome.IGNORED;
                 }
-                beginRelease(transfer, eventId, envelope,
+                beginRelease(transfer, eventId, envelope, data.externalReference(),
                         Map.of("reason", "S5 reported a definitive settlement failure",
-                                "external_reference", data.externalReference() == null ? "" : data.externalReference()));
+                                "external_reference", data.externalReference()));
             }
-            case "UNKNOWN" -> log.warn("S5 status UNKNOWN; keeping transfer non-terminal transfer={} event_id={}",
-                    transferId, eventId);
+            case "UNKNOWN" -> {
+                if (!awaitingS5FinalDecision(transfer.status())) {
+                    audit(transferId, TransferEventType.S5_RESULT_IGNORED, eventId, envelope,
+                            Map.of(
+                                    "reason", "S5 UNKNOWN snapshot arrived outside the external-settlement decision window",
+                                    "current_status", transfer.status().name()));
+                    return Outcome.IGNORED;
+                }
+
+                if (!transfers.updateExternalReferenceAndStatus(
+                        transfer.id(),
+                        data.externalReference(),
+                        transfer.status(),
+                        transfer.version()))
+                    throw new IllegalStateException("Could not persist S5 external reference for UNKNOWN snapshot");
+
+                log.warn("S5 status UNKNOWN; reference persisted and transfer remains non-terminal transfer={} event_id={}",
+                        transferId, eventId);
+            }
             default -> throw new IllegalArgumentException("Unsupported S5 external transfer status: " + data.status());
         }
         return Outcome.APPLIED;
@@ -251,14 +268,21 @@ public class S5SettlementResultService {
     }
 
     private void beginRelease(Transfer transfer, UUID eventId,
-                              MessageEnvelope envelope, Object reason) {
+                              MessageEnvelope envelope,
+                              String externalReference,
+                              Object reason) {
         if (transfer.status() == TransferStatus.FUNDS_RESERVED
                 || transfer.status() == TransferStatus.CLEARING
                 || transfer.status() == TransferStatus.EXECUTING) {
             UUID commandId = commands.enqueueReleaseFunds(transfer);
-            if (!transfers.updateStatus(transfer.id(), TransferStatus.COMPENSATING, transfer.version())) {
-                throw new IllegalStateException("Could not enter COMPENSATING before S2 release");
-            }
+
+            if (!transfers.updateExternalReferenceAndStatus(
+                    transfer.id(),
+                    externalReference,
+                    TransferStatus.COMPENSATING,
+                    transfer.version()))
+                throw new IllegalStateException("Could not persist S5 reference/enter COMPENSATING before S2 release");
+
             audit(transfer.id(), TransferEventType.FUNDS_RELEASE_REQUESTED, eventId, envelope,
                     Map.of("command_message_id", commandId,
                             "operation_id", commands.operationId("s2-release", transfer.id()),
@@ -280,11 +304,34 @@ public class S5SettlementResultService {
     }
 
     private static void validateImmutableTransferFacts(Transfer transfer, ExternalTransferResultData result) {
+        if (result.destIban() == null
+                || !result.destIban().equals(transfer.destIban()))
+            throw new IllegalArgumentException("S5 result destination IBAN does not match the persisted transfer");
+
         if (result.amount() != transfer.amount()
                 || !"IRR".equals(result.currency())
-                || (result.destIban() != null && !result.destIban().equals(transfer.destIban()))) {
-            throw new IllegalArgumentException("S5 result does not match the persisted transfer intent");
-        }
+                || !transfer.currency().equals(result.currency()))
+            throw new IllegalArgumentException("S5 result amount/currency does not match the persisted transfer");
+
+        if (result.externalReference() == null
+                || result.externalReference().isBlank())
+            throw new IllegalArgumentException("S5 result requires a non-blank external_reference");
+
+        if (result.updatedAt() == null)
+            throw new IllegalArgumentException("S5 result requires updated_at");
+
+        if (!java.util.Set.of(
+                "ACCEPTED",
+                "PROCESSING",
+                "SETTLED",
+                "FAILED",
+                "UNKNOWN"
+        ).contains(result.status()))
+            throw new IllegalArgumentException("Unsupported S5 external transfer status: " + result.status());
+
+        if (transfer.externalReference() != null
+                && !transfer.externalReference().equals(result.externalReference()))
+            throw new IllegalArgumentException("S5 external_reference conflicts with the previously recorded reference");
     }
 
     private static boolean isTerminal(TransferStatus status) {

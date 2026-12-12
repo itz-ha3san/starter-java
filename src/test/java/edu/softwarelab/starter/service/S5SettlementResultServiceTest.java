@@ -165,14 +165,22 @@ class S5SettlementResultServiceTest {
                 .thenReturn(true);
         when(transfers.registerS5FinalDecision(eq(TRANSFER_ID), eq("FAILED"), eq(EVENT_ID), anyString()))
                 .thenReturn(TransferRepository.S5FinalDecisionRegistration.RECORDED);
-        when(transfers.updateStatus(TRANSFER_ID, TransferStatus.COMPENSATING, 4L)).thenReturn(true);
+        when(transfers.updateExternalReferenceAndStatus(
+                TRANSFER_ID,
+                "S5-REF-001",
+                TransferStatus.COMPENSATING,
+                4L)).thenReturn(true);
 
         assertEquals(S5SettlementResultService.Outcome.APPLIED,
                 service.receive(EVENT_ID, envelope("APPLIED", "FAILED", Map.of())));
 
         verify(outbox).enqueue(any(UUID.class), eq(TRANSFER_ID),
                 eq(SagaCommandService.S2_RELEASE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
-        verify(transfers).updateStatus(TRANSFER_ID, TransferStatus.COMPENSATING, 4L);
+        verify(transfers).updateExternalReferenceAndStatus(
+                TRANSFER_ID,
+                "S5-REF-001",
+                TransferStatus.COMPENSATING,
+                4L);
         verify(transfers, never()).updateStatus(TRANSFER_ID, TransferStatus.FAILED, 4L);
 
         verify(sagaSteps).ensureStep(TRANSFER_ID, "s2-release");
@@ -213,7 +221,11 @@ class S5SettlementResultServiceTest {
                 .thenReturn(TransferRepository.S5FinalDecisionRegistration.RECORDED);
         when(transfers.registerS5FinalDecision(eq(TRANSFER_ID), eq("SETTLED"), eq(SECOND_EVENT_ID), anyString()))
                 .thenReturn(TransferRepository.S5FinalDecisionRegistration.CONFLICTING_DECISION);
-        when(transfers.updateStatus(TRANSFER_ID, TransferStatus.COMPENSATING, 4L)).thenReturn(true);
+        when(transfers.updateExternalReferenceAndStatus(
+                TRANSFER_ID,
+                "S5-REF-001",
+                TransferStatus.COMPENSATING,
+                4L)).thenReturn(true);
 
         assertEquals(S5SettlementResultService.Outcome.APPLIED,
                 service.receive(EVENT_ID, envelope(EVENT_ID, "APPLIED", "FAILED", Map.of())));
@@ -232,6 +244,51 @@ class S5SettlementResultServiceTest {
         assertThrows(IllegalArgumentException.class,
                 () -> service.receive(UUID.randomUUID(), body));
         verify(transfers, never()).findByIdForUpdate(any());
+    }
+
+    @Test
+    void unknownSnapshotPersistsReferenceWithoutChangingTransferState() {
+        Transfer transfer = transfer(TransferStatus.CLEARING);
+
+        when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
+        when(transfers.registerProcessedEvent(
+                eq("S5"), eq(EVENT_ID), eq(TRANSFER_ID), anyString()))
+                .thenReturn(true);
+
+        when(transfers.updateExternalReferenceAndStatus(
+                TRANSFER_ID,
+                "S5-REF-001",
+                TransferStatus.CLEARING,
+                4L)).thenReturn(true);
+
+        assertEquals(S5SettlementResultService.Outcome.APPLIED,
+                service.receive(EVENT_ID, envelope("APPLIED", "UNKNOWN", Map.of())));
+
+        verify(transfers).updateExternalReferenceAndStatus(
+                TRANSFER_ID,
+                "S5-REF-001",
+                TransferStatus.CLEARING,
+                4L);
+
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+        verify(transfers, never()).updateStatus(any(), any(), anyLong());
+    }
+
+    @Test
+    void appliedSnapshotWithBlankExternalReferenceIsRejected() {
+        Transfer transfer = transfer(TransferStatus.FUNDS_RESERVED);
+
+        when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
+
+        when(transfers.registerProcessedEvent(eq("S5"), eq(EVENT_ID), eq(TRANSFER_ID), anyString()))
+                .thenReturn(true);
+
+        assertThrows(IllegalArgumentException.class, () -> service.receive(
+                        EVENT_ID,
+                        envelope("APPLIED", "SETTLED", Map.of("external_reference", " "))));
+
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+        verify(transfers, never()).updateExternalReferenceAndStatus(any(), any(), any(), anyLong());
     }
 
     private MessageEnvelope nonFinalEnvelope(UUID eventId, String outcome) {
