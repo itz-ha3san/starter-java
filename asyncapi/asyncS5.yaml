@@ -2,10 +2,14 @@ asyncapi: 3.0.0
 info:
   title: LabBank S3 ↔ S5 — IBAN destination and typed replies — PROPOSED
   version: 0.4.0
-  description: 'S3 perspective. Proposed breaking wire v3. Destination account number replaced by dest_iban; transfer
-    and inquiry have distinct reply types and explicit reply mappings. Baseline: S5 section of api.txt plus user-requested
-    IBAN correction. api.txt does not define success response bodies: snapshot fields, statuses and S5 reference
-    semantics below require provider agreement. This file does not prove S5 Kafka implementation.'
+  description: >-
+    S3 perspective. Kafka carries ExecuteExternalTransfer and
+    InquireExternalTransfer commands from S3 to S5 and typed operation
+    results from S5 to S3. S5 also delivers ExecuteExternalTransferResult.v3
+    to S3 through the HTTP settlement webhook documented in
+    openapi/Payment.yaml. Kafka and HTTP are two delivery transports for
+    the same logical result event, not separate financial operations.
+    The event message_id and payload must be identical across transports.
 defaultContentType: application/json
 servers:
   local:
@@ -736,10 +740,26 @@ x-contract-rules:
     PENDING has neither, does not permit workflow advancement, and requires durable eventual completion/recovery
     or inquiry. Error problem.status is HTTP-equivalent metadata, not a Kafka response code. Broker auth/ACL/size
     failures may yield no application reply.
-  followup: This proposal uses polling for later settlement updates; no unsolicited final-result push event is invented.
-    S3 continues inquiries for ACCEPTED/PROCESSING/UNKNOWN. A new status-update push topic can be agreed separately.
-    Payment may remain non-final for a batch network. Poll interval, deadlines and recovery/escalation policies
-    require measurable provider agreement.
+  followup: >-
+    S5 may push execution-result updates through the HTTP settlement webhook.
+    S3 also uses Kafka InquireExternalTransfer for authoritative status
+    reconciliation, recovery and polling when a result is delayed or missing.
+    Webhook delivery does not replace Inquiry. Inquiry results are returned
+    through the Kafka reply channel. Poll intervals, deadlines and
+    recovery/escalation policies require measurable agreement.
+  dual-delivery: >-
+    ExecuteExternalTransferResult.v3 may reach S3 through Kafka and HTTP
+    Webhook. Both transports represent the same logical event and MUST carry
+    identical message_id and payload. S3 uses message_id as the global event
+    identity across both transports. A single durable inbox/deduplication
+    mechanism MUST be shared by both ingress adapters. The first valid
+    delivery is processed; an identical subsequent delivery is acknowledged
+    as duplicate without repeating business effects. Reusing message_id with
+    a different payload or transaction_id is a conflict and must be rejected
+    and audited. Distinct status updates use distinct message_id values.
+    Kafka record key remains transaction_id; HTTP X-LabBank-Event-Id equals
+    body.message_id. Both adapters delegate to the same application-level
+    result processor.
   safety: S3 must not label the payment settled at ACCEPTED or PROCESSING; only SETTLED supplies final S5 settlement
     evidence under this agreed contract. S3 coordinates the ledger saga separately. Do not release/reverse holds
     or resubmit on timeout, UNKNOWN, missing result or NOT_FOUND alone. FAILED permits compensation only after authoritative
@@ -752,8 +772,12 @@ x-contract-rules:
   security: Payload producer is not authentication. TLS/SASL, ACLs, principal authorization, credentials via environment,
     data retention, masking and DLQ policy require S5/deployment agreement. Do not automatically reuse S1 token
     audience for S5.
-  approval-and-compatibility: 'Breaking proposed v3: all topic suffixes v3, schema_version3.0 and message_typev3.
-    S5 must approve Kafka support, new typed response/snapshot fields/status semantics/reference and recovery rules.
-    api.txt specifies no detailed response body. Coordinate migration from v2; do not run both generations for one
-    transfer without shared dedup. S5 inquiry HTTP path /api/v1/ldg/inquiry in api.txt needs confirmation. Only
-    this standalone file is revised, not master asyncAPI, HTTP files, code or broker config.'
+  approval-and-compatibility: >-
+    Breaking proposed v3: all topic suffixes v3, schema_version 3.0 and
+    message_type v3. Kafka transport support and the requested typed response
+    fields are confirmed. HTTP Webhook is also implemented as a second
+    result-delivery transport and is documented in openapi/Payment.yaml.
+    Remaining provider/deployment agreements include authentication,
+    TLS, retry policy, timeouts, retention, status-transition semantics
+    and recovery guarantees. Coordinate migration from v2; do not run both
+    generations for one transfer without shared deduplication.

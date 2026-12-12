@@ -8,10 +8,10 @@ info:
     S4-to-S3 human-review callback use the HTTP contracts in
     openapi/neighbors/ (ADR-0003 records the S4 First-Contract exception).
     S2 commands/results continue to use Kafka as documented in asyncapi/asyncS2.yaml.
-    S5 external settlement commands/results retain the current Kafka compatibility
-    channel while Session 09 adds the required S5-to-S3 HTTP Webhook receiver.
-    The proposed S5 callback contract is in openapi/neighbors/s5_stl.yaml and
-    remains pending provider confirmation of callback URL, authentication and retry policy.
+    S5 external settlement commands and inquiries use Kafka as documented
+    in asyncapi/asyncS5.yaml. S5 execution results can also be delivered
+    through the HTTP settlement webhook below. Both delivery channels
+    share the same event identity and business processing path.
   contact:
     name: LabBank S3 Team
 servers:
@@ -61,12 +61,15 @@ paths:
       operationId: receiveS5SettlementWebhook
       summary: Receive an S5 external-transfer settlement event
       description: >-
-        Consumer-side contract for Session 09. S5 delivers ExecuteExternalTransferResult.v3
-        at least once. X-LabBank-Event-Id equals envelope.message_id and remains stable
-        across retries; S3 commits the event inbox and lifecycle effects before returning
-        2xx. Exact provider callback URL, authentication and retry policy require S5
-        team confirmation. Until then this route must remain behind the internal service
-        network/API gateway and is not an externally published callback address.
+        S5 delivers ExecuteExternalTransferResult.v3 through HTTP. The same
+        logical event may also arrive through the Kafka result topic defined
+        in asyncapi/asyncS5.yaml. Both deliveries use the same message_id
+        and identical payload. S3 deduplicates globally across both transports
+        using a durable inbox keyed by message_id. An identical duplicate
+        is acknowledged without repeating business effects; reuse of an event
+        ID with a different payload or transfer is rejected. Both transports
+        delegate to the same result processor. S3 commits the inbox record
+        and required state/outbox changes before returning 2xx.
       tags: [webhooks]
       parameters:
         - name: X-LabBank-Event-Id
@@ -762,7 +765,13 @@ components:
               type: string
               format: date-time
               pattern: Z$
-          required: [amount, currency, status, updated_at]
+          required:
+            - dest_iban
+            - amount
+            - currency
+            - external_reference
+            - status
+            - updated_at
         error:
           type: object
           additionalProperties: true

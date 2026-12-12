@@ -3,13 +3,27 @@ info:
   title: S5-STL → S3-PAY Settlement Webhook (Consumer Proposal)
   version: 0.1.0
   description: >-
-    Consumer-side proposal added for Session 09. The current checked-in S5 AsyncAPI
-    contract defines Kafka results; the course task additionally requires an HTTP
-    Webhook. This file documents the S3 receiver shape only. It is not provider
-    approval. S5 must confirm callback URL, authentication, signing/key rotation,
-    retry schedule, timeout, and delivery identity rules before production exposure.
+    S5 external-transfer integration uses Kafka for ExecuteExternalTransfer
+    and InquireExternalTransfer commands and their result messages. S5 also
+    supports HTTP Webhook delivery for ExecuteExternalTransferResult.v3 as
+    an additional result-delivery transport.
+
+    Kafka and HTTP Webhook deliveries represent the same logical result event.
+    Both transports MUST preserve the same message_id and exact event payload.
+    S3 processes both transports through one shared result processor and
+    durable inbox, deduplicating by message_id. An exact duplicate must not
+    cause a second business effect; reuse of an event ID with a different
+    payload must be rejected and audited.
+
+    Kafka Inquiry remains the reconciliation and recovery mechanism.
+    Webhook delivery does not replace Inquiry and does not by itself establish
+    final settlement. S3 inspects the S5 snapshot status and waits for the
+    corresponding S2 CaptureFunds or ReleaseFunds confirmation.
+
+    This file documents the S3 receiver contract. Provider-specific callback
+    URL, authentication, signing and key rotation, retry schedule, timeout,
+    and delivery guarantees must be agreed with S5 before production exposure.
     Until then, keep the receiver behind the internal service network/API gateway.
-  x-contract-status: proposed-pending-s5-provider-approval
 servers:
   - url: http://localhost:8083/api/v1
     description: Local S3 consumer
@@ -47,7 +61,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ExecuteExternalTransferResult'
+              $ref: '../Payment.yaml#/components/schemas/S5SettlementResultEnvelope'
             examples:
               settled:
                 value:
@@ -74,168 +88,28 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/WebhookReceipt'
+                $ref: '../Payment.yaml#/components/schemas/S5WebhookReceipt'
         '400':
           description: Envelope, identity or business fields are invalid.
           content:
             application/problem+json:
               schema:
-                $ref: '#/components/schemas/Problem'
+                $ref: '../Payment.yaml#/components/schemas/Problem'
         '404':
           description: The referenced S3 transfer does not exist.
           content:
             application/problem+json:
               schema:
-                $ref: '#/components/schemas/Problem'
+                $ref: '../Payment.yaml#/components/schemas/Problem'
         '409':
           description: Event ID was reused with a different payload or transfer.
           content:
             application/problem+json:
               schema:
-                $ref: '#/components/schemas/Problem'
+                $ref: '../Payment.yaml#/components/schemas/Problem'
         '503':
           description: S3 could not commit the event. S5 may retry the identical event.
           content:
             application/problem+json:
               schema:
-                $ref: '#/components/schemas/Problem'
-components:
-  schemas:
-    ExecuteExternalTransferResult:
-      type: object
-      additionalProperties: false
-      properties:
-        message_id:
-          type: string
-          format: uuid
-        schema_version:
-          type: string
-          const: '3.0'
-        transaction_id:
-          type: string
-          format: uuid
-        correlation_id:
-          type: string
-          format: uuid
-        causation_id:
-          type: string
-          format: uuid
-        occurred_at:
-          type: string
-          format: date-time
-          pattern: Z$
-        producer:
-          type: string
-          const: S5-STL
-        message_type:
-          type: string
-          const: ExecuteExternalTransferResult.v3
-        operation_id:
-          type: string
-          format: uuid
-        outcome:
-          type: string
-          enum: [APPLIED, REJECTED, UNKNOWN, PENDING]
-        data:
-          $ref: '#/components/schemas/ExternalTransferResultData'
-        error:
-          type: object
-          additionalProperties: true
-      required:
-        - message_id
-        - schema_version
-        - transaction_id
-        - correlation_id
-        - causation_id
-        - occurred_at
-        - producer
-        - message_type
-        - operation_id
-        - outcome
-      allOf:
-        - if:
-            properties:
-              outcome:
-                const: APPLIED
-            required: [outcome]
-          then:
-            required: [data]
-            not:
-              required: [error]
-        - if:
-            properties:
-              outcome:
-                enum: [REJECTED, UNKNOWN]
-            required: [outcome]
-          then:
-            required: [error]
-            not:
-              required: [data]
-        - if:
-            properties:
-              outcome:
-                const: PENDING
-            required: [outcome]
-          then:
-            not:
-              anyOf:
-                - required: [data]
-                - required: [error]
-    ExternalTransferResultData:
-      type: object
-      additionalProperties: false
-      properties:
-        dest_iban:
-          type: string
-          pattern: ^IR[0-9]{24}$
-        amount:
-          type: integer
-          format: int64
-          minimum: 1
-        currency:
-          type: string
-          const: IRR
-        external_reference:
-          type: string
-          minLength: 1
-        status:
-          type: string
-          enum: [ACCEPTED, PROCESSING, SETTLED, FAILED, UNKNOWN]
-        updated_at:
-          type: string
-          format: date-time
-          pattern: Z$
-      required: [amount, currency, status, updated_at]
-    WebhookReceipt:
-      type: object
-      additionalProperties: false
-      properties:
-        event_id:
-          type: string
-          format: uuid
-        result:
-          type: string
-          enum: [APPLIED, DUPLICATE, IGNORED]
-        duplicate:
-          type: boolean
-      required: [event_id, result, duplicate]
-    Problem:
-      type: object
-      additionalProperties: true
-      properties:
-        type:
-          type: string
-          format: uri
-        title:
-          type: string
-        status:
-          type: integer
-        detail:
-          type: string
-        code:
-          type: string
-          enum: [VALIDATION_ERROR, NOT_FOUND, IDEMPOTENCY_KEY_REUSED, SERVICE_UNAVAILABLE]
-        correlation_id:
-          type: string
-          format: uuid
-      required: [type, title, status, detail, code]
+                $ref: '../Payment.yaml#/components/schemas/Problem'
