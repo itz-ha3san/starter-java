@@ -168,6 +168,43 @@ class SagaExternalTransferSettlementE2ETest extends TestcontainersSupport {
                 transfer.id()));
     }
 
+    @Test
+    void externalTransferSettlesOnlyAfterInquiryAndS2ConfirmCapture() {
+        Transfer transfer = createExternalTransfer();
+        prepareInquiry(transfer);
+
+        MessageEnvelope settledSnapshot = s5InquiryResult(transfer, "SETTLED");
+
+        S5InquiryResultService.Outcome inquiryOutcome = transactions.execute(
+                status -> inquiryResults.receive(settledSnapshot));
+
+        assertEquals(S5InquiryResultService.Outcome.APPLIED, inquiryOutcome);
+
+        // An authoritative Inquiry SETTLED snapshot queues CaptureFunds,
+        // but S3 must wait for S2's confirmation.
+        assertEquals("CLEARING", status(transfer.id()));
+
+        assertEquals(1, count("SELECT COUNT(*) FROM outbox_messages WHERE aggregate_id = ? AND topic = ?",
+                transfer.id(), SagaCommandService.S2_CAPTURE_TOPIC));
+
+        assertEquals(0, count("SELECT COUNT(*) FROM outbox_messages WHERE aggregate_id = ? AND topic = ?",
+                transfer.id(), SagaCommandService.S2_RELEASE_TOPIC));
+
+        MessageEnvelope captureResult = s2Result(transfer, "s2-capture", "CaptureFundsResult.v3",
+                Map.of("status", "CAPTURED"));
+
+        transactions.executeWithoutResult(
+                status -> s2Results.apply(captureResult));
+
+        assertEquals("SETTLED", status(transfer.id()));
+
+        assertEquals(1, count("SELECT COUNT(*) FROM transfer_events " +
+                "WHERE transfer_id = ? AND event_type = 'FUNDS_CAPTURED'", transfer.id()));
+
+        assertEquals(1, count("SELECT COUNT(*) FROM transfer_events " +
+                "WHERE transfer_id = ? AND event_type = 'TRANSFER_SETTLED'", transfer.id()));
+    }
+
     private void prepareInquiry(Transfer transfer) {
         transactions.executeWithoutResult(status -> {
             transfers.save(transfer);
