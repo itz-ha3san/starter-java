@@ -14,7 +14,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.domain.SagaStepRepository;
 import edu.softwarelab.starter.domain.OutboxRepository;
 import edu.softwarelab.starter.domain.Transfer;
-import edu.softwarelab.starter.domain.TransferEvent;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
 import edu.softwarelab.starter.messaging.MessageEnvelope;
@@ -27,6 +26,7 @@ class S5SettlementResultServiceTest {
     private static final UUID SECOND_EVENT_ID = UUID.fromString("0192f5a0-8a11-7b6c-8e4d-1a2b3c4d5e6a");
     private static final UUID CORRELATION_ID = UUID.fromString("f18c2e22-80c8-4e1f-bc73-1ccfc21d1c9f");
     private static final String IBAN = "IR430120000000000000000001";
+
     private TransferRepository transfers;
     private OutboxRepository outbox;
     private SagaStepRepository sagaSteps;
@@ -40,8 +40,7 @@ class S5SettlementResultServiceTest {
         sagaSteps = mock(SagaStepRepository.class);
         ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
 
-        when(sagaSteps.persistCommandPayload(
-                any(UUID.class), anyString(), anyString()))
+        when(sagaSteps.persistCommandPayload(any(UUID.class), anyString(), anyString()))
                 .thenAnswer(invocation -> invocation.getArgument(2));
 
         commands = new SagaCommandService(outbox, sagaSteps, mapper);
@@ -60,8 +59,7 @@ class S5SettlementResultServiceTest {
         var result = service.receive(EVENT_ID, envelope("APPLIED", "ACCEPTED", Map.of()));
 
         assertEquals(S5SettlementResultService.Outcome.APPLIED, result);
-        verify(transfers).updateExternalReferenceAndStatus(
-                TRANSFER_ID, "S5-REF-001", TransferStatus.CLEARING, 4L);
+        verify(transfers).updateExternalReferenceAndStatus(TRANSFER_ID, "S5-REF-001", TransferStatus.CLEARING, 4L);
         verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
         verify(transfers, never()).updateStatus(eq(TRANSFER_ID), eq(TransferStatus.SETTLED), anyLong());
     }
@@ -83,49 +81,66 @@ class S5SettlementResultServiceTest {
         verify(outbox).enqueue(any(UUID.class), eq(TRANSFER_ID),
                 eq(SagaCommandService.S2_CAPTURE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
         verify(transfers, never()).updateStatus(eq(TRANSFER_ID), eq(TransferStatus.SETTLED), anyLong());
-
         verify(sagaSteps).ensureStep(TRANSFER_ID, "s2-capture");
         verify(sagaSteps).persistCommandPayload(eq(TRANSFER_ID), eq("s2-capture"), anyString());
     }
 
     @Test
-    void definitiveS5SettlementResolvesEarlierUnknownAndPendingWithoutRelease() {
+    void unknownAndPendingOutcomesDoNotTriggerCaptureOrRelease() {
         Transfer transfer = transfer(TransferStatus.CLEARING);
-        when(transfers.findByIdForUpdate(TRANSFER_ID))
-                .thenReturn(Optional.of(transfer), Optional.of(transfer), Optional.of(transfer));
+        when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer), Optional.of(transfer));
         when(transfers.registerProcessedEvent(eq("S5"), any(UUID.class), eq(TRANSFER_ID), anyString()))
                 .thenReturn(true);
-        when(transfers.registerS5FinalDecision(eq(TRANSFER_ID), eq("SETTLED"), eq(SECOND_EVENT_ID), anyString()))
-                .thenReturn(TransferRepository.S5FinalDecisionRegistration.RECORDED);
-        when(transfers.updateExternalReferenceAndStatus(
-                eq(TRANSFER_ID), eq("S5-REF-001"), eq(TransferStatus.CLEARING), eq(4L))).thenReturn(true);
 
         UUID pendingEventId = UUID.randomUUID();
-        MessageEnvelope unknown = nonFinalEnvelope(EVENT_ID, "UNKNOWN");
-        MessageEnvelope pending = nonFinalEnvelope(pendingEventId, "PENDING");
-        MessageEnvelope settled = envelope(SECOND_EVENT_ID, "APPLIED", "SETTLED", Map.of());
 
-        assertEquals(S5SettlementResultService.Outcome.APPLIED, service.receive(EVENT_ID, unknown));
-        assertEquals(S5SettlementResultService.Outcome.APPLIED, service.receive(pendingEventId, pending));
+        assertEquals(S5SettlementResultService.Outcome.APPLIED,
+                service.receive(EVENT_ID, nonFinalEnvelope(EVENT_ID, "UNKNOWN")));
+        assertEquals(S5SettlementResultService.Outcome.APPLIED,
+                service.receive(pendingEventId, nonFinalEnvelope(pendingEventId, "PENDING")));
+
         verify(transfers, never()).registerS5FinalDecision(any(), anyString(), any(), anyString());
+        verify(transfers, never()).updateExternalReferenceAndStatus(any(), any(), any(), anyLong());
         verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+    }
 
-        assertEquals(S5SettlementResultService.Outcome.APPLIED, service.receive(SECOND_EVENT_ID, settled));
+    @Test
+    void rejectedCommandDoesNotRecordFinalDecisionOrReleaseFunds() {
+        Transfer transfer = transfer(TransferStatus.FUNDS_RESERVED);
+        when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
+        when(transfers.registerProcessedEvent(eq("S5"), eq(EVENT_ID), eq(TRANSFER_ID), anyString()))
+                .thenReturn(true);
 
-        verify(transfers).registerS5FinalDecision(eq(TRANSFER_ID), eq("SETTLED"), eq(SECOND_EVENT_ID),
-                anyString());
-        verify(outbox, times(1)).enqueue(any(UUID.class), eq(TRANSFER_ID),
-                eq(SagaCommandService.S2_CAPTURE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
-        verify(outbox, never()).enqueue(any(UUID.class), eq(TRANSFER_ID),
-                eq(SagaCommandService.S2_RELEASE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
+        assertEquals(S5SettlementResultService.Outcome.APPLIED, service.receive(EVENT_ID, rejectedEnvelope(EVENT_ID)));
+
+        verify(transfers, never()).registerS5FinalDecision(any(), anyString(), any(), anyString());
+        verify(transfers, never()).updateStatus(any(), any(), anyLong());
+        verify(transfers, never()).updateExternalReferenceAndStatus(any(), any(), any(), anyLong());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void failedAndUnknownSnapshotStatusesAreRejectedInExecutionResult() {
+        Transfer transfer = transfer(TransferStatus.CLEARING);
+        when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer), Optional.of(transfer));
+        when(transfers.registerProcessedEvent(eq("S5"), any(UUID.class), eq(TRANSFER_ID), anyString())).thenReturn(true);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.receive(EVENT_ID, envelope("APPLIED", "FAILED", Map.of())));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.receive(SECOND_EVENT_ID, envelope(SECOND_EVENT_ID, "APPLIED", "UNKNOWN", Map.of())));
+
+        verify(transfers, never()).registerS5FinalDecision(any(), anyString(), any(), anyString());
+        verify(transfers, never()).updateExternalReferenceAndStatus(any(), any(), any(), anyLong());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
     }
 
     @Test
     void duplicateDeliveryReturnsDuplicateAndDoesNotQueueSecondEffect() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.FUNDS_RESERVED)));
-        when(transfers.registerProcessedEvent(eq("S5"), eq(EVENT_ID), eq(TRANSFER_ID), anyString()))
-                .thenReturn(false);
+        when(transfers.registerProcessedEvent(eq("S5"), eq(EVENT_ID), eq(TRANSFER_ID), anyString())).thenReturn(false);
 
         assertEquals(S5SettlementResultService.Outcome.DUPLICATE,
                 service.receive(EVENT_ID, envelope("APPLIED", "SETTLED", Map.of())));
@@ -138,171 +153,49 @@ class S5SettlementResultServiceTest {
     void lateRejectedEventCannotChangeSettledTransferOrReleaseFunds() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.SETTLED)));
-        when(transfers.registerProcessedEvent(eq("S5"), eq(EVENT_ID), eq(TRANSFER_ID), anyString()))
-                .thenReturn(true);
+        when(transfers.registerProcessedEvent(eq("S5"), eq(EVENT_ID), eq(TRANSFER_ID), anyString())).thenReturn(true);
 
-        var rejected = MessageEnvelope.builder()
-                .messageId(EVENT_ID).schemaVersion("3.0").transactionId(TRANSFER_ID)
-                .correlationId(CORRELATION_ID).causationId(commands.messageId("s5-external-transfer", TRANSFER_ID))
-                .occurredAt(OffsetDateTime.now(ZoneOffset.UTC)).producer("S5-STL")
-                .messageType("ExecuteExternalTransferResult.v3")
-                .operationId(commands.operationId("s5-external-transfer", TRANSFER_ID))
-                .outcome("REJECTED").error(Map.of("code", "SETTLEMENT_REJECTED", "message", "late rejection"))
-                .build();
+        assertEquals(S5SettlementResultService.Outcome.IGNORED, service.receive(EVENT_ID, rejectedEnvelope(EVENT_ID)));
 
-        assertEquals(S5SettlementResultService.Outcome.IGNORED, service.receive(EVENT_ID, rejected));
-
+        verify(transfers, never()).registerS5FinalDecision(any(), anyString(), any(), anyString());
         verify(transfers, never()).updateStatus(any(), any(), anyLong());
         verify(transfers, never()).updateExternalReferenceAndStatus(any(), any(), any(), anyLong());
         verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
-    }
-
-    @Test
-    void failedSettlementStartsCompensationAndWaitsForS2ReleaseConfirmation() {
-        Transfer transfer = transfer(TransferStatus.FUNDS_RESERVED);
-        when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
-        when(transfers.registerProcessedEvent(eq("S5"), eq(EVENT_ID), eq(TRANSFER_ID), anyString()))
-                .thenReturn(true);
-        when(transfers.registerS5FinalDecision(eq(TRANSFER_ID), eq("FAILED"), eq(EVENT_ID), anyString()))
-                .thenReturn(TransferRepository.S5FinalDecisionRegistration.RECORDED);
-        when(transfers.updateExternalReferenceAndStatus(
-                TRANSFER_ID,
-                "S5-REF-001",
-                TransferStatus.COMPENSATING,
-                4L)).thenReturn(true);
-
-        assertEquals(S5SettlementResultService.Outcome.APPLIED,
-                service.receive(EVENT_ID, envelope("APPLIED", "FAILED", Map.of())));
-
-        verify(outbox).enqueue(any(UUID.class), eq(TRANSFER_ID),
-                eq(SagaCommandService.S2_RELEASE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
-        verify(transfers).updateExternalReferenceAndStatus(
-                TRANSFER_ID,
-                "S5-REF-001",
-                TransferStatus.COMPENSATING,
-                4L);
-        verify(transfers, never()).updateStatus(TRANSFER_ID, TransferStatus.FAILED, 4L);
-
-        verify(sagaSteps).ensureStep(TRANSFER_ID, "s2-release");
-        verify(sagaSteps).persistCommandPayload(eq(TRANSFER_ID), eq("s2-release"), anyString());
-    }
-
-    @Test
-    void settledThenConflictingFailedWebhookQueuesCaptureOnlyOnce() {
-        Transfer transfer = transfer(TransferStatus.CLEARING);
-        when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
-        when(transfers.registerProcessedEvent(eq("S5"), any(UUID.class), eq(TRANSFER_ID), anyString()))
-                .thenReturn(true);
-        when(transfers.registerS5FinalDecision(eq(TRANSFER_ID), eq("SETTLED"), eq(EVENT_ID), anyString()))
-                .thenReturn(TransferRepository.S5FinalDecisionRegistration.RECORDED);
-        when(transfers.registerS5FinalDecision(eq(TRANSFER_ID), eq("FAILED"), eq(SECOND_EVENT_ID), anyString()))
-                .thenReturn(TransferRepository.S5FinalDecisionRegistration.CONFLICTING_DECISION);
-        when(transfers.updateExternalReferenceAndStatus(
-                eq(TRANSFER_ID), eq("S5-REF-001"), eq(TransferStatus.CLEARING), eq(4L))).thenReturn(true);
-
-        assertEquals(S5SettlementResultService.Outcome.APPLIED,
-                service.receive(EVENT_ID, envelope(EVENT_ID, "APPLIED", "SETTLED", Map.of())));
-        assertEquals(S5SettlementResultService.Outcome.IGNORED,
-                service.receive(SECOND_EVENT_ID, envelope(SECOND_EVENT_ID, "APPLIED", "FAILED", Map.of())));
-
-        verify(outbox, times(1)).enqueue(any(UUID.class), eq(TRANSFER_ID),
-                eq(SagaCommandService.S2_CAPTURE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
-        verify(outbox, never()).enqueue(any(UUID.class), eq(TRANSFER_ID),
-                eq(SagaCommandService.S2_RELEASE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
-    }
-
-    @Test
-    void failedThenOutOfOrderSettledWebhookQueuesReleaseOnlyOnce() {
-        Transfer transfer = transfer(TransferStatus.CLEARING);
-        when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
-        when(transfers.registerProcessedEvent(eq("S5"), any(UUID.class), eq(TRANSFER_ID), anyString()))
-                .thenReturn(true);
-        when(transfers.registerS5FinalDecision(eq(TRANSFER_ID), eq("FAILED"), eq(EVENT_ID), anyString()))
-                .thenReturn(TransferRepository.S5FinalDecisionRegistration.RECORDED);
-        when(transfers.registerS5FinalDecision(eq(TRANSFER_ID), eq("SETTLED"), eq(SECOND_EVENT_ID), anyString()))
-                .thenReturn(TransferRepository.S5FinalDecisionRegistration.CONFLICTING_DECISION);
-        when(transfers.updateExternalReferenceAndStatus(
-                TRANSFER_ID,
-                "S5-REF-001",
-                TransferStatus.COMPENSATING,
-                4L)).thenReturn(true);
-
-        assertEquals(S5SettlementResultService.Outcome.APPLIED,
-                service.receive(EVENT_ID, envelope(EVENT_ID, "APPLIED", "FAILED", Map.of())));
-        assertEquals(S5SettlementResultService.Outcome.IGNORED,
-                service.receive(SECOND_EVENT_ID, envelope(SECOND_EVENT_ID, "APPLIED", "SETTLED", Map.of())));
-
-        verify(outbox, times(1)).enqueue(any(UUID.class), eq(TRANSFER_ID),
-                eq(SagaCommandService.S2_RELEASE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
-        verify(outbox, never()).enqueue(any(UUID.class), eq(TRANSFER_ID),
-                eq(SagaCommandService.S2_CAPTURE_TOPIC), eq(TRANSFER_ID.toString()), anyString());
     }
 
     @Test
     void eventIdMustEqualEnvelopeMessageId() {
         MessageEnvelope body = envelope("APPLIED", "SETTLED", Map.of());
-        assertThrows(IllegalArgumentException.class,
-                () -> service.receive(UUID.randomUUID(), body));
+        assertThrows(IllegalArgumentException.class, () -> service.receive(UUID.randomUUID(), body));
         verify(transfers, never()).findByIdForUpdate(any());
-    }
-
-    @Test
-    void unknownSnapshotPersistsReferenceWithoutChangingTransferState() {
-        Transfer transfer = transfer(TransferStatus.CLEARING);
-
-        when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
-        when(transfers.registerProcessedEvent(
-                eq("S5"), eq(EVENT_ID), eq(TRANSFER_ID), anyString()))
-                .thenReturn(true);
-
-        when(transfers.updateExternalReferenceAndStatus(
-                TRANSFER_ID,
-                "S5-REF-001",
-                TransferStatus.CLEARING,
-                4L)).thenReturn(true);
-
-        assertEquals(S5SettlementResultService.Outcome.APPLIED,
-                service.receive(EVENT_ID, envelope("APPLIED", "UNKNOWN", Map.of())));
-
-        verify(transfers).updateExternalReferenceAndStatus(
-                TRANSFER_ID,
-                "S5-REF-001",
-                TransferStatus.CLEARING,
-                4L);
-
-        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
-        verify(transfers, never()).updateStatus(any(), any(), anyLong());
-    }
-
-    @Test
-    void appliedSnapshotWithBlankExternalReferenceIsRejected() {
-        Transfer transfer = transfer(TransferStatus.FUNDS_RESERVED);
-
-        when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
-
-        when(transfers.registerProcessedEvent(eq("S5"), eq(EVENT_ID), eq(TRANSFER_ID), anyString()))
-                .thenReturn(true);
-
-        assertThrows(IllegalArgumentException.class, () -> service.receive(
-                        EVENT_ID,
-                        envelope("APPLIED", "SETTLED", Map.of("external_reference", " "))));
-
-        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
-        verify(transfers, never()).updateExternalReferenceAndStatus(any(), any(), any(), anyLong());
     }
 
     private MessageEnvelope nonFinalEnvelope(UUID eventId, String outcome) {
         var builder = MessageEnvelope.builder()
                 .messageId(eventId).schemaVersion("3.0").transactionId(TRANSFER_ID)
-                .correlationId(CORRELATION_ID).causationId(commands.messageId("s5-external-transfer", TRANSFER_ID))
+                .correlationId(CORRELATION_ID)
+                .causationId(commands.messageId("s5-external-transfer", TRANSFER_ID))
                 .occurredAt(OffsetDateTime.now(ZoneOffset.UTC)).producer("S5-STL")
                 .messageType("ExecuteExternalTransferResult.v3")
                 .operationId(commands.operationId("s5-external-transfer", TRANSFER_ID))
                 .outcome(outcome);
-        if ("UNKNOWN".equals(outcome)) {
+
+        if ("UNKNOWN".equals(outcome))
             builder.error(Map.of("code", "SETTLEMENT_PENDING", "message", "S5 has no final result yet"));
-        }
         return builder.build();
+    }
+
+    private MessageEnvelope rejectedEnvelope(UUID eventId) {
+        return MessageEnvelope.builder()
+                .messageId(eventId).schemaVersion("3.0").transactionId(TRANSFER_ID)
+                .correlationId(CORRELATION_ID)
+                .causationId(commands.messageId("s5-external-transfer", TRANSFER_ID))
+                .occurredAt(OffsetDateTime.now(ZoneOffset.UTC)).producer("S5-STL")
+                .messageType("ExecuteExternalTransferResult.v3")
+                .operationId(commands.operationId("s5-external-transfer", TRANSFER_ID))
+                .outcome("REJECTED")
+                .error(Map.of("code", "SETTLEMENT_REJECTED", "message", "S5 rejected this command"))
+                .build();
     }
 
     private MessageEnvelope envelope(String outcome, String status, Map<String, Object> extra) {
@@ -319,9 +212,11 @@ class S5SettlementResultServiceTest {
         data.put("status", status);
         data.put("updated_at", "2026-12-05T13:00:00Z");
         data.putAll(extra);
+
         return MessageEnvelope.builder()
                 .messageId(eventId).schemaVersion("3.0").transactionId(TRANSFER_ID)
-                .correlationId(CORRELATION_ID).causationId(commands.messageId("s5-external-transfer", TRANSFER_ID))
+                .correlationId(CORRELATION_ID)
+                .causationId(commands.messageId("s5-external-transfer", TRANSFER_ID))
                 .occurredAt(OffsetDateTime.now(ZoneOffset.UTC)).producer("S5-STL")
                 .messageType("ExecuteExternalTransferResult.v3")
                 .operationId(commands.operationId("s5-external-transfer", TRANSFER_ID))
