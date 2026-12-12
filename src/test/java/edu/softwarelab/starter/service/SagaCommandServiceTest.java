@@ -5,12 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.UUID;
+import java.util.HashMap;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -41,9 +42,15 @@ class SagaCommandServiceTest {
         steps = org.mockito.Mockito.mock(SagaStepRepository.class);
         mapper = new ObjectMapper().findAndRegisterModules();
 
+        Map<String, String> canonicalPayloads = new HashMap<>();
         when(steps.persistCommandPayload(
                 eq(TRANSFER_ID), anyString(), anyString()))
-                .thenAnswer(invocation -> invocation.getArgument(2));
+                .thenAnswer(invocation -> {
+                    String step = invocation.getArgument(1);
+                    String proposedPayload = invocation.getArgument(2);
+                    return canonicalPayloads.computeIfAbsent(
+                            step, ignored -> proposedPayload);
+                });
 
         commands = new SagaCommandService(outbox, steps, mapper);
     }
@@ -95,9 +102,50 @@ class SagaCommandServiceTest {
     }
 
     @Test
+    void externalTransferCommandPersistsStableIdentityAndCanonicalPayload() throws Exception {
+        Transfer transfer = externalTransfer();
+        UUID firstMessageId = commands.enqueueExternalTransfer(transfer);
+        UUID secondMessageId = commands.enqueueExternalTransfer(transfer);
+
+        assertEquals(firstMessageId, secondMessageId);
+
+        // S5 commands are persisted only through the transactional outbox.
+        verifyNoInteractions(steps);
+
+        ArgumentCaptor<String> payloadCaptor = ArgumentCaptor.forClass(String.class);
+
+        verify(outbox, times(2)).enqueue(
+                eq(firstMessageId),
+                eq(TRANSFER_ID),
+                eq(edu.softwarelab.starter.messaging.S5ExternalTransferProducer.TOPIC),
+                eq(TRANSFER_ID.toString()),
+                payloadCaptor.capture());
+
+        String firstPayload = payloadCaptor.getAllValues().get(0);
+        String secondPayload = payloadCaptor.getAllValues().get(1);
+        JsonNode firstEnvelope = mapper.readTree(firstPayload);
+        JsonNode secondEnvelope = mapper.readTree(secondPayload);
+
+        assertEquals(firstEnvelope.path("message_id").asText(), secondEnvelope.path("message_id").asText());
+        assertEquals(firstEnvelope.path("transaction_id").asText(), secondEnvelope.path("transaction_id").asText());
+        assertEquals(firstEnvelope.path("operation_id").asText(), secondEnvelope.path("operation_id").asText());
+        assertEquals(firstEnvelope.path("message_type").asText(), secondEnvelope.path("message_type").asText());
+        assertEquals(firstEnvelope.path("data"), secondEnvelope.path("data"));
+
+        assertEquals(firstMessageId.toString(), firstEnvelope.path("message_id").asText());
+        assertEquals(TRANSFER_ID.toString(), firstEnvelope.path("transaction_id").asText());
+        assertEquals(commands.operationId("s5-external-transfer", TRANSFER_ID).toString(),
+                firstEnvelope.path("operation_id").asText());
+
+        assertEquals("ExecuteExternalTransfer.v3", firstEnvelope.path("message_type").asText());
+        assertEquals(IBAN, firstEnvelope.path("data").path("dest_iban").asText());
+        assertEquals(2_500_000L, firstEnvelope.path("data").path("amount").asLong());
+        assertEquals("IRR", firstEnvelope.path("data").path("currency").asText());
+    }
+
+    @Test
     void externalTransferCommandDoesNotCreateAnS2SagaStep() {
         Transfer transfer = externalTransfer();
-
         UUID messageId = commands.enqueueExternalTransfer(transfer);
 
         org.mockito.Mockito.verifyNoInteractions(steps);

@@ -18,6 +18,7 @@ import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.*;
 import org.apache.kafka.clients.producer.*;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.*;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.*;
@@ -244,6 +245,7 @@ class SagaTransferE2ETest extends TestcontainersSupport {
         }
     }
 
+
     private KafkaConsumer<String, String> consumer(String topic, String offsetReset) {
         Properties p = new Properties();
         p.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafkaBootstrapServers());
@@ -252,13 +254,24 @@ class SagaTransferE2ETest extends TestcontainersSupport {
         p.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
         p.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, offsetReset);
         p.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
+
         KafkaConsumer<String, String> c = new KafkaConsumer<>(p);
         c.subscribe(List.of(topic));
+
         long until = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-        while (c.assignment().isEmpty() && System.nanoTime() < until) c.poll(Duration.ofMillis(100));
-        assertFalse(c.assignment().isEmpty(), "No Kafka partition assignment for " + topic);
+        while (c.assignment().isEmpty() && System.nanoTime() < until)
+            c.poll(Duration.ofMillis(100));
+
+        Set<TopicPartition> assigned = c.assignment();
+        assertFalse(assigned.isEmpty(), "No Kafka partition assignment for " + topic);
+
+        // Force Kafka to resolve the initial position before any message is published.
+        for (TopicPartition partition : assigned)
+            c.position(partition);
+
         return c;
     }
+
 
     private KafkaProducer<String, String> producer() {
         Properties p = new Properties();

@@ -760,7 +760,7 @@ components:
               minLength: 1
             status:
               type: string
-              enum: [ACCEPTED, PROCESSING, SETTLED, FAILED, UNKNOWN]
+              enum: [ACCEPTED, PROCESSING, SETTLED]
             updated_at:
               type: string
               format: date-time

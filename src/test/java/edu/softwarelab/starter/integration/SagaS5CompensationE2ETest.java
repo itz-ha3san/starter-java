@@ -11,8 +11,6 @@ import java.util.UUID;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.domain.*;
 import edu.softwarelab.starter.messaging.MessageEnvelope;
-import edu.softwarelab.starter.service.S2CommandPublisher;
-import edu.softwarelab.starter.service.S2SettlementResultService;
 import edu.softwarelab.starter.service.S5SettlementResultService;
 import edu.softwarelab.starter.service.SagaCommandService;
 import org.flywaydb.core.Flyway;
@@ -24,9 +22,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * PostgreSQL-backed S5 failure/compensation integration tests.
- * Verifies that a failed S5 settlement remains COMPENSATING until S2
- * definitively confirms RELEASED.
+ * PostgreSQL-backed S5 execution-result integration tests.
+ *
+ * <p>FAILED is an authoritative Inquiry snapshot status, not a valid
+ * ExecuteExternalTransferResult.v3 receipt status. An execution receipt
+ * containing FAILED must therefore be rejected without releasing funds.
  */
 @Testcontainers
 class SagaS5CompensationE2ETest extends TestcontainersSupport {
@@ -50,12 +50,19 @@ class SagaS5CompensationE2ETest extends TestcontainersSupport {
                 POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         dataSource = new DriverManagerDataSource(
                 POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+
         Properties properties = new Properties();
         properties.setProperty("currentSchema", schema);
         dataSource.setConnectionProperties(properties);
 
-        Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema)
-                .createSchemas(true).locations("classpath:db/migration").load().migrate();
+        Flyway.configure()
+                .dataSource(dataSource)
+                .schemas(schema)
+                .defaultSchema(schema)
+                .createSchemas(true)
+                .locations("classpath:db/migration")
+                .load()
+                .migrate();
 
         jdbc = new JdbcTemplate(dataSource);
         transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
@@ -69,122 +76,103 @@ class SagaS5CompensationE2ETest extends TestcontainersSupport {
 
     @AfterEach
     void tearDown() {
-        if (adminDataSource != null && schema != null) {
-            new JdbcTemplate(adminDataSource)
-                    .execute("DROP SCHEMA IF EXISTS \"" + schema + "\" CASCADE");
-        }
+        if (adminDataSource != null && schema != null)
+            new JdbcTemplate(adminDataSource).execute("DROP SCHEMA IF EXISTS \"" + schema + "\" CASCADE");
     }
 
     @Test
-    void definitiveS5FailureStartsReleaseAndWaitsForS2Confirmation() {
+    void failedExecutionReceiptIsRejectedWithoutStartingCompensation() {
         Transfer transfer = createExternalTransfer();
         transfers.save(transfer);
         commands.enqueueExternalTransfer(transfer);
+        MessageEnvelope failed = s5ExecutionResult(transfer, UUID.randomUUID(), "FAILED");
 
-        MessageEnvelope failed = s5Failure(transfer, UUID.randomUUID());
+        assertThrows(IllegalArgumentException.class,
+                () -> transactions.execute(status -> receive(failed)));
 
-        S5SettlementResultService.Outcome outcome = transactions.execute(status ->
-                receive(failed));
+        assertEquals("FUNDS_RESERVED", status(transfer.id()));
 
-        assertEquals(S5SettlementResultService.Outcome.APPLIED, outcome);
-        assertEquals("COMPENSATING", status(transfer.id()));
-
-        assertEquals(1, count("""
+        assertEquals(0, count("""
                 SELECT COUNT(*) FROM outbox_messages
                  WHERE aggregate_id = ? AND topic = ?
                 """, transfer.id(), SagaCommandService.S2_RELEASE_TOPIC));
-        assertEquals(1, count("""
+
+        assertEquals(0, count("""
                 SELECT COUNT(*) FROM saga_steps
                  WHERE transfer_id = ? AND step = 's2-release'
                 """, transfer.id()));
-
-        // S5 failure alone must not mark the transfer terminal.
-        assertNotEquals("FAILED", status(transfer.id()));
-        assertEquals("PENDING", jdbc.queryForObject("""
-                SELECT status FROM saga_steps
-                 WHERE transfer_id = ? AND step = 's2-release'
-                """, String.class, transfer.id()));
     }
 
     @Test
-    void duplicateS5FailureDoesNotCreateAnotherReleaseCommand() {
+    void redeliveryOfInvalidFailedExecutionReceiptCannotCreateReleaseCommand() {
         Transfer transfer = createExternalTransfer();
         transfers.save(transfer);
         commands.enqueueExternalTransfer(transfer);
-        MessageEnvelope failed = s5Failure(transfer, UUID.randomUUID());
+        MessageEnvelope failed = s5ExecutionResult(transfer, UUID.randomUUID(), "FAILED");
 
-        transactions.executeWithoutResult(status -> receive(failed));
-        S5SettlementResultService.Outcome duplicate = transactions.execute(status ->
-                receive(failed));
+        assertThrows(IllegalArgumentException.class,
+                () -> transactions.execute(status -> receive(failed)));
 
-        assertEquals(S5SettlementResultService.Outcome.DUPLICATE, duplicate);
-        assertEquals("COMPENSATING", status(transfer.id()));
-        assertEquals(1, count("""
+        // The failed processing transaction must roll back its inbox insert.
+        // Retrying the same invalid event must therefore fail validation again.
+        assertThrows(IllegalArgumentException.class,
+                () -> transactions.execute(status -> receive(failed)));
+
+        assertEquals("FUNDS_RESERVED", status(transfer.id()));
+
+        assertEquals(0, count("""
                 SELECT COUNT(*) FROM outbox_messages
                  WHERE aggregate_id = ? AND topic = ?
                 """, transfer.id(), SagaCommandService.S2_RELEASE_TOPIC));
+
+        assertEquals(0, count("""
+                SELECT COUNT(*) FROM saga_steps
+                 WHERE transfer_id = ? AND step = 's2-release'
+                """, transfer.id()));
     }
 
     @Test
-    void s2ReleaseConfirmationFinalizesS5FailureExactlyOnce() {
+    void rejectedExecutionCommandDoesNotReleaseReservedFunds() {
         Transfer transfer = createExternalTransfer();
         transfers.save(transfer);
         commands.enqueueExternalTransfer(transfer);
 
-        MessageEnvelope failed = s5Failure(transfer, UUID.randomUUID());
-        transactions.executeWithoutResult(status -> receive(failed));
-
-        assertEquals("COMPENSATING", status(transfer.id()));
-
-        S2CommandPublisher s2Commands = new S2CommandPublisher(steps, outbox, mapper);
-        S2SettlementResultService s2Results = new S2SettlementResultService(
-                transfers, steps, commands, s2Commands, mapper);
-
-        MessageEnvelope released = MessageEnvelope.builder()
+        MessageEnvelope rejected = MessageEnvelope.builder()
                 .messageId(UUID.randomUUID())
                 .schemaVersion("3.0")
                 .transactionId(transfer.id())
                 .correlationId(transfer.correlationId())
-                .causationId(commands.messageId("s2-release", transfer.id()))
+                .causationId(commands.messageId("s5-external-transfer", transfer.id()))
                 .occurredAt(OffsetDateTime.now(ZoneOffset.UTC))
-                .producer("S2-LDG")
-                .messageType("ReleaseFundsResult.v3")
-                .operationId(commands.operationId("s2-release", transfer.id()))
-                .data(Map.of("status", "RELEASED"))
-                .outcome("APPLIED")
+                .producer("S5-STL")
+                .messageType("ExecuteExternalTransferResult.v3")
+                .operationId(commands.operationId("s5-external-transfer", transfer.id()))
+                .outcome("REJECTED")
+                .error(Map.of(
+                        "code", "VALIDATION_ERROR",
+                        "message", "The execution command was rejected"))
                 .build();
 
-        transactions.executeWithoutResult(status -> s2Results.apply(released));
+        S5SettlementResultService.Outcome outcome = transactions.execute(status -> receive(rejected));
+        assertEquals(S5SettlementResultService.Outcome.APPLIED, outcome);
+        assertEquals("FUNDS_RESERVED", status(transfer.id()));
 
-        assertEquals("FAILED", status(transfer.id()));
-        assertEquals(1, count("""
+        assertEquals(0, count("""
                 SELECT COUNT(*) FROM outbox_messages
                  WHERE aggregate_id = ? AND topic = ?
                 """, transfer.id(), SagaCommandService.S2_RELEASE_TOPIC));
-        assertEquals(1, count("""
-                SELECT COUNT(*) FROM s2_result_inbox
-                 WHERE message_id = ?
-                """, released.getMessageId()));
 
-        // Redelivery of the same S2 result must not apply another release effect.
-        transactions.executeWithoutResult(status -> s2Results.apply(released));
-
-        assertEquals("FAILED", status(transfer.id()));
-        assertEquals(1, count("""
-                SELECT COUNT(*) FROM outbox_messages
-                 WHERE aggregate_id = ? AND topic = ?
-                """, transfer.id(), SagaCommandService.S2_RELEASE_TOPIC));
-        assertEquals(1, count("""
-                SELECT COUNT(*) FROM s2_result_inbox
-                 WHERE message_id = ?
-                """, released.getMessageId()));
+        assertEquals(0, count("""
+                SELECT COUNT(*) FROM saga_steps
+                 WHERE transfer_id = ? AND step = 's2-release'
+                """, transfer.id()));
     }
 
     private S5SettlementResultService.Outcome receive(MessageEnvelope envelope) {
         return settlementResults.receive(envelope.getMessageId(), envelope);
     }
 
-    private MessageEnvelope s5Failure(Transfer transfer, UUID eventId) {
+    private MessageEnvelope s5ExecutionResult(Transfer transfer, UUID eventId, String snapshotStatus) {
         return MessageEnvelope.builder()
                 .messageId(eventId)
                 .schemaVersion("3.0")
@@ -200,7 +188,7 @@ class SagaS5CompensationE2ETest extends TestcontainersSupport {
                         "amount", transfer.amount(),
                         "currency", transfer.currency(),
                         "external_reference", "S5-REF-" + transfer.id(),
-                        "status", "FAILED",
+                        "status", snapshotStatus,
                         "updated_at", OffsetDateTime.now(ZoneOffset.UTC).toString()))
                 .outcome("APPLIED")
                 .build();
@@ -210,17 +198,40 @@ class SagaS5CompensationE2ETest extends TestcontainersSupport {
         UUID id = UUID.randomUUID();
         UUID correlationId = UUID.randomUUID();
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        return new Transfer(id, "001200456789", null, "IR123456789012345678901234",
-                UUID.randomUUID(), null, 2_500_000L, "IRR",
-                TransferStatus.FUNDS_RESERVED, false, "KAN-102 S5 compensation",
-                "kan102-s5-" + id, correlationId, "a".repeat(64),
-                "APPROVED", 10, null, now, now, 0L,
-                UUID.randomUUID(), UUID.randomUUID(), null, null, null);
+
+        return new Transfer(
+                id,
+                "001200456789",
+                null,
+                "IR123456789012345678901234",
+                UUID.randomUUID(),
+                null,
+                2_500_000L,
+                "IRR",
+                TransferStatus.FUNDS_RESERVED,
+                false,
+                "KAN-35 S5 execution result",
+                "kan35-s5-" + id,
+                correlationId,
+                "a".repeat(64),
+                "APPROVED",
+                10,
+                null,
+                now,
+                now,
+                0L,
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                null,
+                null,
+                null);
     }
 
     private String status(UUID id) {
-        return jdbc.queryForObject("SELECT status FROM transfers WHERE id = ?",
-                String.class, id);
+        return jdbc.queryForObject(
+                "SELECT status FROM transfers WHERE id = ?",
+                String.class,
+                id);
     }
 
     private int count(String sql, Object... args) {
