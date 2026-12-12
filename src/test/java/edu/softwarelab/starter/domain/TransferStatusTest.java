@@ -5,7 +5,6 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -19,14 +18,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TransferStatusTest {
 
     /**
-     * The S3 saga defines exactly 14 lifecycle states, including the confirmed reserved-funds and clearing stages. Adding or removing a
+     * The S3 saga defines exactly 14 lifecycle states. Adding or removing a
      * state is a contract change — fail loudly here if the count drifts.
      */
     @Test
     void transferStatusHasExactlyFourteenValues() {
         TransferStatus[] values = TransferStatus.values();
-        assertEquals(14, values.length,
-                "TransferStatus must define exactly 14 lifecycle states");
+        assertEquals(14, values.length, "TransferStatus must define exactly 14 lifecycle states");
     }
 
     /**
@@ -52,17 +50,18 @@ class TransferStatusTest {
                 TransferStatus.FAILED,
                 TransferStatus.REVERSED
         );
+
         assertEquals(expected, EnumSet.allOf(TransferStatus.class),
                 "TransferStatus enum set must match the contract exactly");
     }
 
     @Test
     void transferStatusIncludesHeadlineStates() {
-        // Explicitly call out the states mentioned in the spec.
         assertNotNull(TransferStatus.PENDING);
         assertNotNull(TransferStatus.SETTLED);
         assertNotNull(TransferStatus.FAILED);
         assertNotNull(TransferStatus.RISK_REJECTED);
+
         assertTrue(EnumSet.allOf(TransferStatus.class).contains(TransferStatus.PENDING));
         assertTrue(EnumSet.allOf(TransferStatus.class).contains(TransferStatus.SETTLED));
         assertTrue(EnumSet.allOf(TransferStatus.class).contains(TransferStatus.FAILED));
@@ -72,6 +71,7 @@ class TransferStatusTest {
     @Test
     void valueOfPendingWorks() {
         TransferStatus resolved = TransferStatus.valueOf("PENDING");
+
         assertNotNull(resolved);
         assertSame(TransferStatus.PENDING, resolved,
                 "valueOf(\"PENDING\") must return the canonical PENDING constant");
@@ -79,23 +79,20 @@ class TransferStatusTest {
 
     @Test
     void valueOfAllKnownNamesRoundTrips() {
-        // Every enum constant must be resolvable by its name() — guards
-        // against accidental rename without a matching DB migration.
-        for (TransferStatus s : TransferStatus.values()) {
-            assertSame(s, TransferStatus.valueOf(s.name()),
-                    "Round-trip valueOf(name()) failed for " + s);
-        }
+        for (TransferStatus status : TransferStatus.values())
+            assertSame(status, TransferStatus.valueOf(status.name()),
+                    "Round-trip valueOf(name()) failed for " + status);
     }
 
     /**
-     * The transfer_events append-only log discriminates on 25 event types, including
-     * explicit hold, capture, release, uncertainty, webhook and S1 revalidation audit points. Drift here would break the event-sourcing replay contract.
+     * The S3 saga defines exactly 26 audit event types, including the
+     * S5 inquiry escalation event. Adding or removing an event is a
+     * contract change — fail loudly here if the count drifts.
      */
     @Test
-    void transferEventTypeHasExactlyTwentyFiveValues() {
+    void transferEventTypeHasExactlyTwentySixValues() {
         TransferEventType[] values = TransferEventType.values();
-        assertEquals(25, values.length,
-                "TransferEventType must define exactly 25 event types");
+        assertEquals(26, values.length, "TransferEventType must define exactly 26 event types");
     }
 
     @Test
@@ -121,19 +118,20 @@ class TransferStatusTest {
                 TransferEventType.S2_RESULT_UNKNOWN,
                 TransferEventType.S5_RESULT_RECEIVED,
                 TransferEventType.S5_RESULT_IGNORED,
+                TransferEventType.S5_INQUIRY_ESCALATED,
                 TransferEventType.TRANSFER_EXECUTION_REQUESTED,
                 TransferEventType.TRANSFER_EXECUTED,
                 TransferEventType.TRANSFER_SETTLED,
                 TransferEventType.TRANSFER_FAILED,
                 TransferEventType.TRANSFER_REVERSED
         );
+
         assertEquals(expected, EnumSet.allOf(TransferEventType.class),
                 "TransferEventType enum set must match the contract exactly");
     }
 
     @Test
     void transferEventTypeValueOfRiskAssessedWorks() {
-        assertSame(TransferEventType.RISK_ASSESSED,
-                TransferEventType.valueOf("RISK_ASSESSED"));
+        assertSame(TransferEventType.RISK_ASSESSED, TransferEventType.valueOf("RISK_ASSESSED"));
     }
 }
