@@ -107,6 +107,13 @@ class S2RestHoldClientTest {
     }
 
     @Test
+    void refusesToSendServiceCredentialsOverNonLoopbackHttp() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new S2RestHoldClient("http://s2.internal:8082",
+                        500, 1_000, 1, 900, "test-token"));
+    }
+
+    @Test
     void treatsOnlyOwnerConfirmedInsufficientFundsAsDefinitiveRejection() {
         s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
                 .willReturn(aResponse().withStatus(422)
