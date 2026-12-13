@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Properties;
+import java.util.List;
 import java.util.UUID;
 
 import edu.softwarelab.starter.domain.S2HoldOperationRepository;
@@ -68,6 +69,9 @@ class S2HoldOperationPostgresIntegrationTest extends TestcontainersSupport {
         String body = "{\"transfer_id\":\"" + transferId + "\",\"amount\":2500000}";
 
         var first = operations.prepare(transferId, key, body);
+        assertTrue(operations.existsByTransferId(transferId));
+        assertEquals(List.of(transferId), operations.findRecoverableTransferIds(
+                OffsetDateTime.now(ZoneOffset.UTC).plusSeconds(5), 10));
         assertEquals("PENDING", first.status());
         assertEquals(body, first.requestBody());
 
@@ -84,6 +88,8 @@ class S2HoldOperationPostgresIntegrationTest extends TestcontainersSupport {
         assertEquals("APPLIED", applied.status());
         assertEquals(holdId, applied.holdId());
         assertNotNull(applied.responseBody());
+        assertTrue(operations.findRecoverableTransferIds(
+                OffsetDateTime.now(ZoneOffset.UTC).plusSeconds(5), 10).isEmpty());
 
         assertThrows(IllegalStateException.class,
                 () -> operations.prepare(transferId, key, body + " "));
