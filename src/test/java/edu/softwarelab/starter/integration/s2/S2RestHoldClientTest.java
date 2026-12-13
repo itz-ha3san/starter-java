@@ -33,7 +33,7 @@ class S2RestHoldClientTest {
     void setUp() {
         s2Stub = new WireMockServer(0);
         s2Stub.start();
-        client = new S2RestHoldClient(s2Stub.baseUrl(), 500, 1_000, 3, 900);
+        client = new S2RestHoldClient(s2Stub.baseUrl(), 500, 1_000, 3, 900, "test-token");
     }
 
     @AfterEach
