@@ -1,11 +1,19 @@
 package edu.softwarelab.starter.service;
 
 import java.util.Optional;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.UUID;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.domain.S2HoldOperationRepository.HoldOperation;
 import edu.softwarelab.starter.integration.s2.S2RestHoldClient;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,14 +26,45 @@ import org.springframework.transaction.annotation.Transactional;
 public class S2HoldReservationService {
     private final S2RestHoldClient client;
     private final S2HoldOperationStateService state;
-    private final ObjectMapper objectMapper;
+    private static final Logger log = LoggerFactory.getLogger(S2HoldReservationService.class);
 
+    private final ObjectMapper objectMapper;
+    private final edu.softwarelab.starter.domain.S2HoldOperationRepository operations;
+    private final boolean enabled;
+
+    @Autowired
     public S2HoldReservationService(S2RestHoldClient client,
                                     S2HoldOperationStateService state,
-                                    ObjectMapper objectMapper) {
+                                    ObjectMapper objectMapper,
+                                    edu.softwarelab.starter.domain.S2HoldOperationRepository operations,
+                                    @Value("${s2.rest.hold.enabled:false}") boolean enabled) {
         this.client = client;
         this.state = state;
         this.objectMapper = objectMapper;
+        this.operations = operations;
+        this.enabled = enabled;
+    }
+
+    /** Backward-compatible constructor for focused unit tests. */
+    public S2HoldReservationService(S2RestHoldClient client,
+                                    S2HoldOperationStateService state,
+                                    ObjectMapper objectMapper) {
+        this(client, state, objectMapper, null, false);
+    }
+
+    /** Recovers operations left PENDING/UNKNOWN by a process crash or timeout. */
+    @Scheduled(fixedDelayString = "${s2.rest.recovery-poll-interval-ms:5000}")
+    public void recoverPending() {
+        if (!enabled || operations == null) return;
+        var ids = operations.findRecoverableTransferIds(
+                OffsetDateTime.now(ZoneOffset.UTC).minusSeconds(10), 50);
+        for (UUID transferId : ids) {
+            try {
+                reserve(transferId);
+            } catch (RuntimeException ex) {
+                log.warn("S2 REST Hold recovery remains unresolved transfer={}", transferId, ex);
+            }
+        }
     }
 
     /**
