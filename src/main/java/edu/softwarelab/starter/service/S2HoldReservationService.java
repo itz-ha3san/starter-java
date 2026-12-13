@@ -85,7 +85,8 @@ public class S2HoldReservationService {
             return true;
         }
         if ("REJECTED".equals(operation.status())) {
-            state.rejected(transferId);
+            HoldOperation latest = state.rejected(transferId);
+            if (latest != null && "APPLIED".equals(latest.status())) return true;
             throw new S2RestHoldClient.S2HoldRejectedException(422, null);
         }
 
@@ -97,7 +98,7 @@ public class S2HoldReservationService {
             return true;
         } catch (S2RestHoldClient.S2HoldRejectedException ex) {
             HoldOperation latest = state.rejected(transferId);
-            if ("APPLIED".equals(latest.status())) return true;
+            if (latest != null && "APPLIED".equals(latest.status())) return true;
             throw ex;
         } catch (S2RestHoldClient.S2HoldAuthenticationException ex) {
             HoldOperation latest = state.unknown(transferId, "AUTHENTICATION_FAILED");
