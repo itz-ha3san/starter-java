@@ -60,10 +60,18 @@ public class S2HoldReservationService {
             state.rejected(transferId);
             throw ex;
         } catch (S2RestHoldClient.S2HoldAuthenticationException ex) {
-            state.unknown(transferId, "AUTHENTICATION_FAILED");
+            HoldOperation latest = state.unknown(transferId, "AUTHENTICATION_FAILED");
+            if (latest != null && "APPLIED".equals(latest.status())) return true;
+            if (latest != null && "REJECTED".equals(latest.status())) {
+                throw new S2RestHoldClient.S2HoldRejectedException(422, ex);
+            }
             throw ex;
         } catch (S2RestHoldClient.S2HoldOutcomeUnknownException ex) {
-            state.unknown(transferId, "OUTCOME_UNKNOWN");
+            HoldOperation latest = state.unknown(transferId, "OUTCOME_UNKNOWN");
+            if (latest != null && "APPLIED".equals(latest.status())) return true;
+            if (latest != null && "REJECTED".equals(latest.status())) {
+                throw new S2RestHoldClient.S2HoldRejectedException(422, ex);
+            }
             throw ex;
         } catch (JsonProcessingException ex) {
             // S2 may already have committed. Keep HOLDING/UNKNOWN so the next
