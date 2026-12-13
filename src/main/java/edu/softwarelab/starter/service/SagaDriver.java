@@ -3,12 +3,14 @@ package edu.softwarelab.starter.service;
 import java.util.List;
 
 import edu.softwarelab.starter.domain.SagaDriverRepository;
+import edu.softwarelab.starter.domain.S2HoldOperationRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository.SagaStep;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,15 +29,27 @@ public class SagaDriver {
     private final SagaStepRepository steps;
     private final S2CommandPublisher s2Commands;
     private final SagaCommandService sagaCommands;
+    private final S2HoldOperationRepository restHoldOperations;
 
+    @Autowired
     public SagaDriver(SagaDriverRepository candidates,
                       SagaStepRepository steps,
                       S2CommandPublisher s2Commands,
-                      SagaCommandService sagaCommands) {
+                      SagaCommandService sagaCommands,
+                      S2HoldOperationRepository restHoldOperations) {
         this.candidates = candidates;
         this.steps = steps;
         this.s2Commands = s2Commands;
         this.sagaCommands = sagaCommands;
+        this.restHoldOperations = restHoldOperations;
+    }
+
+    /** Backward-compatible constructor for focused unit tests. */
+    public SagaDriver(SagaDriverRepository candidates,
+                      SagaStepRepository steps,
+                      S2CommandPublisher s2Commands,
+                      SagaCommandService sagaCommands) {
+        this(candidates, steps, s2Commands, sagaCommands, null);
     }
 
     /**
@@ -53,6 +67,11 @@ public class SagaDriver {
 
     private void repairHolding() {
         for (Transfer transfer : candidates.claimByStatus(TransferStatus.HOLDING, BATCH_SIZE)) {
+            // A transfer with a durable REST Hold operation must never also be
+            // repaired through the Kafka Hold topic.
+            if (restHoldOperations != null && restHoldOperations.existsByTransferId(transfer.id())) {
+                continue;
+            }
             if (missingCommandPayload(transfer, "s2-hold")) {
                 s2Commands.publishHoldFunds(transfer);
                 log.info("Saga Driver repaired missing Hold command transfer={} correlation_id={}",
