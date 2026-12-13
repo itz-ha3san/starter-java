@@ -1,71 +1,74 @@
 package edu.softwarelab.starter.service;
 
-import java.util.Objects;
+import java.util.Optional;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import edu.softwarelab.starter.domain.S2HoldOperationRepository;
 import edu.softwarelab.starter.domain.S2HoldOperationRepository.HoldOperation;
-import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.integration.s2.S2RestHoldClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Persists the stable Hold request before calling S2 and records the confirmed
- * Hold reference/result. Ambiguous outcomes remain recoverable with the same
- * key and byte-identical request body.
- *
- * <p>This service is deliberately separate from the current Kafka Saga
- * dispatcher. The S2 v2 REST deployment and private service credential must be
- * configured before a caller selects this transport.
+ * Coordinates durable S2 Hold state with an HTTP call made outside database
+ * transactions. The same persisted key/body is reused after every ambiguity.
  */
 @Service
 public class S2HoldReservationService {
     private final S2RestHoldClient client;
-    private final S2HoldOperationRepository operations;
+    private final S2HoldOperationStateService state;
     private final ObjectMapper objectMapper;
 
     public S2HoldReservationService(S2RestHoldClient client,
-                                    S2HoldOperationRepository operations,
+                                    S2HoldOperationStateService state,
                                     ObjectMapper objectMapper) {
         this.client = client;
-        this.operations = operations;
+        this.state = state;
         this.objectMapper = objectMapper;
     }
 
-    public HoldOperation reserve(Transfer transfer) {
-        Objects.requireNonNull(transfer, "transfer is required");
-        if (transfer.sourceAccountId() == null) {
-            throw new IllegalArgumentException("S2 REST Hold requires the resolved source account UUID");
+    /**
+     * Starts or recovers the Hold operation. Returns false when the transfer is
+     * not in a state eligible for this REST Hold path.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public boolean reserve(java.util.UUID transferId) {
+        Optional<S2HoldOperationStateService.PreparedHold> preparedResult = state.prepare(transferId);
+        if (preparedResult.isEmpty()) return false;
+
+        S2HoldOperationStateService.PreparedHold prepared = preparedResult.get();
+        HoldOperation operation = prepared.operation();
+        if (prepared.alreadyApplied()) return true;
+
+        if ("APPLIED".equals(operation.status())) {
+            state.applied(transferId, operation.holdId(), operation.responseBody());
+            return true;
         }
-
-        S2RestHoldClient.HoldCommand command = client.prepareHold(
-                transfer.sourceAccountId(), transfer.amount(), transfer.currency(), transfer.id());
-        HoldOperation persisted = operations.prepare(
-                transfer.id(), command.idempotencyKey(), command.requestBody());
-
-        if ("APPLIED".equals(persisted.status())) return persisted;
-        if ("REJECTED".equals(persisted.status())) {
+        if ("REJECTED".equals(operation.status())) {
+            state.rejected(transferId);
             throw new S2RestHoldClient.S2HoldRejectedException(422, null);
         }
 
         try {
-            S2RestHoldClient.HoldResponse response = client.createHold(command, transfer.correlationId());
+            S2RestHoldClient.HoldResponse response =
+                    client.createHold(prepared.command(), prepared.transfer().correlationId());
             String responseBody = objectMapper.writeValueAsString(response);
-            return operations.markApplied(transfer.id(), response.holdId(), responseBody);
+            state.applied(transferId, response.holdId(), responseBody);
+            return true;
         } catch (S2RestHoldClient.S2HoldRejectedException ex) {
-            operations.markRejected(transfer.id(), "INSUFFICIENT_FUNDS");
+            state.rejected(transferId);
             throw ex;
         } catch (S2RestHoldClient.S2HoldAuthenticationException ex) {
-            operations.markUnknown(transfer.id(), "AUTHENTICATION_FAILED");
+            state.unknown(transferId, "AUTHENTICATION_FAILED");
             throw ex;
         } catch (S2RestHoldClient.S2HoldOutcomeUnknownException ex) {
-            operations.markUnknown(transfer.id(), "OUTCOME_UNKNOWN");
+            state.unknown(transferId, "OUTCOME_UNKNOWN");
             throw ex;
         } catch (JsonProcessingException ex) {
-            // The provider may already have committed the Hold. Keep the durable
-            // operation unresolved so a later retry can replay the same request.
-            operations.markUnknown(transfer.id(), "RESPONSE_PERSISTENCE_FAILED");
+            // S2 may already have committed. Keep HOLDING/UNKNOWN so the next
+            // attempt replays the same key/body instead of creating a new Hold.
+            state.unknown(transferId, "RESPONSE_PERSISTENCE_FAILED");
             throw new S2RestHoldClient.S2HoldOutcomeUnknownException(
                     "S2 Hold response could not be persisted", ex);
         }
