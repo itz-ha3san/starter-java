@@ -96,7 +96,8 @@ public class S2HoldReservationService {
             state.applied(transferId, response.holdId(), responseBody);
             return true;
         } catch (S2RestHoldClient.S2HoldRejectedException ex) {
-            state.rejected(transferId);
+            HoldOperation latest = state.rejected(transferId);
+            if ("APPLIED".equals(latest.status())) return true;
             throw ex;
         } catch (S2RestHoldClient.S2HoldAuthenticationException ex) {
             HoldOperation latest = state.unknown(transferId, "AUTHENTICATION_FAILED");
