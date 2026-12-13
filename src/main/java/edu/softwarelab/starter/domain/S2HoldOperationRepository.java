@@ -86,7 +86,7 @@ public class S2HoldOperationRepository {
                    AND status IN ('PENDING','UNKNOWN','REJECTED')
                 """, safeError(errorCode), transferId);
         HoldOperation operation = requireOperation(transferId);
-        if (!"REJECTED".equals(operation.status())) {
+        if (!"REJECTED".equals(operation.status()) && !"APPLIED".equals(operation.status())) {
             throw new IllegalStateException("Cannot replace a definitive S2 Hold result for transfer " + transferId);
         }
         return operation;
