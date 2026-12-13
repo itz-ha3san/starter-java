@@ -3,6 +3,7 @@ package edu.softwarelab.starter.domain;
 import java.time.OffsetDateTime;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -114,6 +115,28 @@ public class S2HoldOperationRepository {
                 rs.getObject("created_at", OffsetDateTime.class),
                 rs.getObject("updated_at", OffsetDateTime.class)
         ), transferId).stream().findFirst();
+    }
+
+    public boolean existsByTransferId(UUID transferId) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM s2_hold_operations WHERE transfer_id = ?",
+                Integer.class, transferId);
+        return count != null && count > 0;
+    }
+
+    /** Oldest unresolved REST Hold operations, used for bounded crash recovery. */
+    public List<UUID> findRecoverableTransferIds(OffsetDateTime updatedBefore, int limit) {
+        if (updatedBefore == null || limit < 1 || limit > 100) {
+            throw new IllegalArgumentException("Invalid S2 Hold recovery query bounds");
+        }
+        return jdbc.query("""
+                SELECT transfer_id
+                  FROM s2_hold_operations
+                 WHERE status IN ('PENDING','UNKNOWN')
+                   AND updated_at <= ?
+                 ORDER BY updated_at ASC, transfer_id ASC
+                 LIMIT ?
+                """, (rs, rowNum) -> rs.getObject(1, UUID.class), updatedBefore, limit);
     }
 
     private HoldOperation requireOperation(UUID transferId) {
