@@ -99,6 +99,19 @@ class S2HoldReservationServiceTest {
     }
 
     @Test
+    void acceptsAConcurrentDefinitiveSuccessAfterThisAttemptTimesOut() {
+        HoldOperation applied = operation("APPLIED", HOLD_ID, "{}");
+        when(state.prepare(TRANSFER_ID)).thenReturn(Optional.of(prepared));
+        when(client.createHold(command, CORRELATION_ID))
+                .thenThrow(new S2RestHoldClient.S2HoldOutcomeUnknownException("timeout"));
+        when(state.unknown(TRANSFER_ID, "OUTCOME_UNKNOWN")).thenReturn(applied);
+
+        assertTrue(service.reserve(TRANSFER_ID));
+        verify(state).unknown(TRANSFER_ID, "OUTCOME_UNKNOWN");
+        verify(state, never()).applied(any(), any(), anyString());
+    }
+
+    @Test
     void recordsOnlyConfirmedInsufficientFundsAsRejected() {
         when(state.prepare(TRANSFER_ID)).thenReturn(Optional.of(prepared));
         when(client.createHold(command, CORRELATION_ID))
