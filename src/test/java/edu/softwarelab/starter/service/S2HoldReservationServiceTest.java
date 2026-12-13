@@ -5,10 +5,10 @@ import static org.mockito.Mockito.*;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import edu.softwarelab.starter.domain.S2HoldOperationRepository;
 import edu.softwarelab.starter.domain.S2HoldOperationRepository.HoldOperation;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferStatus;
@@ -24,17 +24,19 @@ class S2HoldReservationServiceTest {
     private static final UUID HOLD_ID = UUID.randomUUID();
 
     private S2RestHoldClient client;
-    private S2HoldOperationRepository operations;
+    private S2HoldOperationStateService state;
     private S2HoldReservationService service;
     private S2RestHoldClient.HoldCommand command;
     private S2RestHoldClient.HoldResponse response;
+    private S2HoldOperationStateService.PreparedHold prepared;
     private Transfer transfer;
+    private HoldOperation pending;
 
     @BeforeEach
     void setUp() {
         client = mock(S2RestHoldClient.class);
-        operations = mock(S2HoldOperationRepository.class);
-        service = new S2HoldReservationService(client, operations,
+        state = mock(S2HoldOperationStateService.class);
+        service = new S2HoldReservationService(client, state,
                 new ObjectMapper().findAndRegisterModules());
         command = new S2RestHoldClient.HoldCommand(
                 TRANSFER_ID + ":hold",
@@ -46,95 +48,85 @@ class S2HoldReservationServiceTest {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         transfer = new Transfer(TRANSFER_ID, "001200456789", "001200987654", null,
                 SOURCE_ACCOUNT_ID, UUID.randomUUID(), 2_500_000L, "IRR",
-                TransferStatus.RISK_APPROVED, true, "KAN-31 test", "kan31-" + TRANSFER_ID,
+                TransferStatus.HOLDING, true, "KAN-31 test", "kan31-" + TRANSFER_ID,
                 CORRELATION_ID, "hash", "APPROVED", 10, null, now, now, 0,
                 UUID.randomUUID(), UUID.randomUUID(), null, null, null);
+        pending = operation("PENDING", null, null);
+        prepared = new S2HoldOperationStateService.PreparedHold(transfer, command, pending, false);
     }
 
     @Test
-    void persistsExactRequestBeforeSendingAndStoresConfirmedHoldReference() throws Exception {
-        HoldOperation pending = operation("PENDING", null, null);
-        HoldOperation applied = operation("APPLIED", HOLD_ID, "{}");
-        when(client.prepareHold(SOURCE_ACCOUNT_ID, 2_500_000L, "IRR", TRANSFER_ID))
-                .thenReturn(command);
-        when(operations.prepare(TRANSFER_ID, command.idempotencyKey(), command.requestBody()))
-                .thenReturn(pending);
+    void sendsOnlyAfterStateServiceHasPersistedTheRequestAndStoresConfirmedReference()
+            throws Exception {
+        when(state.prepare(TRANSFER_ID)).thenReturn(Optional.of(prepared));
         when(client.createHold(command, CORRELATION_ID)).thenReturn(response);
-        when(operations.markApplied(eq(TRANSFER_ID), eq(HOLD_ID), anyString())).thenReturn(applied);
 
-        HoldOperation result = service.reserve(transfer);
+        assertTrue(service.reserve(TRANSFER_ID));
 
-        assertEquals("APPLIED", result.status());
-        assertEquals(HOLD_ID, result.holdId());
-        InOrder order = inOrder(operations, client);
-        order.verify(operations).prepare(TRANSFER_ID, command.idempotencyKey(), command.requestBody());
+        InOrder order = inOrder(state, client);
+        order.verify(state).prepare(TRANSFER_ID);
         order.verify(client).createHold(command, CORRELATION_ID);
-        order.verify(operations).markApplied(eq(TRANSFER_ID), eq(HOLD_ID), anyString());
+        order.verify(state).applied(eq(TRANSFER_ID), eq(HOLD_ID), anyString());
     }
 
     @Test
-    void returnsPreviouslyPersistedHoldWithoutSendingAnotherRequest() {
+    void returnsWhenHoldWasAlreadyAppliedWithoutSendingAnotherRequest() {
         HoldOperation applied = operation("APPLIED", HOLD_ID, "{}");
-        when(client.prepareHold(SOURCE_ACCOUNT_ID, 2_500_000L, "IRR", TRANSFER_ID))
-                .thenReturn(command);
-        when(operations.prepare(TRANSFER_ID, command.idempotencyKey(), command.requestBody()))
-                .thenReturn(applied);
+        when(state.prepare(TRANSFER_ID)).thenReturn(Optional.of(
+                new S2HoldOperationStateService.PreparedHold(transfer, null, applied, true)));
 
-        assertSame(applied, service.reserve(transfer));
-        verify(client, never()).createHold(any(), any());
-        verify(operations, never()).markApplied(any(), any(), any());
+        assertTrue(service.reserve(TRANSFER_ID));
+        verifyNoInteractions(client);
+        verify(state, never()).applied(any(), any(), anyString());
     }
 
     @Test
-    void keepsAmbiguousOutcomeUnknownForRetryWithSamePersistedIdentity() {
-        HoldOperation pending = operation("PENDING", null, null);
+    void recoversUnknownOutcomeByReusingThePersistedCommand() {
         HoldOperation unknown = operation("UNKNOWN", null, null);
-        HoldOperation applied = operation("APPLIED", HOLD_ID, "{}");
-        when(client.prepareHold(SOURCE_ACCOUNT_ID, 2_500_000L, "IRR", TRANSFER_ID))
-                .thenReturn(command);
-        when(operations.prepare(TRANSFER_ID, command.idempotencyKey(), command.requestBody()))
-                .thenReturn(pending, unknown);
+        var retry = new S2HoldOperationStateService.PreparedHold(transfer, command, unknown, false);
+        when(state.prepare(TRANSFER_ID)).thenReturn(Optional.of(prepared), Optional.of(retry));
         when(client.createHold(command, CORRELATION_ID))
                 .thenThrow(new S2RestHoldClient.S2HoldOutcomeUnknownException("timeout"))
                 .thenReturn(response);
-        when(operations.markUnknown(TRANSFER_ID, "OUTCOME_UNKNOWN")).thenReturn(unknown);
-        when(operations.markApplied(eq(TRANSFER_ID), eq(HOLD_ID), anyString())).thenReturn(applied);
 
         assertThrows(S2RestHoldClient.S2HoldOutcomeUnknownException.class,
-                () -> service.reserve(transfer));
-        assertEquals("APPLIED", service.reserve(transfer).status());
+                () -> service.reserve(TRANSFER_ID));
+        assertTrue(service.reserve(TRANSFER_ID));
 
-        verify(operations, times(2)).prepare(
-                TRANSFER_ID, command.idempotencyKey(), command.requestBody());
         verify(client, times(2)).createHold(command, CORRELATION_ID);
+        verify(state).unknown(TRANSFER_ID, "OUTCOME_UNKNOWN");
+        verify(state).applied(eq(TRANSFER_ID), eq(HOLD_ID), anyString());
     }
 
     @Test
     void recordsOnlyConfirmedInsufficientFundsAsRejected() {
-        HoldOperation pending = operation("PENDING", null, null);
-        when(client.prepareHold(SOURCE_ACCOUNT_ID, 2_500_000L, "IRR", TRANSFER_ID))
-                .thenReturn(command);
-        when(operations.prepare(TRANSFER_ID, command.idempotencyKey(), command.requestBody()))
-                .thenReturn(pending);
+        when(state.prepare(TRANSFER_ID)).thenReturn(Optional.of(prepared));
         when(client.createHold(command, CORRELATION_ID))
                 .thenThrow(new S2RestHoldClient.S2HoldRejectedException(422, null));
 
-        assertThrows(S2RestHoldClient.S2HoldRejectedException.class, () -> service.reserve(transfer));
-        verify(operations).markRejected(TRANSFER_ID, "INSUFFICIENT_FUNDS");
-        verify(operations, never()).markUnknown(any(), anyString());
+        assertThrows(S2RestHoldClient.S2HoldRejectedException.class,
+                () -> service.reserve(TRANSFER_ID));
+        verify(state).rejected(TRANSFER_ID);
+        verify(state, never()).unknown(any(), anyString());
     }
 
     @Test
-    void refusesToCreateHoldBeforeSourceAccountHasBeenResolved() {
-        Transfer unresolved = new Transfer(TRANSFER_ID, "001200456789", "001200987654", null,
-                null, UUID.randomUUID(), 2_500_000L, "IRR",
-                TransferStatus.RISK_APPROVED, true, "KAN-31 test", "kan31-" + TRANSFER_ID,
-                CORRELATION_ID, "hash", "APPROVED", 10, null,
-                transfer.createdAt(), transfer.updatedAt(), 0,
-                UUID.randomUUID(), UUID.randomUUID(), null, null, null);
+    void doesNotDispatchWhenTransferIsNotEligibleForRestHold() {
+        when(state.prepare(TRANSFER_ID)).thenReturn(Optional.empty());
 
-        assertThrows(IllegalArgumentException.class, () -> service.reserve(unresolved));
-        verifyNoInteractions(client, operations);
+        assertFalse(service.reserve(TRANSFER_ID));
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void appliesPreviouslyPersistedDefinitiveResultWithoutAnotherRequest() {
+        HoldOperation applied = operation("APPLIED", HOLD_ID, "{}");
+        when(state.prepare(TRANSFER_ID)).thenReturn(Optional.of(
+                new S2HoldOperationStateService.PreparedHold(transfer, command, applied, false)));
+
+        assertTrue(service.reserve(TRANSFER_ID));
+        verify(state).applied(TRANSFER_ID, HOLD_ID, "{}");
+        verifyNoInteractions(client);
     }
 
     private HoldOperation operation(String status, UUID holdId, String responseBody) {
