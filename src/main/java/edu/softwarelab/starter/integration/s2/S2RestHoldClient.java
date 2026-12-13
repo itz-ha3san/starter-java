@@ -2,6 +2,7 @@ package edu.softwarelab.starter.integration.s2;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.net.URI;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -48,10 +49,20 @@ public class S2RestHoldClient {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
         requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
+        this.serviceToken = serviceToken == null ? "" : serviceToken.trim();
+        if (!this.serviceToken.isBlank()) {
+            URI endpoint = URI.create(baseUrl);
+            boolean loopbackHttp = "http".equalsIgnoreCase(endpoint.getScheme())
+                    && ("localhost".equalsIgnoreCase(endpoint.getHost())
+                        || "127.0.0.1".equals(endpoint.getHost())
+                        || "::1".equals(endpoint.getHost()));
+            if (!"https".equalsIgnoreCase(endpoint.getScheme()) && !loopbackHttp) {
+                throw new IllegalArgumentException("S2 service credentials may only be sent over HTTPS");
+            }
+        }
         this.restClient = builder.baseUrl(baseUrl).requestFactory(requestFactory).build();
         this.maxAttempts = maxAttempts;
         this.holdTtlSeconds = holdTtlSeconds;
-        this.serviceToken = serviceToken == null ? "" : serviceToken.trim();
     }
 
     public S2RestHoldClient(String baseUrl, int connectTimeoutMs, int readTimeoutMs,
