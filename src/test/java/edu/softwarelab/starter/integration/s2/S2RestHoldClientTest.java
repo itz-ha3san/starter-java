@@ -33,7 +33,7 @@ class S2RestHoldClientTest {
     void setUp() {
         s2Stub = new WireMockServer(0);
         s2Stub.start();
-        client = new S2RestHoldClient(s2Stub.baseUrl(), 500, 1_000, 3, 900);
+        client = new S2RestHoldClient(s2Stub.baseUrl(), 500, 1_000, 3, 900, "test-token");
     }
 
     @AfterEach
@@ -56,6 +56,7 @@ class S2RestHoldClientTest {
         assertEquals(2_500_000L, result.amount().amount());
         assertEquals("IRR", result.amount().currency());
         s2Stub.verify(postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .withHeader("Authorization", equalTo("Bearer test-token"))
                 .withHeader("Idempotency-Key", equalTo(TRANSFER_ID + ":hold"))
                 .withHeader("X-Correlation-ID", equalTo(CORRELATION_ID.toString()))
                 .withHeader("Content-Type", containing("application/json"))
@@ -88,10 +89,28 @@ class S2RestHoldClientTest {
 
         assertEquals(HOLD_ID, result.holdId());
         s2Stub.verify(2, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .withHeader("Authorization", equalTo("Bearer test-token"))
                 .withHeader("Idempotency-Key", equalTo(TRANSFER_ID + ":hold"))
                 .withHeader("X-Correlation-ID", equalTo(CORRELATION_ID.toString())));
         var requests = s2Stub.findAll(postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH)));
         assertEquals(requests.get(0).getBodyAsString(), requests.get(1).getBodyAsString());
+    }
+
+    @Test
+    void refusesToCallS2WithoutAConfiguredServiceToken() {
+        S2RestHoldClient unauthenticated = new S2RestHoldClient(
+                s2Stub.baseUrl(), 500, 1_000, 1, 900, "");
+        assertThrows(S2RestHoldClient.S2HoldAuthenticationException.class,
+                () -> unauthenticated.createHold(ACCOUNT_ID, 2_500_000L, "IRR",
+                        TRANSFER_ID, CORRELATION_ID));
+        s2Stub.verify(0, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH)));
+    }
+
+    @Test
+    void refusesToSendServiceCredentialsOverNonLoopbackHttp() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new S2RestHoldClient("http://s2.internal:8082",
+                        500, 1_000, 1, 900, "test-token"));
     }
 
     @Test
@@ -218,6 +237,7 @@ class S2RestHoldClientTest {
             assertEquals(HOLD_ID, first.get(5, TimeUnit.SECONDS).holdId());
             assertEquals(HOLD_ID, second.get(5, TimeUnit.SECONDS).holdId());
             s2Stub.verify(2, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                    .withHeader("Authorization", equalTo("Bearer test-token"))
                     .withHeader("Idempotency-Key", equalTo(TRANSFER_ID + ":hold"))
                     .withHeader("X-Correlation-ID", equalTo(CORRELATION_ID.toString())));
 

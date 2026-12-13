@@ -2,6 +2,7 @@ package edu.softwarelab.starter.integration.s2;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.net.URI;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -18,16 +19,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
-/**
- * First REST adapter increment for the S2 contract: create a funds Hold.
- *
- * <p>The S2 v1.0 design document explicitly defines this request and its 201
- * response. Other mutations are deliberately not implemented here: their
- * request/response semantics, service authentication and authoritative
- * recovery inquiry still require provider confirmation. The existing Kafka
- * adapter remains the only production dispatch path until the complete REST
- * contract and durable hold/entry identifier mapping are implemented.
- */
+/** S2 v2 REST adapter for creating a durable funds Hold. */
 @Component
 public class S2RestHoldClient {
     public static final String HOLD_PATH = "/api/v1/holds";
@@ -37,6 +29,7 @@ public class S2RestHoldClient {
     private final RestClient restClient;
     private final int maxAttempts;
     private final long holdTtlSeconds;
+    private final String serviceToken;
 
     @Autowired
     public S2RestHoldClient(
@@ -45,7 +38,8 @@ public class S2RestHoldClient {
             @Value("${s2.rest.connect-timeout-ms:500}") int connectTimeoutMs,
             @Value("${s2.rest.read-timeout-ms:2000}") int readTimeoutMs,
             @Value("${s2.rest.max-attempts:3}") int maxAttempts,
-            @Value("${s2.rest.hold-ttl-seconds:900}") long holdTtlSeconds) {
+            @Value("${s2.rest.hold-ttl-seconds:900}") long holdTtlSeconds,
+            @Value("${s2.rest.service-token:}") String serviceToken) {
         if (baseUrl == null || baseUrl.isBlank()
                 || connectTimeoutMs < 1 || readTimeoutMs < 1
                 || maxAttempts < 1 || maxAttempts > 3
@@ -55,35 +49,64 @@ public class S2RestHoldClient {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
         requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
+        this.serviceToken = serviceToken == null ? "" : serviceToken.trim();
+        if (!this.serviceToken.isBlank()) {
+            URI endpoint = URI.create(baseUrl);
+            boolean loopbackHttp = "http".equalsIgnoreCase(endpoint.getScheme())
+                    && ("localhost".equalsIgnoreCase(endpoint.getHost())
+                        || "127.0.0.1".equals(endpoint.getHost())
+                        || "::1".equals(endpoint.getHost()));
+            if (!"https".equalsIgnoreCase(endpoint.getScheme()) && !loopbackHttp) {
+                throw new IllegalArgumentException("S2 service credentials may only be sent over HTTPS");
+            }
+        }
         this.restClient = builder.baseUrl(baseUrl).requestFactory(requestFactory).build();
         this.maxAttempts = maxAttempts;
         this.holdTtlSeconds = holdTtlSeconds;
     }
 
     public S2RestHoldClient(String baseUrl, int connectTimeoutMs, int readTimeoutMs,
-                            int maxAttempts, long holdTtlSeconds) {
+                            int maxAttempts, long holdTtlSeconds, String serviceToken) {
         this(RestClient.builder(), baseUrl, connectTimeoutMs, readTimeoutMs,
-                maxAttempts, holdTtlSeconds);
+                maxAttempts, holdTtlSeconds, serviceToken);
     }
 
-    /**
-     * Requests a Hold using the documented stable key format: {transfer_id}:hold.
-     * A timeout or server-side ambiguity is surfaced as UNKNOWN; callers must
-     * reconcile before attempting any different financial mutation.
-     */
+    /** Backward-compatible convenience method for adapter-level tests. */
     public HoldResponse createHold(UUID sourceAccountId, long amount,
-                                   String currency, UUID transferId,
-                                   UUID correlationId) {
-        if (sourceAccountId == null || transferId == null || correlationId == null) {
-            throw new IllegalArgumentException("S2 Hold requires source account, transfer and correlation IDs");
+                                   String currency, UUID transferId, UUID correlationId) {
+        return createHold(prepareHold(sourceAccountId, amount, currency, transferId), correlationId);
+    }
+
+    /** Creates the deterministic wire request that must be persisted before dispatch. */
+    public HoldCommand prepareHold(UUID sourceAccountId, long amount,
+                                   String currency, UUID transferId) {
+        if (sourceAccountId == null || transferId == null) {
+            throw new IllegalArgumentException("S2 Hold requires source account and transfer IDs");
         }
         if (amount <= 0 || !CURRENCY_IRR.equals(currency)) {
             throw new IllegalArgumentException("S2 Hold amount must be positive and currency must be IRR");
         }
+        String key = transferId + ":hold";
+        String body = "{\"account_id\":\"" + sourceAccountId
+                + "\",\"amount\":{\"amount\":" + amount
+                + ",\"currency\":\"IRR\"},\"transfer_id\":\"" + transferId
+                + "\",\"expires_in_seconds\":" + holdTtlSeconds + "}";
+        return new HoldCommand(key, body, amount);
+    }
 
-        String idempotencyKey = transferId + ":hold";
-        HoldRequest request = new HoldRequest(sourceAccountId,
-                new Money(amount, CURRENCY_IRR), transferId, holdTtlSeconds);
+    /**
+     * Sends the previously persisted request unchanged. Every retry preserves
+     * the same idempotency key and exact request body.
+     */
+    public HoldResponse createHold(HoldCommand command, UUID correlationId) {
+        if (command == null || correlationId == null) {
+            throw new IllegalArgumentException("S2 Hold command and correlation ID are required");
+        }
+        if (serviceToken.isBlank()) {
+            throw new S2HoldAuthenticationException(401,
+                    new IllegalStateException("S2 service token is not configured"));
+        }
+
         final HoldResponse response;
         try {
             response = OutboundHttpRetry.execute(
@@ -92,9 +115,10 @@ public class S2RestHoldClient {
                             .uri(HOLD_PATH)
                             .contentType(MediaType.APPLICATION_JSON)
                             .accept(MediaType.APPLICATION_JSON)
-                            .header("Idempotency-Key", idempotencyKey)
+                            .header("Authorization", "Bearer " + serviceToken)
+                            .header("Idempotency-Key", command.idempotencyKey())
                             .header("X-Correlation-ID", correlationId.toString())
-                            .body(request)
+                            .body(command.requestBody())
                             .retrieve()
                             .body(HoldResponse.class));
         } catch (RestClientResponseException ex) {
@@ -119,11 +143,9 @@ public class S2RestHoldClient {
         if (response == null || response.holdId() == null
                 || !"ACTIVE".equals(response.status())
                 || response.amount() == null
-                || response.amount().amount() != amount
+                || response.amount().amount() != command.amount()
                 || !CURRENCY_IRR.equals(response.amount().currency())
                 || response.expiresAt() == null) {
-            // A 201 may already have created a hold. Never retry with a new
-            // key or treat an incomplete response as proof that no hold exists.
             throw new S2HoldOutcomeUnknownException(
                     "S2 returned an incomplete or inconsistent Hold response");
         }
@@ -139,6 +161,8 @@ public class S2RestHoldClient {
             return false;
         }
     }
+
+    public record HoldCommand(String idempotencyKey, String requestBody, long amount) { }
 
     public record HoldRequest(
             @JsonProperty("account_id") UUID accountId,

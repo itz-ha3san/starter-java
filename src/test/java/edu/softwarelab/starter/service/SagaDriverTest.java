@@ -17,6 +17,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 import edu.softwarelab.starter.domain.SagaDriverRepository;
+import edu.softwarelab.starter.domain.S2HoldOperationRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository.SagaStep;
 import edu.softwarelab.starter.domain.Transfer;
@@ -34,6 +35,7 @@ class SagaDriverTest {
             ("labbank-saga-message:s2-hold:" + TRANSFER_ID).getBytes(java.nio.charset.StandardCharsets.UTF_8));
 
     @Mock private SagaDriverRepository candidates;
+    @Mock private S2HoldOperationRepository restHoldOperations;
     @Mock private SagaStepRepository steps;
     @Mock private S2CommandPublisher s2Commands;
     @Mock private SagaCommandService sagaCommands;
@@ -58,6 +60,20 @@ class SagaDriverTest {
         verify(candidates).claimByStatus(TransferStatus.HOLDING, 50);
         verify(candidates).claimByStatus(TransferStatus.EXECUTING, 50);
         verify(candidates).claimByStatus(TransferStatus.COMPENSATING, 50);
+    }
+
+    @Test
+    void doesNotPublishKafkaHoldWhenDurableRestHoldOperationExists() {
+        Transfer transfer = transfer(TransferStatus.HOLDING, true);
+        SagaDriver restAwareDriver = new SagaDriver(
+                candidates, steps, s2Commands, sagaCommands, restHoldOperations);
+        when(candidates.claimByStatus(TransferStatus.HOLDING, 50)).thenReturn(List.of(transfer));
+        when(restHoldOperations.existsByTransferId(TRANSFER_ID)).thenReturn(true);
+
+        restAwareDriver.drive();
+
+        verify(restHoldOperations).existsByTransferId(TRANSFER_ID);
+        verify(s2Commands, never()).publishHoldFunds(any());
     }
 
     @Test
