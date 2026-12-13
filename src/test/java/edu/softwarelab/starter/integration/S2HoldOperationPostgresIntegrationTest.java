@@ -93,8 +93,9 @@ class S2HoldOperationPostgresIntegrationTest extends TestcontainersSupport {
 
         assertThrows(IllegalStateException.class,
                 () -> operations.prepare(transferId, key, body + " "));
-        assertThrows(IllegalStateException.class,
-                () -> operations.markRejected(transferId, "INSUFFICIENT_FUNDS"));
+        assertEquals("APPLIED", operations.markRejected(
+                transferId, "INSUFFICIENT_FUNDS").status(),
+                "a late rejection must not overwrite an already confirmed Hold");
     }
 
     @Test
