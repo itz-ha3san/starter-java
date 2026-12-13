@@ -102,6 +102,7 @@ public class S2HoldOperationStateService {
         Transfer transfer = transfers.findByIdForUpdate(transferId)
                 .orElseThrow(() -> new IllegalStateException("Transfer disappeared during S2 Hold rejection"));
         HoldOperation operation = operations.markRejected(transferId, "INSUFFICIENT_FUNDS");
+        if ("APPLIED".equals(operation.status())) return operation;
         if (transfer.status() == TransferStatus.HOLDING) {
             if (!transfers.updateStatus(transferId, TransferStatus.HOLD_FAILED, transfer.version())) {
                 throw new IllegalStateException("Could not persist definitive S2 Hold rejection");
