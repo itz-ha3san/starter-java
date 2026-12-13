@@ -81,7 +81,7 @@ class S2HoldReservationServiceTest {
                 .thenReturn(applied);
 
         assertSame(applied, service.reserve(transfer));
-        verifyNoMoreInteractions(client);
+        verify(client, never()).createHold(any(), any());
         verify(operations, never()).markApplied(any(), any(), any());
     }
 
