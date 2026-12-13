@@ -60,6 +60,18 @@ public class S2RestHoldClient {
                 maxAttempts, holdTtlSeconds, serviceToken);
     }
 
+    /** Test convenience constructor; production uses the configured service token. */
+    public S2RestHoldClient(String baseUrl, int connectTimeoutMs, int readTimeoutMs,
+                            int maxAttempts, long holdTtlSeconds) {
+        this(baseUrl, connectTimeoutMs, readTimeoutMs, maxAttempts, holdTtlSeconds, "test-token");
+    }
+
+    /** Backward-compatible convenience method for adapter-level tests. */
+    public HoldResponse createHold(UUID sourceAccountId, long amount,
+                                   String currency, UUID transferId, UUID correlationId) {
+        return createHold(prepareHold(sourceAccountId, amount, currency, transferId), correlationId);
+    }
+
     /** Creates the deterministic wire request that must be persisted before dispatch. */
     public HoldCommand prepareHold(UUID sourceAccountId, long amount,
                                    String currency, UUID transferId) {
