@@ -123,7 +123,9 @@ public class S2HoldOperationStateService {
         appendEvent(transferId, TransferEventType.S2_RESULT_UNKNOWN, Map.of(
                 "reason_code", errorCode,
                 "transport", "S2_REST",
-                "financial_effect_final", false));
+                "operation_status", operation.status(),
+                "financial_effect_final", "APPLIED".equals(operation.status())
+                        || "REJECTED".equals(operation.status())));
         return operation;
     }
 
