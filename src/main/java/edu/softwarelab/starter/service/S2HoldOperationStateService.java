@@ -73,8 +73,7 @@ public class S2HoldOperationStateService {
         if (operation == null) return Optional.empty(); // Do not mix with an existing Kafka Hold.
         S2RestHoldClient.HoldCommand command = new S2RestHoldClient.HoldCommand(
                 operation.idempotencyKey(), operation.requestBody(), transfer.amount());
-        return Optional.of(new PreparedHold(transfer, command, operation,
-                "APPLIED".equals(operation.status())));
+        return Optional.of(new PreparedHold(transfer, command, operation, false));
     }
 
     @Transactional
@@ -107,6 +106,10 @@ public class S2HoldOperationStateService {
             if (!transfers.updateStatus(transferId, TransferStatus.HOLD_FAILED, transfer.version())) {
                 throw new IllegalStateException("Could not persist definitive S2 Hold rejection");
             }
+            appendEvent(transferId, TransferEventType.TRANSFER_FAILED, Map.of(
+                    "reason_code", "INSUFFICIENT_FUNDS",
+                    "transport", "S2_REST",
+                    "next_status", TransferStatus.HOLD_FAILED.name()));
         } else if (transfer.status() != TransferStatus.HOLD_FAILED) {
             throw new IllegalStateException("S2 Hold rejection arrived in unexpected transfer state "
                     + transfer.status());
@@ -116,7 +119,12 @@ public class S2HoldOperationStateService {
 
     @Transactional
     public HoldOperation unknown(UUID transferId, String errorCode) {
-        return operations.markUnknown(transferId, errorCode);
+        HoldOperation operation = operations.markUnknown(transferId, errorCode);
+        appendEvent(transferId, TransferEventType.S2_RESULT_UNKNOWN, Map.of(
+                "reason_code", errorCode,
+                "transport", "S2_REST",
+                "financial_effect_final", false));
+        return operation;
     }
 
     private void appendEvent(UUID transferId, TransferEventType type, Object payload) {
