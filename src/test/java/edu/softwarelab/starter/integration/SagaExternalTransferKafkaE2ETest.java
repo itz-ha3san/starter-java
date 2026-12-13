@@ -26,6 +26,8 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @Testcontainers
 class SagaExternalTransferKafkaE2ETest extends TestcontainersSupport {
@@ -144,6 +146,53 @@ class SagaExternalTransferKafkaE2ETest extends TestcontainersSupport {
                 """, transfer.id()));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"UNKNOWN", "PENDING"})
+    void ambiguousCaptureResultKeepsTransferNonTerminalAndDoesNotReleaseFunds(String outcome) throws Exception {
+        Transfer transfer = createExternalTransfer(TransferStatus.FUNDS_RESERVED);
+
+        transactions.executeWithoutResult(status -> {
+            transfers.save(transfer);
+            commands.enqueueExternalTransfer(transfer);
+        });
+
+        MessageEnvelope s5Command = dispatchCommand(transfer.id(), S5ExternalTransferProducer.TOPIC);
+        MessageEnvelope settled = s5ExecutionResult(s5Command, transfer);
+        consumeS5Result(settled);
+
+        assertEquals("CLEARING", status(transfer.id()));
+
+        MessageEnvelope captureCommand = dispatchCommand(transfer.id(), SagaCommandService.S2_CAPTURE_TOPIC);
+        assertEquals("CaptureFunds.v3", captureCommand.getMessageType());
+
+        MessageEnvelope ambiguousResult = s2AmbiguousResult(captureCommand, "CaptureFundsResult.v3", outcome);
+        consumeS2Result(ambiguousResult);
+
+        assertEquals("CLEARING", status(transfer.id()));
+
+        assertEquals(1, count("""
+            SELECT COUNT(*) FROM outbox_messages
+             WHERE aggregate_id = ? AND topic = ?
+            """, transfer.id(), SagaCommandService.S2_CAPTURE_TOPIC));
+
+        assertEquals(0, count("""
+            SELECT COUNT(*) FROM outbox_messages
+             WHERE aggregate_id = ? AND topic = ?
+            """, transfer.id(), SagaCommandService.S2_RELEASE_TOPIC));
+
+        assertEquals(0, count("""
+            SELECT COUNT(*) FROM transfer_events
+             WHERE transfer_id = ?
+               AND event_type = 'TRANSFER_SETTLED'
+            """, transfer.id()));
+
+        assertEquals(1, count("""
+            SELECT COUNT(*) FROM transfer_events
+             WHERE transfer_id = ?
+               AND event_type = 'S2_RESULT_UNKNOWN'
+            """, transfer.id()));
+    }
+
     @Test
     void failedInquiryFlowsThroughKafkaAndTransferFailsOnlyAfterRelease() throws Exception {
         Transfer transfer = createExternalTransfer(TransferStatus.CLEARING);
@@ -195,6 +244,63 @@ class SagaExternalTransferKafkaE2ETest extends TestcontainersSupport {
                  WHERE transfer_id = ?
                    AND event_type = 'TRANSFER_FAILED'
                 """, transfer.id()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"UNKNOWN", "PENDING"})
+    void ambiguousReleaseResultKeepsTransferCompensatingAndDoesNotFailIt(String outcome) throws Exception {
+        Transfer transfer = createExternalTransfer(TransferStatus.CLEARING);
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+
+        transactions.executeWithoutResult(status -> {
+            transfers.save(transfer);
+            commands.enqueueExternalTransfer(transfer);
+            inquiries.startTracking(transfer.id(), now);
+            inquiryCommands.enqueue(transfer, 1, now.plusSeconds(60));
+        });
+
+        MessageEnvelope inquiryCommand = dispatchCommand(transfer.id(), S5InquiryCommandService.TOPIC);
+        MessageEnvelope failedInquiry =
+                s5InquiryResult(inquiryCommand, transfer, "FAILED");
+        consumeS5Result(failedInquiry);
+
+        assertEquals("COMPENSATING", status(transfer.id()));
+
+        MessageEnvelope releaseCommand = dispatchCommand(transfer.id(), SagaCommandService.S2_RELEASE_TOPIC);
+        assertEquals("ReleaseFunds.v3", releaseCommand.getMessageType());
+
+        MessageEnvelope ambiguousResult = s2AmbiguousResult(releaseCommand, "ReleaseFundsResult.v3", outcome);
+        consumeS2Result(ambiguousResult);
+
+        assertEquals("COMPENSATING", status(transfer.id()));
+
+        assertEquals(1, count("""
+            SELECT COUNT(*) FROM outbox_messages
+             WHERE aggregate_id = ? AND topic = ?
+            """, transfer.id(), SagaCommandService.S2_RELEASE_TOPIC));
+
+        assertEquals(0, count("""
+            SELECT COUNT(*) FROM outbox_messages
+             WHERE aggregate_id = ? AND topic = ?
+            """, transfer.id(), SagaCommandService.S2_CAPTURE_TOPIC));
+
+        assertEquals(0, count("""
+            SELECT COUNT(*) FROM transfer_events
+             WHERE transfer_id = ?
+               AND event_type = 'TRANSFER_FAILED'
+            """, transfer.id()));
+
+        assertEquals(0, count("""
+            SELECT COUNT(*) FROM transfer_events
+             WHERE transfer_id = ?
+               AND event_type = 'FUNDS_RELEASED'
+            """, transfer.id()));
+
+        assertEquals(1, count("""
+            SELECT COUNT(*) FROM transfer_events
+             WHERE transfer_id = ?
+               AND event_type = 'S2_RESULT_UNKNOWN'
+            """, transfer.id()));
     }
 
     private MessageEnvelope dispatchCommand(UUID transferId, String topic) throws Exception {
@@ -304,6 +410,29 @@ class SagaExternalTransferKafkaE2ETest extends TestcontainersSupport {
                 .producer("S2-LDG").messageType(messageType)
                 .operationId(command.getOperationId()).outcome("APPLIED").data(data)
                 .build();
+    }
+
+    private MessageEnvelope s2AmbiguousResult(MessageEnvelope command, String messageType, String outcome) {
+        MessageEnvelope.Builder builder = MessageEnvelope.builder()
+                .messageId(UUID.randomUUID())
+                .schemaVersion("3.0")
+                .transactionId(command.getTransactionId())
+                .correlationId(command.getCorrelationId())
+                .causationId(command.getMessageId())
+                .occurredAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .producer("S2-LDG")
+                .messageType(messageType)
+                .operationId(command.getOperationId())
+                .outcome(outcome);
+
+        if ("UNKNOWN".equals(outcome)) {
+            builder.error(Map.of(
+                    "code", "TEMPORARY_UNAVAILABLE",
+                    "retryable", true,
+                    "public_message", "S2 could not determine the operation result"));
+        }
+
+        return builder.build();
     }
 
     private Transfer createExternalTransfer(TransferStatus initialStatus) {
