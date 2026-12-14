@@ -20,6 +20,8 @@ import edu.softwarelab.starter.domain.TransferEvent;
 import edu.softwarelab.starter.domain.TransferEventType;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
+import edu.softwarelab.starter.domain.S2TransferTransportRepository;
+import edu.softwarelab.starter.domain.S2TransferTransportRepository.Transport;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
@@ -64,6 +66,40 @@ class TransferSagaStepServiceTest {
 
     @Test
     void refusesTheOldRestHoldOnlyToggleToPreventMixedTransportSaga() {
+    @Test
+    void selectsRestOnceAndPreparesDurableHoldWithoutPublishingKafka() {
+        TransferRepository transfers = mock(TransferRepository.class);
+        S2CommandPublisher kafkaCommands = mock(S2CommandPublisher.class);
+        S2TransferTransportRepository transportRepository = mock(S2TransferTransportRepository.class);
+        S2HoldOperationStateService restHoldState = mock(S2HoldOperationStateService.class);
+        UUID transferId = UUID.randomUUID();
+        UUID correlationId = UUID.randomUUID();
+        Transfer transfer = approvedTransfer(transferId, correlationId);
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        var operation = new edu.softwarelab.starter.domain.S2HoldOperationRepository.HoldOperation(
+                transferId, transferId + ":hold", "{}", "PENDING", null, null, null, now, now);
+        var command = new edu.softwarelab.starter.integration.s2.S2RestHoldClient.HoldCommand(
+                transferId + ":hold", "{}", transfer.amount(), transfer.sourceAccountId(), transferId);
+        var prepared = new S2HoldOperationStateService.PreparedHold(transfer, command, operation, false);
+        when(transfers.findByIdForUpdate(transferId)).thenReturn(Optional.of(transfer));
+        when(transportRepository.selectForTransfer(transferId, Transport.REST)).thenReturn(Transport.REST);
+        when(restHoldState.prepare(transferId)).thenReturn(Optional.of(prepared));
+
+        TransferSagaStepService service = new TransferSagaStepService(
+                transfers, kafkaCommands, new ObjectMapper(), transportRepository, restHoldState, "REST");
+
+        assertTrue(service.startHold(transferId));
+
+        verify(transportRepository).selectForTransfer(transferId, Transport.REST);
+        verify(restHoldState).prepare(transferId);
+        verify(kafkaCommands, org.mockito.Mockito.never()).publishHoldFunds(
+                org.mockito.ArgumentMatchers.any());
+        verify(transfers, org.mockito.Mockito.never()).updateStatus(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyLong());
+    }
+
+
         assertThrows(IllegalStateException.class, () -> new TransferSagaStepService(
                 mock(TransferRepository.class), mock(S2CommandPublisher.class),
                 new ObjectMapper(), true));

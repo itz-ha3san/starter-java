@@ -4,6 +4,8 @@ import java.util.List;
 
 import edu.softwarelab.starter.domain.SagaDriverRepository;
 import edu.softwarelab.starter.domain.S2HoldOperationRepository;
+import edu.softwarelab.starter.domain.S2TransferTransportRepository;
+import edu.softwarelab.starter.domain.S2TransferTransportRepository.Transport;
 import edu.softwarelab.starter.domain.SagaStepRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository.SagaStep;
 import edu.softwarelab.starter.domain.Transfer;
@@ -30,26 +32,37 @@ public class SagaDriver {
     private final S2CommandPublisher s2Commands;
     private final SagaCommandService sagaCommands;
     private final S2HoldOperationRepository restHoldOperations;
+    private final S2TransferTransportRepository transports;
 
     @Autowired
     public SagaDriver(SagaDriverRepository candidates,
                       SagaStepRepository steps,
                       S2CommandPublisher s2Commands,
                       SagaCommandService sagaCommands,
-                      S2HoldOperationRepository restHoldOperations) {
+                      S2HoldOperationRepository restHoldOperations,
+                      S2TransferTransportRepository transports) {
         this.candidates = candidates;
         this.steps = steps;
         this.s2Commands = s2Commands;
         this.sagaCommands = sagaCommands;
         this.restHoldOperations = restHoldOperations;
+        this.transports = transports;
     }
 
     /** Backward-compatible constructor for focused unit tests. */
     public SagaDriver(SagaDriverRepository candidates,
                       SagaStepRepository steps,
                       S2CommandPublisher s2Commands,
+                      SagaCommandService sagaCommands,
+                      S2HoldOperationRepository restHoldOperations) {
+        this(candidates, steps, s2Commands, sagaCommands, restHoldOperations, null);
+    }
+
+    public SagaDriver(SagaDriverRepository candidates,
+                      SagaStepRepository steps,
+                      S2CommandPublisher s2Commands,
                       SagaCommandService sagaCommands) {
-        this(candidates, steps, s2Commands, sagaCommands, null);
+        this(candidates, steps, s2Commands, sagaCommands, null, null);
     }
 
     /**
@@ -67,8 +80,8 @@ public class SagaDriver {
 
     private void repairHolding() {
         for (Transfer transfer : candidates.claimByStatus(TransferStatus.HOLDING, BATCH_SIZE)) {
-            // A transfer with a durable REST Hold operation must never also be
-            // repaired through the Kafka Hold topic.
+            if (isRestSelected(transfer)) continue;
+            // A legacy REST Hold row also protects against accidental Kafka repair.
             if (restHoldOperations != null && restHoldOperations.existsByTransferId(transfer.id())) {
                 continue;
             }
@@ -82,6 +95,7 @@ public class SagaDriver {
 
     private void repairExecuting() {
         for (Transfer transfer : candidates.claimByStatus(TransferStatus.EXECUTING, BATCH_SIZE)) {
+            if (isRestSelected(transfer)) continue;
             if (transfer.isInternal()) {
                 if (missingCommandPayload(transfer, "s2-internal-transfer")) {
                     s2Commands.publishExecuteInternalTransfer(transfer);
@@ -105,6 +119,7 @@ public class SagaDriver {
 
     private void repairCompensating() {
         for (Transfer transfer : candidates.claimByStatus(TransferStatus.COMPENSATING, BATCH_SIZE)) {
+            if (isRestSelected(transfer)) continue;
             if (missingCommandPayload(transfer, "s2-release")) {
                 s2Commands.publishReleaseFunds(transfer);
                 log.info("Saga Driver repaired missing Release command transfer={} correlation_id={}",
@@ -117,6 +132,11 @@ public class SagaDriver {
     }
 
     private boolean missingCommandPayload(Transfer transfer, String step) {
+    private boolean isRestSelected(Transfer transfer) {
+        return transports != null && transports.findOrDefaultKafka(transfer.id()) == Transport.REST;
+    }
+
+
         return steps.find(transfer.id(), step)
                 .map(SagaStep::commandPayload)
                 .isEmpty();

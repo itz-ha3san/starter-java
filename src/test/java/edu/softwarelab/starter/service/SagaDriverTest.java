@@ -18,6 +18,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import edu.softwarelab.starter.domain.SagaDriverRepository;
 import edu.softwarelab.starter.domain.S2HoldOperationRepository;
+import edu.softwarelab.starter.domain.S2TransferTransportRepository;
+import edu.softwarelab.starter.domain.S2TransferTransportRepository.Transport;
 import edu.softwarelab.starter.domain.SagaStepRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository.SagaStep;
 import edu.softwarelab.starter.domain.Transfer;
@@ -36,6 +38,7 @@ class SagaDriverTest {
 
     @Mock private SagaDriverRepository candidates;
     @Mock private S2HoldOperationRepository restHoldOperations;
+    @Mock private S2TransferTransportRepository transports;
     @Mock private SagaStepRepository steps;
     @Mock private S2CommandPublisher s2Commands;
     @Mock private SagaCommandService sagaCommands;
@@ -44,12 +47,34 @@ class SagaDriverTest {
 
     @BeforeEach
     void setUp() {
-        driver = new SagaDriver(candidates, steps, s2Commands, sagaCommands);
+        driver = new SagaDriver(candidates, steps, s2Commands, sagaCommands, restHoldOperations, transports);
         when(candidates.claimByStatus(any(TransferStatus.class), anyInt())).thenReturn(List.of());
     }
 
     @Test
     void repairsMissingHoldCommandForHoldingTransfer() {
+    @Test
+    void doesNotRepairAnyRestSelectedTransferThroughKafka() {
+        Transfer holding = transfer(TransferStatus.HOLDING, true);
+        Transfer executing = transfer(TransferStatus.EXECUTING, true);
+        Transfer compensating = transfer(TransferStatus.COMPENSATING, true);
+        when(candidates.claimByStatus(TransferStatus.HOLDING, 50)).thenReturn(List.of(holding));
+        when(candidates.claimByStatus(TransferStatus.EXECUTING, 50)).thenReturn(List.of(executing));
+        when(candidates.claimByStatus(TransferStatus.COMPENSATING, 50)).thenReturn(List.of(compensating));
+        when(transports.findOrDefaultKafka(any(UUID.class))).thenReturn(Transport.REST);
+
+        driver.drive();
+
+        verify(transports).findOrDefaultKafka(holding.id());
+        verify(transports).findOrDefaultKafka(executing.id());
+        verify(transports).findOrDefaultKafka(compensating.id());
+        verify(s2Commands, never()).publishHoldFunds(any());
+        verify(s2Commands, never()).publishExecuteInternalTransfer(any());
+        verify(s2Commands, never()).publishReleaseFunds(any());
+        verify(sagaCommands, never()).enqueueExternalTransfer(any());
+    }
+
+
         Transfer transfer = transfer(TransferStatus.HOLDING, true);
         when(candidates.claimByStatus(TransferStatus.HOLDING, 50)).thenReturn(List.of(transfer));
         when(steps.find(TRANSFER_ID, "s2-hold")).thenReturn(Optional.empty());

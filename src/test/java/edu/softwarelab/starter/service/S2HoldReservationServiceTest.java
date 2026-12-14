@@ -149,8 +149,9 @@ class S2HoldReservationServiceTest {
     }
 
     @Test
-    void refusesStandaloneRestHoldActivationUntilFullSagaTransportIsImplemented() {
-        assertThrows(IllegalStateException.class, () -> new S2HoldReservationService(
-                client, state, new ObjectMapper(), mock(edu.softwarelab.starter.domain.S2HoldOperationRepository.class), true));
+    void reservationCoordinatorCanBeConstructedWithDurableRecoveryRepository() {
+        assertDoesNotThrow(() -> new S2HoldReservationService(
+                client, state, new ObjectMapper(),
+                mock(edu.softwarelab.starter.domain.S2HoldOperationRepository.class)));
     }
 }
