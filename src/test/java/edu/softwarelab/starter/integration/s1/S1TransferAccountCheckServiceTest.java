@@ -122,6 +122,28 @@ class S1TransferAccountCheckServiceTest {
     }
 
     @Test
+    void treatsZeroSourceLimitAsValidS1DataAndRejectsTransferAsBusinessRule() {
+        stubS1(200, destinationFoundResponseWithOwnerAndLimit(OWNER_ID, 0));
+
+        var ex = assertThrows(S1TransferAccountCheckService.TransferNotAllowedException.class,
+                () -> service.check(
+                        SOURCE_SHEBA, DESTINATION_SHEBA, TOKEN, 1_000L, CORRELATION_ID, OWNER_ID));
+
+        assertEquals("Transfer amount exceeds source account limit", ex.getMessage());
+    }
+
+    @Test
+    void treatsZeroSourceLimitAsValidForExternalTransferAndRejectsByBusinessRule() {
+        stubS1(200, destinationNotFoundResponseWithOwnerAndLimit(OWNER_ID, 0));
+
+        var ex = assertThrows(S1TransferAccountCheckService.TransferNotAllowedException.class,
+                () -> service.checkExternal(
+                        SOURCE_SHEBA, DESTINATION_SHEBA, TOKEN, 1_000L, CORRELATION_ID, OWNER_ID));
+
+        assertEquals("Transfer amount exceeds source account limit", ex.getMessage());
+    }
+
+    @Test
     void mapsS1BadRequestToRequestRejected() {
         stubS1(400, problem(400, "VALIDATION_ERROR"));
         assertThrows(S1AccountClient.S1RequestRejectedException.class,
@@ -302,6 +324,24 @@ class S1TransferAccountCheckServiceTest {
                 """.formatted(SOURCE_ID, ownerId, DESTINATION_ID);
     }
 
+    private static String destinationFoundResponseWithOwnerAndLimit(UUID ownerId, long limit) {
+        return """
+                {
+                  "source": {
+                    "account_id": "%s",
+                    "owner_id": "%s",
+                    "active": true,
+                    "limit": {"amount": %d, "currency": "IRR"}
+                  },
+                  "destination": {
+                    "found": true,
+                    "account_id": "%s",
+                    "active": true
+                  }
+                }
+                """.formatted(SOURCE_ID, ownerId, limit, DESTINATION_ID);
+    }
+
     private static String destinationFoundResponse(boolean sourceActive, boolean destinationActive) {
         return """
                 {
@@ -317,6 +357,24 @@ class S1TransferAccountCheckServiceTest {
                   }
                 }
                 """.formatted(SOURCE_ID, sourceActive, DESTINATION_ID, destinationActive);
+    }
+
+    private static String destinationNotFoundResponseWithOwnerAndLimit(UUID ownerId, long limit) {
+        return """
+                {
+                  "source": {
+                    "account_id": "%s",
+                    "owner_id": "%s",
+                    "active": true,
+                    "limit": {"amount": %d, "currency": "IRR"}
+                  },
+                  "destination": {
+                    "found": false,
+                    "account_id": null,
+                    "active": null
+                  }
+                }
+                """.formatted(SOURCE_ID, ownerId, limit);
     }
 
     private static String destinationNotFoundResponse() {

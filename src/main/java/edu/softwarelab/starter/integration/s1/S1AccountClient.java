@@ -90,7 +90,7 @@ public class S1AccountClient {
         if (response == null || response.source() == null
                 || response.source().account_id() == null
                 || response.source().limit() == null
-                || response.source().limit().amount() <= 0
+                || response.source().limit().amount() < 0
                 || !"IRR".equals(response.source().limit().currency())
                 || response.destination() == null) {
             throw new S1UnavailableException("S1 returned an incomplete transfer-check response");
