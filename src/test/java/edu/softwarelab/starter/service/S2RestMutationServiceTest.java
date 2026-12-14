@@ -221,6 +221,10 @@ class S2RestMutationServiceTest {
                 command.idempotencyKey(), CORRELATION_ID))
                 .thenReturn(new S2RestOperationsClient.OperationReceipt(200,
                         mapper.readTree(body), mapper.createObjectNode()));
+        // The adapter is mocked in this service test, so explicitly preserve
+        // the production response-validation contract instead of returning Mockito's null.
+        when(client.validateReleaseResponse(any(HoldResponse.class), eq(TRANSFER_ID), eq(HOLD_ID)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
         when(operations.markApplied(eq(TRANSFER_ID), eq("RELEASE"), eq(HOLD_ID), anyString()))
                 .thenAnswer(invocation -> operation("APPLIED", invocation.getArgument(3)));
         when(operations.markUnknown(TRANSFER_ID, "RELEASE", "INQUIRY_RECEIPT_INVALID"))
@@ -270,6 +274,16 @@ class S2RestMutationServiceTest {
                 command.idempotencyKey(), CORRELATION_ID))
                 .thenReturn(new S2RestOperationsClient.OperationReceipt(200,
                         mapper.valueToTree(wrongHold), mapper.createObjectNode()));
+        doAnswer(invocation -> {
+            HoldResponse response = invocation.getArgument(0);
+            if (!HOLD_ID.equals(response.holdId())
+                    || !TRANSFER_ID.equals(response.transferId())) {
+                throw new S2RestOperationsClient.S2RestOutcomeUnknownException(
+                        "S2 Release receipt does not match the persisted Hold/transfer identity");
+            }
+            return response;
+        }).when(client).validateReleaseResponse(
+                any(HoldResponse.class), eq(TRANSFER_ID), eq(HOLD_ID));
         when(operations.markUnknown(TRANSFER_ID, "RELEASE", "INQUIRY_RECEIPT_INVALID"))
                 .thenReturn(unknown);
 
