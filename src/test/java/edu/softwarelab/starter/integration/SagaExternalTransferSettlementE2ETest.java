@@ -7,6 +7,14 @@ import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.RepeatedTest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.domain.OutboxRepository;
@@ -205,6 +213,128 @@ class SagaExternalTransferSettlementE2ETest extends TestcontainersSupport {
                 "WHERE transfer_id = ? AND event_type = 'TRANSFER_SETTLED'", transfer.id()));
     }
 
+    @RepeatedTest(10)
+    void concurrentSagaStepCreationConvergesOnOneOperationId() throws Exception {
+        Transfer transfer = createExternalTransfer();
+        transactions.executeWithoutResult(status -> transfers.save(transfer));
+
+        int requestCount = 10;
+        ExecutorService workers = Executors.newFixedThreadPool(requestCount);
+        CountDownLatch ready = new CountDownLatch(requestCount);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<SagaStepRepository.SagaStep>> futures = new ArrayList<>();
+
+        try {
+            for (int i = 0; i < requestCount; i++) {
+                futures.add(workers.submit(() -> {
+                    ready.countDown();
+                    if (!start.await(10, TimeUnit.SECONDS))
+                        throw new IllegalStateException("Timed out waiting for concurrent start");
+                    return transactions.execute(status -> steps.ensureStep(transfer.id(), "s2-hold"));
+                }));
+            }
+
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+
+            List<SagaStepRepository.SagaStep> results = new ArrayList<>();
+            for (Future<SagaStepRepository.SagaStep> future : futures)
+                results.add(future.get(20, TimeUnit.SECONDS));
+
+            SagaStepRepository.SagaStep canonical = results.get(0);
+            for (SagaStepRepository.SagaStep result : results) {
+                assertEquals(canonical.id(), result.id());
+                assertEquals(canonical.operationId(), result.operationId());
+            }
+
+            assertEquals(1, count(
+                    "SELECT COUNT(*) FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
+                    transfer.id()));
+            assertEquals(canonical.operationId(), jdbc.queryForObject(
+                    "SELECT operation_id FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
+                    UUID.class, transfer.id()));
+        } finally {
+            start.countDown();
+            workers.shutdownNow();
+            assertTrue(workers.awaitTermination(10, TimeUnit.SECONDS));
+        }
+    }
+
+    @RepeatedTest(10)
+    void concurrentSettledAndRejectedS5ResultsCreateOnlyOneCapture() throws Exception {
+        Transfer transfer = createExternalTransfer();
+        transactions.executeWithoutResult(status -> {
+            transfers.save(transfer);
+            commands.enqueueExternalTransfer(transfer);
+        });
+
+        List<MessageEnvelope> events = new ArrayList<>();
+        for (int i = 0; i < 5; i++)
+            events.add(s5ExecutionResult(transfer, "SETTLED"));
+        for (int i = 0; i < 5; i++)
+            events.add(s5RejectedExecutionResult(transfer));
+
+        ExecutorService workers = Executors.newFixedThreadPool(10);
+        CountDownLatch ready = new CountDownLatch(10);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<S5SettlementResultService.Outcome>> futures = new ArrayList<>();
+
+        try {
+            for (MessageEnvelope event : events) {
+                futures.add(workers.submit(() -> {
+                    ready.countDown();
+                    if (!start.await(10, TimeUnit.SECONDS))
+                        throw new IllegalStateException("Timed out waiting for concurrent start");
+                    return transactions.execute(status -> s5Results.receive(event.getMessageId(), event));
+                }));
+            }
+
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+
+            for (Future<S5SettlementResultService.Outcome> future : futures) {
+                S5SettlementResultService.Outcome outcome = future.get(20, TimeUnit.SECONDS);
+                assertTrue(outcome == S5SettlementResultService.Outcome.APPLIED
+                        || outcome == S5SettlementResultService.Outcome.IGNORED);
+            }
+
+            assertEquals(10, count(
+                    "SELECT COUNT(*) FROM processed_events WHERE consumer_name = 'S5' AND transfer_id = ?",
+                    transfer.id()));
+            assertEquals(1, count(
+                    "SELECT COUNT(*) FROM s5_final_decisions WHERE transfer_id = ?", transfer.id()));
+            assertEquals("SETTLED", jdbc.queryForObject(
+                    "SELECT decision FROM s5_final_decisions WHERE transfer_id = ?",
+                    String.class, transfer.id()));
+
+            assertEquals(1, count(
+                    "SELECT COUNT(*) FROM outbox_messages WHERE aggregate_id = ? AND topic = ?",
+                    transfer.id(), SagaCommandService.S2_CAPTURE_TOPIC));
+            assertEquals(0, count(
+                    "SELECT COUNT(*) FROM outbox_messages WHERE aggregate_id = ? AND topic = ?",
+                    transfer.id(), SagaCommandService.S2_RELEASE_TOPIC));
+            assertEquals(1, count(
+                    "SELECT COUNT(*) FROM transfer_events WHERE transfer_id = ? AND event_type = 'FUNDS_CAPTURE_REQUESTED'",
+                    transfer.id()));
+
+            // Per the S3/S2 contract, S5 settlement alone does not finalize S3.
+            assertEquals("CLEARING", status(transfer.id()));
+
+            MessageEnvelope captureResult = s2Result(
+                    transfer, "s2-capture", "CaptureFundsResult.v3", Map.of("status", "CAPTURED"));
+            transactions.executeWithoutResult(tx -> s2Results.apply(captureResult));
+
+            assertEquals("SETTLED", status(transfer.id()));
+            assertEquals(1, count(
+                    "SELECT COUNT(*) FROM transfer_events WHERE transfer_id = ? AND event_type = 'TRANSFER_SETTLED'",
+                    transfer.id()));
+        } finally {
+            start.countDown();
+            workers.shutdownNow();
+            assertTrue(workers.awaitTermination(10, TimeUnit.SECONDS));
+        }
+    }
+
     private void prepareInquiry(Transfer transfer) {
         transactions.executeWithoutResult(status -> {
             transfers.save(transfer);
@@ -237,6 +367,22 @@ class SagaExternalTransferSettlementE2ETest extends TestcontainersSupport {
                         "external_reference", "S5-EXEC-" + transfer.id(),
                         "status", snapshotStatus,
                         "updated_at", OffsetDateTime.now(ZoneOffset.UTC).toString()))
+                .build();
+    }
+
+    private MessageEnvelope s5RejectedExecutionResult(Transfer transfer) {
+        return MessageEnvelope.builder()
+                .messageId(UUID.randomUUID())
+                .schemaVersion("3.0")
+                .transactionId(transfer.id())
+                .correlationId(transfer.correlationId())
+                .causationId(commands.messageId("s5-external-transfer", transfer.id()))
+                .occurredAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .producer("S5-STL")
+                .messageType("ExecuteExternalTransferResult.v3")
+                .operationId(commands.operationId("s5-external-transfer", transfer.id()))
+                .outcome("REJECTED")
+                .error(Map.of("code", "REJECTED", "message", "S5 execution attempt rejected"))
                 .build();
     }
 
