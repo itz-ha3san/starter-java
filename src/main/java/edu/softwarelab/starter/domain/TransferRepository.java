@@ -561,6 +561,16 @@ public class TransferRepository {
         CONFLICTING_DECISION
     }
 
+    public Optional<String> findS5FinalDecision(UUID transferId) {
+        if (transferId == null) throw new IllegalArgumentException("transferId is required");
+        return jdbc.query("""
+                SELECT decision
+                  FROM s5_final_decisions
+                 WHERE transfer_id = ?
+                """, (rs, rowNum) -> rs.getString("decision"), transferId).stream().findFirst();
+    }
+
+
     private record ProcessedEventIdentity(UUID transferId, String payloadHash) { }
 
     public static class EventIdReusedException extends RuntimeException {
