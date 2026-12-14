@@ -21,7 +21,7 @@ describe('ایجاد انتقال component — Session 09', () => {
     mock.post.mockResolvedValueOnce({ data: transfer, error: undefined })
     render(<App />)
 
-    await user.type(screen.getByLabelText('توکن دسترسی مشتری S1'), 's1-test-access-token')
+    await user.type(screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید'), 's1-test-access-token')
     await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
 
     expect(await screen.findByText('انتقال با موفقیت ثبت شد. وضعیت فعلی: در حال بررسی ریسک.')).toBeInTheDocument()
@@ -65,7 +65,7 @@ describe('ایجاد انتقال component — Session 09', () => {
     }).mockResolvedValueOnce({ data: transfer, error: undefined })
     render(<App />)
 
-    await user.type(screen.getByLabelText('توکن دسترسی مشتری S1'), 's1-test-access-token')
+    await user.type(screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید'), 's1-test-access-token')
     await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
 
     expect(await screen.findByText(/نتیجه درخواست مشخص نیست/)).toBeInTheDocument()
@@ -97,7 +97,7 @@ describe('ایجاد انتقال component — Session 09', () => {
     mock.post.mockResolvedValue({ data: transfer, error: undefined })
     render(<App />)
 
-    await user.type(screen.getByLabelText('توکن دسترسی مشتری S1'), 's1-test-access-token')
+    await user.type(screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید'), 's1-test-access-token')
     await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
     await screen.findByText('انتقال با موفقیت ثبت شد. وضعیت فعلی: در حال بررسی ریسک.')
     const firstKey = mock.post.mock.calls[0][1].params.header['Idempotency-Key']
@@ -116,7 +116,7 @@ describe('ایجاد انتقال component — Session 09', () => {
     mock.post.mockReturnValueOnce(new Promise((resolve) => { resolveRequest = resolve }))
     render(<App />)
 
-    await user.type(screen.getByLabelText('توکن دسترسی مشتری S1'), 's1-test-access-token')
+    await user.type(screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید'), 's1-test-access-token')
     const submit = screen.getByRole('button', { name: 'ایجاد انتقال' })
     await user.click(submit)
     expect(submit).toBeDisabled()
@@ -153,7 +153,7 @@ describe('ایجاد انتقال component — Session 09', () => {
     })
     render(<App />)
 
-    await user.type(screen.getByLabelText('توکن دسترسی مشتری S1'), 's1-test-access-token')
+    await user.type(screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید'), 's1-test-access-token')
     // Keep the request locally valid so the mocked 400 proves the API's
     // RFC 9457 validation response is surfaced as a definitive error.
     await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
