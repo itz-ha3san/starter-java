@@ -112,7 +112,8 @@ class CustomerTransferStatusControllerMvcTest {
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(content().contentType("application/problem+json"))
                 .andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"))
-                .andExpect(jsonPath("$.detail").value("The event could not be durably committed; retry the identical event"))
+                .andExpect(jsonPath("$.detail")
+                        .value("The operation could not be durably committed; retry the identical request"))
                 .andExpect(content().string(org.hamcrest.Matchers.not(
                         org.hamcrest.Matchers.containsString("sensitive database connection details"))));
     }

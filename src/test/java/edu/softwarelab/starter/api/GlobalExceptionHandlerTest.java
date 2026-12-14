@@ -67,7 +67,7 @@ class GlobalExceptionHandlerTest {
     @Test
     void mapsDatabaseUnavailableToRetryable503ForWebhookDelivery() throws Exception {
         expectProblem("/test/database-unavailable", 503, "SERVICE_UNAVAILABLE",
-                "The event could not be durably committed; retry the identical event");
+                "The operation could not be durably committed; retry the identical request");
     }
 
     @Test
@@ -91,7 +91,7 @@ class GlobalExceptionHandlerTest {
     @Test
     void mapsUnknownTransactionCommitOutcomeToRetryable503() throws Exception {
         expectProblem("/test/transaction-outcome-unknown", 503, "SERVICE_UNAVAILABLE",
-                "The event outcome could not be confirmed; retry the identical request");
+                "The operation could not be durably committed; retry the identical request");
     }
 
     @Test
