@@ -213,7 +213,39 @@ class SagaExternalTransferSettlementE2ETest extends TestcontainersSupport {
                 "WHERE transfer_id = ? AND event_type = 'TRANSFER_SETTLED'", transfer.id()));
     }
 
-    @RepeatedTest(10)
+    @Test
+    void primaryKeyCollisionWithAnotherSagaStepDoesNotReturnUnrelatedRow() {
+        Transfer target = createExternalTransfer();
+        Transfer other = createExternalTransfer();
+
+        transactions.executeWithoutResult(tx -> {
+            transfers.save(target);
+            transfers.save(other);
+        });
+
+        UUID conflictingId = UUID.nameUUIDFromBytes(("labbank-saga-step:s2-hold:" + target.id())
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        UUID otherOperationId = UUID.nameUUIDFromBytes(("labbank-saga-operation:different-step:" + other.id())
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        jdbc.update("""
+            INSERT INTO saga_steps (id, transfer_id, step, operation_id, status)
+            VALUES (?, ?, 'different-step', ?, 'PENDING')
+            """, conflictingId, other.id(), otherOperationId);
+
+        assertThrows(IllegalStateException.class,
+                () -> transactions.execute(tx -> steps.ensureStep(target.id(), "s2-hold")));
+
+        assertEquals(1, count(
+                "SELECT COUNT(*) FROM saga_steps WHERE id = ? AND transfer_id = ? AND step = 'different-step'",
+                conflictingId, other.id()));
+
+        assertEquals(0, count(
+                "SELECT COUNT(*) FROM saga_steps WHERE transfer_id = ? AND step = 's2-hold'",
+                target.id()));
+    }
+
+    @RepeatedTest(20)
     void concurrentSagaStepCreationConvergesOnOneOperationId() throws Exception {
         Transfer transfer = createExternalTransfer();
         transactions.executeWithoutResult(status -> transfers.save(transfer));
@@ -260,7 +292,7 @@ class SagaExternalTransferSettlementE2ETest extends TestcontainersSupport {
         }
     }
 
-    @RepeatedTest(10)
+    @RepeatedTest(20)
     void concurrentSettledAndRejectedS5ResultsCreateOnlyOneCapture() throws Exception {
         Transfer transfer = createExternalTransfer();
         transactions.executeWithoutResult(status -> {
