@@ -109,7 +109,7 @@ class S2RestSagaCoordinatorTest {
 
         verify(sagaState, never()).beginExternalCompensation(any(), anyString());
         verify(mutations, never()).release(any(), any(), any(), anyString());
-        verify(mutations, never()).capture(any(), any(), any(), anyBoolean(), any(), any());
+        verify(mutations, never()).capture(any(), any(), isNull(), anyBoolean(), any(), any());
     }
 
     @Test
@@ -160,7 +160,7 @@ class S2RestSagaCoordinatorTest {
         verify(mutations).release(TRANSFER_ID, HOLD_ID, CORRELATION_ID,
                 "S5 authoritative Inquiry confirmed FAILED");
         verify(sagaState).markReleased(TRANSFER_ID, HOLD_ID);
-        verify(mutations, never()).capture(any(), any(), any(), anyBoolean(), any(), any());
+        verify(mutations, never()).capture(any(), any(), isNull(), anyBoolean(), any(), any());
     }
 
     private static Transfer transfer(TransferStatus status, boolean internal) {
