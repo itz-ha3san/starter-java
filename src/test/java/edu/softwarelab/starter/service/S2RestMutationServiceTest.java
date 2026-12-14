@@ -138,7 +138,7 @@ class S2RestMutationServiceTest {
         RestOperation capturePending = new RestOperation(UUID.randomUUID(), TRANSFER_ID, CORRELATION_ID, "CAPTURE",
                 captureCommand.idempotencyKey(), HOLD_ID, captureCommand.requestBody(), "PENDING",
                 null, null, null, now, now);
-        when(client.prepareCapture(TRANSFER_ID, HOLD_ID, DESTINATION_ID, true, "memo"))
+        when(client.prepareCapture(TRANSFER_ID, HOLD_ID, true, DESTINATION_ID, "memo"))
                 .thenReturn(captureCommand);
         when(operations.prepare(TRANSFER_ID, CORRELATION_ID, "CAPTURE", captureCommand.idempotencyKey(),
                 HOLD_ID, captureCommand.requestBody())).thenReturn(capturePending);
@@ -153,7 +153,7 @@ class S2RestMutationServiceTest {
 
         assertEquals(entryId, result.entry().entryId());
         InOrder order = inOrder(client, operations);
-        order.verify(client).prepareCapture(TRANSFER_ID, HOLD_ID, DESTINATION_ID, true, "memo");
+        order.verify(client).prepareCapture(TRANSFER_ID, HOLD_ID, true, DESTINATION_ID, "memo");
         order.verify(operations).prepare(TRANSFER_ID, CORRELATION_ID, "CAPTURE", captureCommand.idempotencyKey(),
                 HOLD_ID, captureCommand.requestBody());
         order.verify(client).capture(captureCommand, CORRELATION_ID);
