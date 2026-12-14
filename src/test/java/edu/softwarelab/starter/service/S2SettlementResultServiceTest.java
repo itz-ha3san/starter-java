@@ -13,6 +13,8 @@ import java.util.UUID;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.domain.OutboxRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository;
+import edu.softwarelab.starter.domain.S2Transport;
+import edu.softwarelab.starter.domain.S2TransportSelectionRepository;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
@@ -57,6 +59,22 @@ class S2SettlementResultServiceTest {
         service = new S2SettlementResultService(transfers, steps, commands, s2Commands, mapper);
     }
 
+
+
+    @Test
+    void ignoresLateKafkaS2ResultsForRestPinnedTransfersBeforeLookingUpSagaSteps() {
+        S2TransportSelectionRepository selections = mock(S2TransportSelectionRepository.class);
+        when(selections.findOrDefaultKafka(TRANSFER_ID)).thenReturn(S2Transport.REST);
+        S2SettlementResultService restPinned = new S2SettlementResultService(
+                transfers, steps, commands, s2Commands, new ObjectMapper().findAndRegisterModules(), selections);
+
+        restPinned.apply(envelope("HoldFundsResult.v3", "s2-hold", "APPLIED", "HELD"));
+
+        verify(selections).findOrDefaultKafka(TRANSFER_ID);
+        verify(steps, never()).findByOperationId(any(UUID.class));
+        verify(transfers, never()).registerS2ResultMessage(any(), any(), any(), anyString());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+    }
 
     @Test
     void holdFundsAppliedQueuesS5OnlyAfterS2ConfirmsHeld() {

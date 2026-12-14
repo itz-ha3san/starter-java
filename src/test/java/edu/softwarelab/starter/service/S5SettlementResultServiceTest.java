@@ -12,6 +12,8 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.domain.SagaStepRepository;
+import edu.softwarelab.starter.domain.S2Transport;
+import edu.softwarelab.starter.domain.S2TransportSelectionRepository;
 import edu.softwarelab.starter.domain.OutboxRepository;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferRepository;
@@ -83,6 +85,32 @@ class S5SettlementResultServiceTest {
         verify(transfers, never()).updateStatus(eq(TRANSFER_ID), eq(TransferStatus.SETTLED), anyLong());
         verify(sagaSteps).ensureStep(TRANSFER_ID, "s2-capture");
         verify(sagaSteps).persistCommandPayload(eq(TRANSFER_ID), eq("s2-capture"), anyString());
+    }
+
+
+    @Test
+    void settledResultForRestPinnedTransferRecordsDecisionWithoutEnqueuingS2KafkaCapture() {
+        Transfer transfer = transfer(TransferStatus.CLEARING);
+        S2TransportSelectionRepository selections = mock(S2TransportSelectionRepository.class);
+        when(selections.findOrDefaultKafka(TRANSFER_ID)).thenReturn(S2Transport.REST);
+        when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
+        when(transfers.registerProcessedEvent(eq("S5"), eq(EVENT_ID), eq(TRANSFER_ID), anyString()))
+                .thenReturn(true);
+        when(transfers.registerS5FinalDecision(eq(TRANSFER_ID), eq("SETTLED"), eq(EVENT_ID), anyString()))
+                .thenReturn(TransferRepository.S5FinalDecisionRegistration.RECORDED);
+        when(transfers.updateExternalReferenceAndStatus(
+                eq(TRANSFER_ID), eq("S5-REF-001"), eq(TransferStatus.CLEARING), eq(4L))).thenReturn(true);
+
+        S5SettlementResultService restPinned = new S5SettlementResultService(
+                transfers, commands, new ObjectMapper().findAndRegisterModules(), selections);
+        var result = restPinned.receive(EVENT_ID, envelope("APPLIED", "SETTLED", Map.of()));
+
+        assertEquals(S5SettlementResultService.Outcome.APPLIED, result);
+        verify(transfers).registerS5FinalDecision(eq(TRANSFER_ID), eq("SETTLED"), eq(EVENT_ID), anyString());
+        verify(transfers).updateExternalReferenceAndStatus(
+                TRANSFER_ID, "S5-REF-001", TransferStatus.CLEARING, 4L);
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+        verify(sagaSteps, never()).ensureStep(eq(TRANSFER_ID), anyString());
     }
 
     @Test
