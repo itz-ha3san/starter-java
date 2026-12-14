@@ -20,6 +20,7 @@ import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.Money;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.ReverseCommand;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.TransferType;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.ReleaseCommand;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -230,8 +231,10 @@ class S2RestMutationServiceTest {
         assertEquals("APPLIED", recovered.status());
         verify(client).inquireOperation(S2RestOperationsClient.Operation.RELEASE,
                 command.idempotencyKey(), CORRELATION_ID);
+        ArgumentCaptor<String> persistedResponse = ArgumentCaptor.forClass(String.class);
         verify(operations).markApplied(eq(TRANSFER_ID), eq("RELEASE"), eq(HOLD_ID),
-                argThat(saved -> mapper.readTree(saved).equals(mapper.readTree(body))));
+                persistedResponse.capture());
+        assertEquals(mapper.readTree(body), mapper.readTree(persistedResponse.getValue()));
         verify(operations, never()).markUnknown(any(), anyString(), anyString());
         verify(operations, never()).markRejected(any(), anyString(), anyString());
     }
