@@ -38,14 +38,14 @@ class S2HoldReservationServiceTest {
         state = mock(S2HoldOperationStateService.class);
         service = new S2HoldReservationService(client, state,
                 new ObjectMapper().findAndRegisterModules());
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         command = new S2RestHoldClient.HoldCommand(
                 TRANSFER_ID + ":hold",
                 "{\"account_id\":\"" + SOURCE_ACCOUNT_ID + "\",\"amount\":{\"amount\":2500000,\"currency\":\"IRR\"},\"transfer_id\":\"" + TRANSFER_ID + "\",\"expires_in_seconds\":900}",
-                2_500_000L);
-        response = new S2RestHoldClient.HoldResponse(HOLD_ID, "ACTIVE",
-                new S2RestHoldClient.Money(2_500_000L, "IRR"),
-                OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(15));
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+                2_500_000L, SOURCE_ACCOUNT_ID, TRANSFER_ID);
+        response = new S2RestHoldClient.HoldResponse(HOLD_ID, SOURCE_ACCOUNT_ID,
+                new S2RestHoldClient.Money(2_500_000L, "IRR"), "ACTIVE", TRANSFER_ID,
+                now.plusMinutes(15), null, now, null);
         transfer = new Transfer(TRANSFER_ID, "001200456789", "001200987654", null,
                 SOURCE_ACCOUNT_ID, UUID.randomUUID(), 2_500_000L, "IRR",
                 TransferStatus.HOLDING, true, "KAN-31 test", "kan31-" + TRANSFER_ID,
@@ -146,5 +146,11 @@ class S2HoldReservationServiceTest {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         return new HoldOperation(TRANSFER_ID, command.idempotencyKey(), command.requestBody(),
                 status, holdId, responseBody, null, now, now);
+    }
+
+    @Test
+    void refusesStandaloneRestHoldActivationUntilFullSagaTransportIsImplemented() {
+        assertThrows(IllegalStateException.class, () -> new S2HoldReservationService(
+                client, state, new ObjectMapper(), mock(edu.softwarelab.starter.domain.S2HoldOperationRepository.class), true));
     }
 }

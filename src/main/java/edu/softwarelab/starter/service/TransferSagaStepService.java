@@ -28,35 +28,30 @@ public class TransferSagaStepService {
     private final TransferRepository transferRepository;
     private final S2CommandPublisher commands;
     private final ObjectMapper objectMapper;
-    private final S2HoldReservationService restHoldReservations;
-    private final boolean restHoldEnabled;
-
     @Autowired
     public TransferSagaStepService(TransferRepository transferRepository,
                                    S2CommandPublisher commands,
                                    ObjectMapper objectMapper,
-                                   S2HoldReservationService restHoldReservations,
                                    @Value("${s2.rest.hold.enabled:false}") boolean restHoldEnabled) {
+        if (restHoldEnabled) {
+            throw new IllegalStateException(
+                    "S2 REST Hold-only mode is disabled: it would split one Saga across REST and Kafka. "
+                    + "Keep s2.rest.hold.enabled=false until KAN-110 provides full-Saga transport selection.");
+        }
         this.transferRepository = transferRepository;
         this.commands = commands;
         this.objectMapper = objectMapper;
-        this.restHoldReservations = restHoldReservations;
-        this.restHoldEnabled = restHoldEnabled;
     }
 
     /** Backward-compatible constructor for focused unit tests. */
     public TransferSagaStepService(TransferRepository transferRepository,
                                    S2CommandPublisher commands,
                                    ObjectMapper objectMapper) {
-        this(transferRepository, commands, objectMapper, null, false);
+        this(transferRepository, commands, objectMapper, false);
     }
 
     @Transactional
     public boolean startHold(UUID transferId) {
-        if (restHoldEnabled) {
-            return restHoldReservations.reserve(transferId);
-        }
-
         Transfer transfer = transferRepository.findByIdForUpdate(transferId)
                 .orElseThrow(() -> new NoSuchElementException("Transfer not found: " + transferId));
         if (transfer.status() != TransferStatus.RISK_APPROVED) return false;

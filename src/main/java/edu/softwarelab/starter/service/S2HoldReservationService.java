@@ -38,11 +38,16 @@ public class S2HoldReservationService {
                                     ObjectMapper objectMapper,
                                     edu.softwarelab.starter.domain.S2HoldOperationRepository operations,
                                     @Value("${s2.rest.hold.enabled:false}") boolean enabled) {
+        if (enabled) {
+            throw new IllegalStateException(
+                    "S2 REST Hold-only recovery is disabled because subsequent Saga operations still use Kafka; "
+                    + "enable REST only after the full-Saga transport implementation in KAN-110.");
+        }
         this.client = client;
         this.state = state;
         this.objectMapper = objectMapper;
         this.operations = operations;
-        this.enabled = enabled;
+        this.enabled = false;
     }
 
     /** Backward-compatible constructor for focused unit tests. */

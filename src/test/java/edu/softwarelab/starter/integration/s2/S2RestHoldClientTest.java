@@ -114,6 +114,38 @@ class S2RestHoldClientTest {
     }
 
     @Test
+    void doesNotFollowRedirectsWithTheServiceBearerCredential() {
+        WireMockServer redirectTarget = new WireMockServer(0);
+        redirectTarget.start();
+        try {
+            s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                    .willReturn(aResponse().withStatus(307)
+                            .withHeader("Location", redirectTarget.baseUrl() + S2RestHoldClient.HOLD_PATH)));
+            redirectTarget.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                    .willReturn(aResponse().withStatus(201)
+                            .withHeader("Content-Type", "application/json")
+                            .withBody(successResponse())));
+
+            assertThrows(S2RestHoldClient.S2HoldOutcomeUnknownException.class,
+                    () -> client.createHold(ACCOUNT_ID, 2_500_000L, "IRR", TRANSFER_ID, CORRELATION_ID));
+
+            s2Stub.verify(1, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                    .withHeader("Authorization", equalTo("Bearer test-token")));
+            redirectTarget.verify(0, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH)));
+        } finally {
+            redirectTarget.stop();
+        }
+    }
+
+    @Test
+    void rejectsWhitespacePaddedServiceTokensAndUnsafeBaseUrlPaths() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new S2RestHoldClient(s2Stub.baseUrl(), 500, 1_000, 1, 900, " test-token "));
+        assertThrows(IllegalArgumentException.class,
+                () -> new S2RestHoldClient(s2Stub.baseUrl() + "/prefix", 500, 1_000, 1, 900, "test-token"));
+    }
+
+    @Test
     void treatsOnlyOwnerConfirmedInsufficientFundsAsDefinitiveRejection() {
         s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
                 .willReturn(aResponse().withStatus(422)
@@ -189,6 +221,45 @@ class S2RestHoldClientTest {
     }
 
     @Test
+    void rejectsHoldResponseForAnotherSourceAccount() {
+        UUID otherAccountId = UUID.randomUUID();
+        s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(successResponse(otherAccountId, TRANSFER_ID))));
+
+        assertThrows(S2RestHoldClient.S2HoldOutcomeUnknownException.class,
+                () -> client.createHold(ACCOUNT_ID, 2_500_000L, "IRR",
+                        TRANSFER_ID, CORRELATION_ID));
+    }
+
+    @Test
+    void rejectsHoldResponseForAnotherTransfer() {
+        UUID otherTransferId = UUID.randomUUID();
+        s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(successResponse(ACCOUNT_ID, otherTransferId))));
+
+        assertThrows(S2RestHoldClient.S2HoldOutcomeUnknownException.class,
+                () -> client.createHold(ACCOUNT_ID, 2_500_000L, "IRR",
+                        TRANSFER_ID, CORRELATION_ID));
+    }
+
+    @Test
+    void rejectsHoldCommandWhenPersistedBodyIdentityDiffersFromItsMetadata() {
+        S2RestHoldClient.HoldCommand tampered = new S2RestHoldClient.HoldCommand(
+                TRANSFER_ID + ":hold",
+                "{\"account_id\":\"" + UUID.randomUUID()
+                        + "\",\"amount\":{\"amount\":2500000,\"currency\":\"IRR\"},"
+                        + "\"transfer_id\":\"" + TRANSFER_ID + "\",\"expires_in_seconds\":900}",
+                2_500_000L, ACCOUNT_ID, TRANSFER_ID);
+
+        assertThrows(IllegalArgumentException.class, () -> client.createHold(tampered, CORRELATION_ID));
+        s2Stub.verify(0, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH)));
+    }
+
+    @Test
     void validatesRequiredIdsAmountAndCurrencyBeforeCallingS2() {
         assertThrows(IllegalArgumentException.class,
                 () -> client.createHold(null, 2_500_000L, "IRR", TRANSFER_ID, CORRELATION_ID));
@@ -252,13 +323,22 @@ class S2RestHoldClientTest {
     }
 
     private static String successResponse() {
+        return successResponse(ACCOUNT_ID, TRANSFER_ID);
+    }
+
+    private static String successResponse(UUID accountId, UUID transferId) {
         return """
                 {
                   "hold_id": "%s",
-                  "status": "ACTIVE",
+                  "account_id": "%s",
                   "amount": {"amount": 2500000, "currency": "IRR"},
-                  "expires_at": "2026-12-07T10:15:00Z"
+                  "status": "ACTIVE",
+                  "transfer_id": "%s",
+                  "expires_at": "2026-12-14T20:00:00Z",
+                  "capture_entry_id": null,
+                  "created_at": "2026-12-14T19:45:00Z",
+                  "resolved_at": null
                 }
-                """.formatted(HOLD_ID);
+                """.formatted(HOLD_ID, accountId, transferId);
     }
 }
