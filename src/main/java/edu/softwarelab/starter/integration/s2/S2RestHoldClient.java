@@ -3,6 +3,7 @@ package edu.softwarelab.starter.integration.s2;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.net.URI;
+import java.net.http.HttpClient;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -13,7 +14,7 @@ import edu.softwarelab.starter.integration.OutboundHttpRetry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -46,20 +47,35 @@ public class S2RestHoldClient {
                 || holdTtlSeconds < 1) {
             throw new IllegalArgumentException("S2 REST client configuration is outside safe bounds");
         }
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
-        requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
-        this.serviceToken = serviceToken == null ? "" : serviceToken.trim();
+        this.serviceToken = serviceToken == null ? "" : serviceToken;
+        if (!this.serviceToken.equals(this.serviceToken.trim())) {
+            throw new IllegalArgumentException("S2 service token must not contain leading or trailing whitespace");
+        }
+        URI endpoint = URI.create(baseUrl);
+        String scheme = endpoint.getScheme();
+        String host = endpoint.getHost();
+        if (!endpoint.isAbsolute() || host == null || endpoint.getUserInfo() != null
+                || (endpoint.getRawPath() != null && !endpoint.getRawPath().isEmpty()
+                && !"/".equals(endpoint.getRawPath()))
+                || endpoint.getRawQuery() != null || endpoint.getRawFragment() != null
+                || (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme))) {
+            throw new IllegalArgumentException("S2 REST base URL must be an absolute HTTP(S) origin without user info or query");
+        }
         if (!this.serviceToken.isBlank()) {
-            URI endpoint = URI.create(baseUrl);
-            boolean loopbackHttp = "http".equalsIgnoreCase(endpoint.getScheme())
-                    && ("localhost".equalsIgnoreCase(endpoint.getHost())
-                        || "127.0.0.1".equals(endpoint.getHost())
-                        || "::1".equals(endpoint.getHost()));
-            if (!"https".equalsIgnoreCase(endpoint.getScheme()) && !loopbackHttp) {
+            boolean loopbackHttp = "http".equalsIgnoreCase(scheme)
+                    && ("localhost".equalsIgnoreCase(host)
+                    || "127.0.0.1".equals(host)
+                    || "::1".equals(host));
+            if (!"https".equalsIgnoreCase(scheme) && !loopbackHttp) {
                 throw new IllegalArgumentException("S2 service credentials may only be sent over HTTPS");
             }
         }
+        HttpClient httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofMillis(connectTimeoutMs))
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
         this.restClient = builder.baseUrl(baseUrl).requestFactory(requestFactory).build();
         this.maxAttempts = maxAttempts;
         this.holdTtlSeconds = holdTtlSeconds;

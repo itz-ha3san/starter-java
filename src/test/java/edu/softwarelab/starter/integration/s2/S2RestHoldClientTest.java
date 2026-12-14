@@ -114,6 +114,38 @@ class S2RestHoldClientTest {
     }
 
     @Test
+    void doesNotFollowRedirectsWithTheServiceBearerCredential() {
+        WireMockServer redirectTarget = new WireMockServer(0);
+        redirectTarget.start();
+        try {
+            s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                    .willReturn(aResponse().withStatus(307)
+                            .withHeader("Location", redirectTarget.baseUrl() + S2RestHoldClient.HOLD_PATH)));
+            redirectTarget.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                    .willReturn(aResponse().withStatus(201)
+                            .withHeader("Content-Type", "application/json")
+                            .withBody(successResponse())));
+
+            assertThrows(S2RestHoldClient.S2HoldOutcomeUnknownException.class,
+                    () -> client.createHold(ACCOUNT_ID, 2_500_000L, "IRR", TRANSFER_ID, CORRELATION_ID));
+
+            s2Stub.verify(1, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                    .withHeader("Authorization", equalTo("Bearer test-token")));
+            redirectTarget.verify(0, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH)));
+        } finally {
+            redirectTarget.stop();
+        }
+    }
+
+    @Test
+    void rejectsWhitespacePaddedServiceTokensAndUnsafeBaseUrlPaths() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new S2RestHoldClient(s2Stub.baseUrl(), 500, 1_000, 1, 900, " test-token "));
+        assertThrows(IllegalArgumentException.class,
+                () -> new S2RestHoldClient(s2Stub.baseUrl() + "/prefix", 500, 1_000, 1, 900, "test-token"));
+    }
+
+    @Test
     void treatsOnlyOwnerConfirmedInsufficientFundsAsDefinitiveRejection() {
         s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
                 .willReturn(aResponse().withStatus(422)

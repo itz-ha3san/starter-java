@@ -147,4 +147,10 @@ class S2HoldReservationServiceTest {
         return new HoldOperation(TRANSFER_ID, command.idempotencyKey(), command.requestBody(),
                 status, holdId, responseBody, null, now, now);
     }
+
+    @Test
+    void refusesStandaloneRestHoldActivationUntilFullSagaTransportIsImplemented() {
+        assertThrows(IllegalStateException.class, () -> new S2HoldReservationService(
+                client, state, new ObjectMapper(), mock(edu.softwarelab.starter.domain.S2HoldOperationRepository.class), true));
+    }
 }
