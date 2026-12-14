@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 class S2RestMutationServiceTest {
     private static final UUID TRANSFER_ID = UUID.randomUUID();
     private static final UUID HOLD_ID = UUID.randomUUID();
+    private static final UUID DESTINATION_ID = UUID.randomUUID();
     private static final UUID CORRELATION_ID = UUID.randomUUID();
 
     private S2RestOperationsClient client;
