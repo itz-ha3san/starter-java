@@ -4,6 +4,8 @@ import java.util.List;
 
 import edu.softwarelab.starter.domain.SagaDriverRepository;
 import edu.softwarelab.starter.domain.S2HoldOperationRepository;
+import edu.softwarelab.starter.domain.S2Transport;
+import edu.softwarelab.starter.domain.S2TransportSelectionRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository.SagaStep;
 import edu.softwarelab.starter.domain.Transfer;
@@ -29,19 +31,30 @@ public class SagaDriver {
     private final SagaStepRepository steps;
     private final S2CommandPublisher s2Commands;
     private final SagaCommandService sagaCommands;
-    private final S2HoldOperationRepository restHoldOperations;
+    private final S2HoldOperationRepository legacyRestHoldOperations;
+    private final S2TransportSelectionRepository transportSelections;
 
     @Autowired
     public SagaDriver(SagaDriverRepository candidates,
                       SagaStepRepository steps,
                       S2CommandPublisher s2Commands,
                       SagaCommandService sagaCommands,
-                      S2HoldOperationRepository restHoldOperations) {
+                      S2HoldOperationRepository legacyRestHoldOperations,
+                      S2TransportSelectionRepository transportSelections) {
         this.candidates = candidates;
         this.steps = steps;
         this.s2Commands = s2Commands;
         this.sagaCommands = sagaCommands;
-        this.restHoldOperations = restHoldOperations;
+        this.legacyRestHoldOperations = legacyRestHoldOperations;
+        this.transportSelections = transportSelections;
+    }
+
+    public SagaDriver(SagaDriverRepository candidates,
+                      SagaStepRepository steps,
+                      S2CommandPublisher s2Commands,
+                      SagaCommandService sagaCommands,
+                      S2HoldOperationRepository legacyRestHoldOperations) {
+        this(candidates, steps, s2Commands, sagaCommands, legacyRestHoldOperations, null);
     }
 
     /** Backward-compatible constructor for focused unit tests. */
@@ -49,7 +62,14 @@ public class SagaDriver {
                       SagaStepRepository steps,
                       S2CommandPublisher s2Commands,
                       SagaCommandService sagaCommands) {
-        this(candidates, steps, s2Commands, sagaCommands, null);
+        this(candidates, steps, s2Commands, sagaCommands, null, null);
+    }
+
+    private boolean isRestPinned(java.util.UUID transferId) {
+        if (transportSelections != null
+                && transportSelections.findOrDefaultKafka(transferId) == S2Transport.REST) return true;
+        return legacyRestHoldOperations != null
+                && legacyRestHoldOperations.existsByTransferId(transferId);
     }
 
     /**
@@ -67,11 +87,7 @@ public class SagaDriver {
 
     private void repairHolding() {
         for (Transfer transfer : candidates.claimByStatus(TransferStatus.HOLDING, BATCH_SIZE)) {
-            // A transfer with a durable REST Hold operation must never also be
-            // repaired through the Kafka Hold topic.
-            if (restHoldOperations != null && restHoldOperations.existsByTransferId(transfer.id())) {
-                continue;
-            }
+            if (isRestPinned(transfer.id())) continue;
             if (missingCommandPayload(transfer, "s2-hold")) {
                 s2Commands.publishHoldFunds(transfer);
                 log.info("Saga Driver repaired missing Hold command transfer={} correlation_id={}",
@@ -82,6 +98,7 @@ public class SagaDriver {
 
     private void repairExecuting() {
         for (Transfer transfer : candidates.claimByStatus(TransferStatus.EXECUTING, BATCH_SIZE)) {
+            if (isRestPinned(transfer.id())) continue;
             if (transfer.isInternal()) {
                 if (missingCommandPayload(transfer, "s2-internal-transfer")) {
                     s2Commands.publishExecuteInternalTransfer(transfer);
@@ -105,6 +122,7 @@ public class SagaDriver {
 
     private void repairCompensating() {
         for (Transfer transfer : candidates.claimByStatus(TransferStatus.COMPENSATING, BATCH_SIZE)) {
+            if (isRestPinned(transfer.id())) continue;
             if (missingCommandPayload(transfer, "s2-release")) {
                 s2Commands.publishReleaseFunds(transfer);
                 log.info("Saga Driver repaired missing Release command transfer={} correlation_id={}",
