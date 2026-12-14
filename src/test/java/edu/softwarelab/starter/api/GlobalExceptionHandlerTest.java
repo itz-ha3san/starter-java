@@ -6,6 +6,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import edu.softwarelab.starter.integration.s1.S1AccountClient;
+import java.sql.SQLException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.transaction.TransactionSystemException;
 import edu.softwarelab.starter.integration.s1.S1TransferAccountCheckService;
@@ -65,13 +67,31 @@ class GlobalExceptionHandlerTest {
     @Test
     void mapsDatabaseUnavailableToRetryable503ForWebhookDelivery() throws Exception {
         expectProblem("/test/database-unavailable", 503, "SERVICE_UNAVAILABLE",
-                "The event could not be durably committed; retry the identical event");
+                "The operation could not be durably committed; retry the identical request");
+    }
+
+    @Test
+    void mapsUniqueConstraintViolationToConflict() throws Exception {
+        expectProblem("/test/unique-conflict", 409, "CONFLICT",
+                "The operation conflicts with an existing resource or invariant");
+    }
+
+    @Test
+    void mapsSerializationFailureToConflictAfterTransactionBoundary() throws Exception {
+        expectProblem("/test/serialization-conflict", 409, "CONFLICT",
+                "The transaction could not be completed because of concurrent database activity; retry the request");
+    }
+
+    @Test
+    void mapsDeadlockToConflictAfterTransactionBoundary() throws Exception {
+        expectProblem("/test/deadlock-conflict", 409, "CONFLICT",
+                "The transaction could not be completed because of concurrent database activity; retry the request");
     }
 
     @Test
     void mapsUnknownTransactionCommitOutcomeToRetryable503() throws Exception {
         expectProblem("/test/transaction-outcome-unknown", 503, "SERVICE_UNAVAILABLE",
-                "The event outcome could not be confirmed; retry the identical event");
+                "The operation could not be durably committed; retry the identical request");
     }
 
     @Test
@@ -133,9 +153,28 @@ class GlobalExceptionHandlerTest {
             throw new DataAccessResourceFailureException("PRIVATE database connection detail");
         }
 
+        @GetMapping("/test/unique-conflict")
+        void uniqueConflict() {
+            throw new DataIntegrityViolationException("PRIVATE constraint detail",
+                    new SQLException("duplicate key", "23505"));
+        }
+
+        @GetMapping("/test/serialization-conflict")
+        void serializationConflict() {
+            throw new DataAccessResourceFailureException("PRIVATE serialization detail",
+                    new SQLException("serialization failure", "40001"));
+        }
+
+        @GetMapping("/test/deadlock-conflict")
+        void deadlockConflict() {
+            throw new DataAccessResourceFailureException("PRIVATE deadlock detail",
+                    new SQLException("deadlock detected", "40P01"));
+        }
+
         @GetMapping("/test/transaction-outcome-unknown")
         void transactionOutcomeUnknown() {
-            throw new TransactionSystemException("PRIVATE commit detail");
+            throw new TransactionSystemException("PRIVATE commit detail",
+                    new SQLException("commit outcome unknown", "08007"));
         }
 
         @GetMapping("/test/unexpected")
