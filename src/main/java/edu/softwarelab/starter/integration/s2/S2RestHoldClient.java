@@ -107,7 +107,7 @@ public class S2RestHoldClient {
                 + "\",\"amount\":{\"amount\":" + amount
                 + ",\"currency\":\"IRR\"},\"transfer_id\":\"" + transferId
                 + "\",\"expires_in_seconds\":" + holdTtlSeconds + "}";
-        return new HoldCommand(key, body, amount);
+        return new HoldCommand(key, body, amount, sourceAccountId, transferId);
     }
 
     /**
@@ -115,9 +115,7 @@ public class S2RestHoldClient {
      * the same idempotency key and exact request body.
      */
     public HoldResponse createHold(HoldCommand command, UUID correlationId) {
-        if (command == null || correlationId == null) {
-            throw new IllegalArgumentException("S2 Hold command and correlation ID are required");
-        }
+        validateCommand(command, correlationId);
         if (serviceToken.isBlank()) {
             throw new S2HoldAuthenticationException(401,
                     new IllegalStateException("S2 service token is not configured"));
@@ -157,15 +155,48 @@ public class S2RestHoldClient {
         }
 
         if (response == null || response.holdId() == null
+                || response.accountId() == null
+                || !command.sourceAccountId().equals(response.accountId())
+                || response.transferId() == null
+                || !command.transferId().equals(response.transferId())
                 || !"ACTIVE".equals(response.status())
                 || response.amount() == null
                 || response.amount().amount() != command.amount()
                 || !CURRENCY_IRR.equals(response.amount().currency())
-                || response.expiresAt() == null) {
+                || response.expiresAt() == null
+                || response.createdAt() == null
+                || !response.expiresAt().isAfter(response.createdAt())) {
             throw new S2HoldOutcomeUnknownException(
                     "S2 returned an incomplete or inconsistent Hold response");
         }
         return response;
+    }
+
+    private static boolean isDefinitiveInsufficientFunds(RestClientResponseException ex) {
+    private static void validateCommand(HoldCommand command, UUID correlationId) {
+        if (command == null || correlationId == null
+                || command.idempotencyKey() == null || command.idempotencyKey().isBlank()
+                || command.idempotencyKey().length() > 128
+                || command.requestBody() == null || command.requestBody().isBlank()
+                || command.amount() <= 0
+                || command.sourceAccountId() == null || command.transferId() == null) {
+            throw new IllegalArgumentException("S2 Hold command identity, body, amount and correlation ID are required");
+        }
+
+        final HoldRequest request;
+        try {
+            request = ERROR_BODY_MAPPER.readValue(command.requestBody(), HoldRequest.class);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalArgumentException("Persisted S2 Hold request body is not valid JSON", ex);
+        }
+        if (request == null || !command.sourceAccountId().equals(request.accountId())
+                || !command.transferId().equals(request.transferId())
+                || request.amount() == null || request.amount().amount() != command.amount()
+                || !CURRENCY_IRR.equals(request.amount().currency())
+                || request.expiresInSeconds() < 1) {
+            throw new IllegalArgumentException(
+                    "Persisted S2 Hold request body does not match its immutable command identity");
+        }
     }
 
     private static boolean isDefinitiveInsufficientFunds(RestClientResponseException ex) {
@@ -178,7 +209,8 @@ public class S2RestHoldClient {
         }
     }
 
-    public record HoldCommand(String idempotencyKey, String requestBody, long amount) { }
+    public record HoldCommand(String idempotencyKey, String requestBody, long amount,
+                              UUID sourceAccountId, UUID transferId) { }
 
     public record HoldRequest(
             @JsonProperty("account_id") UUID accountId,
@@ -192,9 +224,14 @@ public class S2RestHoldClient {
 
     public record HoldResponse(
             @JsonProperty("hold_id") UUID holdId,
-            @JsonProperty("status") String status,
+            @JsonProperty("account_id") UUID accountId,
             @JsonProperty("amount") Money amount,
-            @JsonProperty("expires_at") OffsetDateTime expiresAt) { }
+            @JsonProperty("status") String status,
+            @JsonProperty("transfer_id") UUID transferId,
+            @JsonProperty("expires_at") OffsetDateTime expiresAt,
+            @JsonProperty("capture_entry_id") UUID captureEntryId,
+            @JsonProperty("created_at") OffsetDateTime createdAt,
+            @JsonProperty("resolved_at") OffsetDateTime resolvedAt) { }
 
     public static class S2HoldRejectedException extends RuntimeException {
         private final int httpStatus;

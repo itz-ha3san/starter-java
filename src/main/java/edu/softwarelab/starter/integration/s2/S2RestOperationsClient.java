@@ -245,8 +245,10 @@ public class S2RestOperationsClient {
         }
         JsonNode response = executeJsonGet("S2 GET transfer inquiry",
                 TRANSFERS_INQUIRY_PATH.replace("{transferId}", transferId.toString()), correlationId);
-        if (response == null || !response.isObject() || response.isEmpty()) {
-            throw new S2RestOutcomeUnknownException("S2 transfer inquiry returned an empty snapshot");
+        if (response == null || !response.isObject() || response.isEmpty()
+                || !transferId.toString().equals(response.path("transfer_id").asText(null))) {
+            throw new S2RestOutcomeUnknownException(
+                    "S2 transfer inquiry returned an empty snapshot or a different transfer identity");
         }
         return response;
     }

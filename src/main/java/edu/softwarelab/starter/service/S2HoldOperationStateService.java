@@ -71,8 +71,12 @@ public class S2HoldOperationStateService {
         if (transfer.status() != TransferStatus.HOLDING) return Optional.empty();
         HoldOperation operation = operations.findByTransferId(transferId).orElse(null);
         if (operation == null) return Optional.empty(); // Do not mix with an existing Kafka Hold.
+        if (transfer.sourceAccountId() == null) {
+            throw new IllegalStateException("Persisted S2 Hold has no source account identity");
+        }
         S2RestHoldClient.HoldCommand command = new S2RestHoldClient.HoldCommand(
-                operation.idempotencyKey(), operation.requestBody(), transfer.amount());
+                operation.idempotencyKey(), operation.requestBody(), transfer.amount(),
+                transfer.sourceAccountId(), transfer.id());
         return Optional.of(new PreparedHold(transfer, command, operation, false));
     }
 

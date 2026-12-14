@@ -228,6 +228,20 @@ class S2RestOperationsClientTest {
 
     @Test
     void operationInquiryUrlEncodesTheOriginalIdempotencyKey() {
+    @Test
+    void rejectsTransferInquirySnapshotForAnotherTransfer() {
+        UUID otherTransferId = UUID.randomUUID();
+        s2Stub.stubFor(get(urlEqualTo("/api/v1/transfers/" + TRANSFER_ID + "/operations"))
+                .willReturn(okJson("""
+                        {"transfer_id":"%s","state":"CAPTURED","observed_at":"2026-12-12T12:00:00Z"}
+                        """.formatted(otherTransferId))));
+
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.inquireTransfer(TRANSFER_ID, CORRELATION_ID));
+    }
+
+    @Test
+    void operationInquiryUrlEncodesTheOriginalIdempotencyKey() {
         String key = TRANSFER_ID + ":capture/attempt 1";
         s2Stub.stubFor(get(urlPathEqualTo("/api/v1/operations"))
                 .withQueryParam("operation", equalTo("CAPTURE"))

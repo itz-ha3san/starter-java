@@ -365,7 +365,7 @@ class S2RestMutationServiceTest {
     private com.fasterxml.jackson.databind.JsonNode transferSnapshot(UUID id) {
         return mapper.createObjectNode()
                 .put("transfer_id", id.toString())
-                .put("state", "CAPTURED");
+                .put("state", "RELEASED");
     }
 
     private HoldResponse releasedWithStatus(String status, UUID captureEntryId) {
