@@ -23,6 +23,9 @@ import edu.softwarelab.starter.domain.TransferEvent;
 import edu.softwarelab.starter.domain.TransferEventType;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
+import edu.softwarelab.starter.domain.S2TransferTransportRepository;
+import edu.softwarelab.starter.domain.S2TransferTransportRepository.Transport;
+import org.springframework.beans.factory.annotation.Autowired;
 import edu.softwarelab.starter.messaging.MessageEnvelope;
 import edu.softwarelab.starter.messaging.dto.ExternalTransferResultData;
 import org.slf4j.Logger;
@@ -55,12 +58,21 @@ public class S5SettlementResultService {
     private final TransferRepository transfers;
     private final SagaCommandService commands;
     private final ObjectMapper objectMapper;
+    private final S2TransferTransportRepository transports;
 
+    @Autowired
     public S5SettlementResultService(TransferRepository transfers, SagaCommandService commands,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper, S2TransferTransportRepository transports) {
         this.transfers = transfers;
         this.commands = commands;
         this.objectMapper = objectMapper;
+        this.transports = transports;
+    }
+
+    /** Backward-compatible constructor for Kafka-focused tests. */
+    public S5SettlementResultService(TransferRepository transfers, SagaCommandService commands,
+            ObjectMapper objectMapper) {
+        this(transfers, commands, objectMapper, null);
     }
 
     @Transactional
@@ -249,6 +261,15 @@ public class S5SettlementResultService {
         if (!transfers.updateExternalReferenceAndStatus(transfer.id(), data.externalReference(), acceptedStatus,
                 transfer.version()))
             throw new IllegalStateException("Could not persist S5 settlement reference before capture");
+
+        if (transports != null && transports.findOrDefaultKafka(transfer.id()) == Transport.REST) {
+            audit(transfer.id(), TransferEventType.FUNDS_CAPTURE_REQUESTED, eventId, envelope,
+                    Map.of("transport", "S2_REST",
+                            "action", "rest_saga_coordinator_will_capture",
+                            "s5_external_reference",
+                            data.externalReference() == null ? "" : data.externalReference()));
+            return;
+        }
 
         UUID commandId = commands.enqueueCaptureFunds(transfer);
         audit(transfer.id(), TransferEventType.FUNDS_CAPTURE_REQUESTED, eventId, envelope,

@@ -19,6 +19,9 @@ import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository.SagaStep;
 import edu.softwarelab.starter.domain.TransferStatus;
+import edu.softwarelab.starter.domain.S2TransferTransportRepository;
+import edu.softwarelab.starter.domain.S2TransferTransportRepository.Transport;
+import org.springframework.beans.factory.annotation.Autowired;
 import edu.softwarelab.starter.messaging.MessageEnvelope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,17 +45,30 @@ public class S2SettlementResultService {
     private final SagaCommandService commands;
     private final S2CommandPublisher s2Commands;
     private final ObjectMapper objectMapper;
+    private final S2TransferTransportRepository transports;
 
+    @Autowired
     public S2SettlementResultService(TransferRepository transfers,
                             SagaStepRepository steps,
                             SagaCommandService commands,
                             S2CommandPublisher s2Commands,
-                            ObjectMapper objectMapper) {
+                            ObjectMapper objectMapper,
+                            S2TransferTransportRepository transports) {
         this.transfers = transfers;
         this.steps = steps;
         this.commands = commands;
         this.s2Commands = s2Commands;
         this.objectMapper = objectMapper;
+        this.transports = transports;
+    }
+
+    /** Backward-compatible constructor for Kafka-focused unit tests. */
+    public S2SettlementResultService(TransferRepository transfers,
+                            SagaStepRepository steps,
+                            SagaCommandService commands,
+                            S2CommandPublisher s2Commands,
+                            ObjectMapper objectMapper) {
+        this(transfers, steps, commands, s2Commands, objectMapper, null);
     }
 
     @Transactional
@@ -75,6 +91,13 @@ public class S2SettlementResultService {
         if (expectedStep == null) {
             log.warn("Ignoring unsupported S2 result message_type={} message_id={}",
                     envelope.getMessageType(), envelope.getMessageId());
+            return;
+        }
+
+        if (transports != null
+                && transports.findOrDefaultKafka(envelope.getTransactionId()) == Transport.REST) {
+            log.warn("Ignoring Kafka S2 result for REST-selected transfer={} operation_id={} message_id={}",
+                    envelope.getTransactionId(), envelope.getOperationId(), envelope.getMessageId());
             return;
         }
 
