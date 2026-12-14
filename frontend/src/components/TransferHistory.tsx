@@ -59,7 +59,9 @@ const STATUS_LABELS: Record<string, string> = {
 
 function formatDate(value: string) {
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+  return Number.isNaN(date.getTime())
+      ? value
+      : date.toLocaleString('fa-IR')
 }
 
 function toApiDate(value: string) {
@@ -67,12 +69,26 @@ function toApiDate(value: string) {
 }
 
 function problemMessage(error: unknown) {
-  const problem = error as { code?: string; title?: string; detail?: string }
-  return [problem.code, problem.title, problem.detail].filter(Boolean).join(': ') || 'دریافت تاریخچه ناموفق بود.'
+  const problem = error as {
+    code?: string
+    title?: string
+    detail?: string
+  }
+
+  return [
+    problem.code,
+    problem.title,
+    problem.detail,
+  ].filter(Boolean).join(' — ') || 'دریافت تاریخچه ناموفق بود.'
 }
 
-export default function TransferHistory({ accessToken }: { accessToken: string }) {
-  const [filters, setFilters] = useState<HistoryFilters>({ status: '', from: '', to: '' })
+export default function TransferHistory({ ownerToken }: { ownerToken: string }) {
+  const [filters, setFilters] = useState<HistoryFilters>({
+    status: '',
+    from: '',
+    to: '',
+  })
+
   const [appliedFilters, setAppliedFilters] = useState<HistoryFilters | null>(null)
   const [transfers, setTransfers] = useState<Transfer[]>([])
   const [nextCursor, setNextCursor] = useState<string | null>(null)
@@ -81,12 +97,13 @@ export default function TransferHistory({ accessToken }: { accessToken: string }
   const [loaded, setLoaded] = useState(false)
 
   async function loadHistory(nextPage = false) {
-    if (!accessToken.trim()) {
-      setError('برای مشاهده تاریخچه، ابتدا توکن مشتری S1 را وارد کنید.')
+    if (!ownerToken.trim()) {
+      setError('برای مشاهده تاریخچه، توکن S3 Owner JWT را وارد کنید.')
       return
     }
 
     const selected = nextPage && appliedFilters ? appliedFilters : filters
+
     if (selected.from && selected.to && new Date(selected.from) >= new Date(selected.to)) {
       setError('بازه زمانی نامعتبر است؛ تاریخ شروع باید قبل از تاریخ پایان باشد.')
       return
@@ -94,10 +111,12 @@ export default function TransferHistory({ accessToken }: { accessToken: string }
 
     setLoading(true)
     setError('')
+
     if (!nextPage) {
       setTransfers([])
       setNextCursor(null)
       setAppliedFilters(selected)
+      setLoaded(false)
     }
 
     try {
@@ -111,7 +130,9 @@ export default function TransferHistory({ accessToken }: { accessToken: string }
             cursor: nextPage ? nextCursor ?? undefined : undefined,
           },
         },
-        headers: { Authorization: `Bearer ${accessToken.trim()}` },
+        headers: {
+          Authorization: `Bearer ${ownerToken.trim()}`,
+        },
       })
 
       if (apiError) {
@@ -120,8 +141,11 @@ export default function TransferHistory({ accessToken }: { accessToken: string }
       }
 
       const page = data as unknown as TransferHistoryPage | undefined
+
       if (page) {
-        setTransfers((current) => nextPage ? [...current, ...page.data] : page.data)
+        setTransfers((current) =>
+            nextPage ? [...current, ...page.data] : page.data,
+        )
         setNextCursor(page.next_cursor ?? null)
         setLoaded(true)
       }
@@ -132,86 +156,143 @@ export default function TransferHistory({ accessToken }: { accessToken: string }
     }
   }
 
+  function updateFilter<K extends keyof HistoryFilters>(
+      key: K,
+      value: HistoryFilters[K],
+  ) {
+    setFilters((current) => ({ ...current, [key]: value }))
+  }
+
   return (
-    <section aria-labelledby="transfer-history-title" style={{ margin: '28px 0', textAlign: 'left' }}>
-      <h2 id="transfer-history-title">تاریخچه انتقال‌ها</h2>
-      <p>فقط انتقال‌های متعلق به حساب احراز هویت‌شده نمایش داده می‌شوند.</p>
+      <section className="panel history-panel" aria-labelledby="transfer-history-title">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">TRANSACTION RECORDS</p>
+            <h2 id="transfer-history-title">تاریخچه انتقال‌ها</h2>
+            <p className="section-description">
+              مشاهده انتقال‌های متعلق به مالک احراز هویت‌شده
+            </p>
+          </div>
+          <span className="step-badge">03</span>
+        </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, margin: '16px 0' }}>
-        <label>
-          وضعیت
-          <select
-            aria-label="فیلتر وضعیت"
-            value={filters.status}
-            onChange={(event) => setFilters({ ...filters, status: event.target.value })}
-            style={{ display: 'block', width: '100%', padding: 8 }}
-          >
-            <option value="">همه وضعیت‌ها</option>
-            {STATUS_OPTIONS.map((status) => (
-              <option key={status} value={status}>{STATUS_LABELS[status]}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          از تاریخ
-          <input
-            aria-label="از تاریخ"
-            type="datetime-local"
-            value={filters.from}
-            onChange={(event) => setFilters({ ...filters, from: event.target.value })}
-            style={{ display: 'block', width: '100%', padding: 8 }}
-          />
-        </label>
-        <label>
-          تا تاریخ
-          <input
-            aria-label="تا تاریخ"
-            type="datetime-local"
-            value={filters.to}
-            onChange={(event) => setFilters({ ...filters, to: event.target.value })}
-            style={{ display: 'block', width: '100%', padding: 8 }}
-          />
-        </label>
-      </div>
+        {!ownerToken.trim() && (
+            <div className="notice notice-info">
+              برای دریافت تاریخچه باید S3 Owner JWT داشته باشید. توکن مشتری S1 به‌تنهایی برای این endpoint کافی نیست.
+            </div>
+        )}
 
-      <button type="button" onClick={() => loadHistory(false)} disabled={loading} style={{ padding: '8px 16px' }}>
-        {loading ? 'در حال دریافت…' : 'اعمال فیلتر و دریافت تاریخچه'}
-      </button>
-
-      {error && <p role="alert" style={{ color: '#b42318', marginTop: 12 }}>{error}</p>}
-      {loaded && transfers.length === 0 && !error && <p role="status">انتقالی برای این فیلتر پیدا نشد.</p>}
-
-      {transfers.length > 0 && (
-        <div style={{ overflowX: 'auto', marginTop: 16 }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
-            <thead>
-              <tr>
-                <th scope="col">شناسه</th>
-                <th scope="col">مبلغ</th>
-                <th scope="col">نوع</th>
-                <th scope="col">وضعیت</th>
-                <th scope="col">زمان ثبت</th>
-              </tr>
-            </thead>
-            <tbody>
-              {transfers.map((transfer) => (
-                <tr key={transfer.id}>
-                  <td style={{ padding: 8, borderTop: '1px solid #ddd' }}><code>{transfer.id}</code></td>
-                  <td style={{ padding: 8, borderTop: '1px solid #ddd' }}>{transfer.amount.toLocaleString()} {transfer.currency}</td>
-                  <td style={{ padding: 8, borderTop: '1px solid #ddd' }}>{transfer.is_internal ? 'داخلی' : 'خارجی'}</td>
-                  <td style={{ padding: 8, borderTop: '1px solid #ddd' }}>{STATUS_LABELS[transfer.status] ?? 'وضعیت نامشخص'}</td>
-                  <td style={{ padding: 8, borderTop: '1px solid #ddd' }}>{formatDate(transfer.created_at)}</td>
-                </tr>
+        <div className="filter-grid">
+          <label className="field">
+            <span>وضعیت انتقال</span>
+            <select
+                value={filters.status}
+                onChange={(event) => updateFilter('status', event.target.value)}
+            >
+              <option value="">همه وضعیت‌ها</option>
+              {STATUS_OPTIONS.map((status) => (
+                  <option key={status} value={status}>
+                    {STATUS_LABELS[status]}
+                  </option>
               ))}
-            </tbody>
-          </table>
-          {nextCursor && (
-            <button type="button" onClick={() => loadHistory(true)} disabled={loading} style={{ marginTop: 12, padding: '8px 16px' }}>
-              {loading ? 'در حال دریافت…' : 'بیشتر'}
-            </button>
+            </select>
+          </label>
+
+          <label className="field">
+            <span>از تاریخ</span>
+            <input
+                type="datetime-local"
+                value={filters.from}
+                onChange={(event) => updateFilter('from', event.target.value)}
+            />
+          </label>
+
+          <label className="field">
+            <span>تا تاریخ</span>
+            <input
+                type="datetime-local"
+                value={filters.to}
+                onChange={(event) => updateFilter('to', event.target.value)}
+            />
+          </label>
+        </div>
+
+        <div className="history-actions">
+          <button
+              type="button"
+              className="button button-primary"
+              onClick={() => loadHistory(false)}
+              disabled={loading || !ownerToken.trim()}
+          >
+            {loading ? 'در حال دریافت...' : 'اعمال فیلتر و دریافت تاریخچه'}
+          </button>
+
+          {loaded && (
+              <span className="result-count">
+            {transfers.length.toLocaleString('fa-IR')} انتقال
+          </span>
           )}
         </div>
-      )}
-    </section>
+
+        {error && (
+            <div className="notice notice-error" role="alert">
+              {error}
+            </div>
+        )}
+
+        {loaded && transfers.length === 0 && !error && (
+            <div className="empty-state">
+              <span className="empty-icon">⌕</span>
+              <strong>انتقالی پیدا نشد</strong>
+              <p>برای فیلتر انتخاب‌شده سابقه‌ای وجود ندارد.</p>
+            </div>
+        )}
+
+        {transfers.length > 0 && (
+            <div className="table-wrapper">
+              <table className="transfer-table">
+                <thead>
+                <tr>
+                  <th>شناسه انتقال</th>
+                  <th>مبلغ</th>
+                  <th>نوع</th>
+                  <th>وضعیت</th>
+                  <th>زمان ثبت</th>
+                </tr>
+                </thead>
+                <tbody>
+                {transfers.map((transfer) => (
+                    <tr key={transfer.id}>
+                      <td>
+                        <code className="table-uuid">{transfer.id}</code>
+                      </td>
+                      <td>
+                        {transfer.amount.toLocaleString('fa-IR')} {transfer.currency}
+                      </td>
+                      <td>{transfer.is_internal ? 'داخلی' : 'خارجی'}</td>
+                      <td>
+                    <span className="table-status">
+                      {STATUS_LABELS[transfer.status] ?? 'نامشخص'}
+                    </span>
+                      </td>
+                      <td>{formatDate(transfer.created_at)}</td>
+                    </tr>
+                ))}
+                </tbody>
+              </table>
+
+              {nextCursor && (
+                  <button
+                      type="button"
+                      className="button button-secondary load-more-button"
+                      onClick={() => loadHistory(true)}
+                      disabled={loading}
+                  >
+                    {loading ? 'در حال دریافت...' : 'نمایش موارد بیشتر'}
+                  </button>
+              )}
+            </div>
+        )}
+      </section>
   )
 }
