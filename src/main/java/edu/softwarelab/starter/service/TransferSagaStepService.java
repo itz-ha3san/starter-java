@@ -59,6 +59,8 @@ public class TransferSagaStepService {
 
     public boolean startHold(UUID transferId) {
         if (transferId == null) throw new IllegalArgumentException("Transfer ID is required");
+        // Compatibility constructor is intentionally Kafka-only and bypasses selection lookups.
+        if (selections == null) return kafka.startHold(transferId);
         Transfer transfer = transfers.findById(transferId)
                 .orElseThrow(() -> new NoSuchElementException("Transfer not found: " + transferId));
 
