@@ -1,6 +1,7 @@
 package edu.softwarelab.starter.api;
 
 import java.net.URI;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
@@ -215,17 +216,39 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(DataAccessException.class)
-    public ResponseEntity<ProblemDetail> handleDatabaseUnavailable(DataAccessException ex) {
-        log.error("Database resource unavailable; webhook effect could not be confirmed", ex);
-        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Service unavailable",
-                "The event could not be durably committed; retry the identical event");
+    public ResponseEntity<ProblemDetail> handleDatabaseFailure(DataAccessException ex) {
+        return databaseProblem(ex);
     }
 
     @ExceptionHandler(TransactionSystemException.class)
     public ResponseEntity<ProblemDetail> handleTransactionOutcomeUnknown(TransactionSystemException ex) {
-        log.error("Database transaction outcome could not be confirmed", ex);
+        return databaseProblem(ex);
+    }
+
+    private ResponseEntity<ProblemDetail> databaseProblem(Throwable error) {
+        String sqlState = sqlState(error);
+        if ("23505".equals(sqlState)) {
+            log.info("Database uniqueness conflict rejected with SQLSTATE 23505");
+            return problem(HttpStatus.CONFLICT, "CONFLICT", "Concurrent request conflict",
+                    "The operation conflicts with an existing resource or invariant");
+        }
+        if ("40001".equals(sqlState) || "40P01".equals(sqlState)) {
+            log.warn("Database transaction conflict exhausted retry boundary sql_state={}", sqlState, error);
+            return problem(HttpStatus.CONFLICT, "CONFLICT", "Concurrent transaction conflict",
+                    "The transaction could not be completed because of concurrent database activity; retry the request");
+        }
+        log.error("Database operation failed sql_state={}", sqlState == null ? "-" : sqlState, error);
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Service unavailable",
-                "The event outcome could not be confirmed; retry the identical event");
+                "The operation could not be durably committed; retry the identical request");
+    }
+
+    private static String sqlState(Throwable error) {
+        for (Throwable current = error; current != null; current = current.getCause()) {
+            if (current instanceof SQLException sqlException && sqlException.getSQLState() != null)
+                return sqlException.getSQLState();
+            if (current.getCause() == current) break;
+        }
+        return null;
     }
 
     @ExceptionHandler(NoSuchElementException.class)
