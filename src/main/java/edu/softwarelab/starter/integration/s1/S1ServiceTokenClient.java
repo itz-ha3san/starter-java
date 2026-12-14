@@ -59,7 +59,9 @@ public class S1ServiceTokenClient {
             throw new IllegalArgumentException("S1 recheck token HTTP timeouts must be positive");
         }
         this.enabled = enabled;
-        validateBaseUrl(baseUrl);
+        // This endpoint is never contacted while revalidation is disabled. Do not
+        // reject an internal Compose HTTP address for an inactive integration.
+        if (enabled) validateBaseUrl(baseUrl);
         this.clientId = clientId == null ? "" : clientId.trim();
         this.clientSecret = clientSecret == null ? "" : clientSecret;
         this.clock = clock;
