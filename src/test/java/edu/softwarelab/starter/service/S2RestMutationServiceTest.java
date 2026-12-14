@@ -220,7 +220,7 @@ class S2RestMutationServiceTest {
         when(client.inquireOperation(S2RestOperationsClient.Operation.RELEASE,
                 command.idempotencyKey(), CORRELATION_ID))
                 .thenReturn(new S2RestOperationsClient.OperationReceipt(200,
-                        mapper.readTree(body), mapper.createObjectNode()));
+                        mapper.readTree(body), transferSnapshot(TRANSFER_ID)));
         // The adapter is mocked in this service test, so explicitly preserve
         // the production response-validation contract instead of returning Mockito's null.
         when(client.validateReleaseResponse(any(HoldResponse.class), eq(TRANSFER_ID), eq(HOLD_ID)))
@@ -273,7 +273,7 @@ class S2RestMutationServiceTest {
         when(client.inquireOperation(S2RestOperationsClient.Operation.RELEASE,
                 command.idempotencyKey(), CORRELATION_ID))
                 .thenReturn(new S2RestOperationsClient.OperationReceipt(200,
-                        mapper.valueToTree(wrongHold), mapper.createObjectNode()));
+                        mapper.valueToTree(wrongHold), transferSnapshot(TRANSFER_ID)));
         doAnswer(invocation -> {
             HoldResponse response = invocation.getArgument(0);
             if (!HOLD_ID.equals(response.holdId())
@@ -290,6 +290,31 @@ class S2RestMutationServiceTest {
         assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
                 () -> service.recoverOperation(TRANSFER_ID, "RELEASE"));
         verify(operations, never()).markApplied(any(), anyString(), any(), anyString());
+    }
+
+    @Test
+    void rejectsCommittedReceiptWhoseCurrentTransferSnapshotBelongsToAnotherTransfer() throws Exception {
+        String body = json(released);
+        UUID otherTransferId = UUID.randomUUID();
+        RestOperation unknown = new RestOperation(UUID.randomUUID(), TRANSFER_ID, CORRELATION_ID,
+                "RELEASE", command.idempotencyKey(), HOLD_ID, "", "UNKNOWN", null, null,
+                "OUTCOME_UNKNOWN", OffsetDateTime.now(ZoneOffset.UTC), OffsetDateTime.now(ZoneOffset.UTC));
+        when(operations.find(TRANSFER_ID, "RELEASE")).thenReturn(java.util.Optional.of(unknown));
+        when(client.inquireOperation(S2RestOperationsClient.Operation.RELEASE,
+                command.idempotencyKey(), CORRELATION_ID))
+                .thenReturn(new S2RestOperationsClient.OperationReceipt(200,
+                        mapper.readTree(body), transferSnapshot(otherTransferId)));
+        when(operations.markUnknown(TRANSFER_ID, "RELEASE", "INQUIRY_RECEIPT_INVALID"))
+                .thenReturn(unknown);
+
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> service.recoverOperation(TRANSFER_ID, "RELEASE"));
+
+        verify(operations).markUnknown(TRANSFER_ID, "RELEASE", "INQUIRY_RECEIPT_INVALID");
+        verify(client, never()).validateReleaseResponse(
+                any(HoldResponse.class), eq(TRANSFER_ID), eq(HOLD_ID));
+        verify(operations, never()).markApplied(any(), anyString(), any(), anyString());
+        verify(operations, never()).markRejected(any(), anyString(), anyString());
     }
 
     @Test
@@ -335,6 +360,12 @@ class S2RestMutationServiceTest {
         verify(client, times(2)).reverse(reverseCommand, CORRELATION_ID);
         verify(operations).markUnknown(TRANSFER_ID, "REVERSE", "RETRYABLE_NO_EFFECT_422:INSUFFICIENT_FUNDS");
         verify(operations, never()).markRejected(any(), anyString(), anyString());
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode transferSnapshot(UUID id) {
+        return mapper.createObjectNode()
+                .put("transfer_id", id.toString())
+                .put("state", "CAPTURED");
     }
 
     private HoldResponse releasedWithStatus(String status, UUID captureEntryId) {

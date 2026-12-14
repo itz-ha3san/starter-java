@@ -121,6 +121,12 @@ public class S2RestMutationService {
         if (receipt == null || receipt.response() == null || !receipt.response().isObject()) {
             throw new IllegalArgumentException("S2 inquiry receipt is missing the original response object");
         }
+        if (receipt.transfer() == null || !receipt.transfer().isObject()
+                || !operation.transferId().toString()
+                        .equals(receipt.transfer().path("transfer_id").asText(null))) {
+            throw new IllegalArgumentException(
+                    "S2 inquiry receipt transfer snapshot does not match the persisted transfer");
+        }
         return switch (operation.operation()) {
             case "RELEASE" -> client.validateReleaseResponse(
                     mapper.treeToValue(receipt.response(), HoldResponse.class),
