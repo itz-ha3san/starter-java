@@ -1,44 +1,54 @@
 # ADR-0004: حفظ سازگاری دوگانهٔ S3 با S2 (Kafka و REST)
 
-- Date: 1405/09/16
+- Date: 2026-12-14
 - Status: Proposed
-- Deciders: تیم S3؛ نیازمند بازبینی تیم و تأیید مالک قرارداد S2
+- Deciders: تیم S3؛ نیازمند بازبینی تیم و پذیرش مشترک S2
 - Tags: s2, integration, kafka, rest, saga
 
 ## زمینه
 
-در مخزن، ADR-0001 انتخاب Kafka/AsyncAPI را با تأیید استاد به‌عنوان تصمیم معماری فعلی ثبت کرده است. در مقابل، سند جدید طراحی S2 با شناسهٔ `LB-PMO-SPEC-001-T v1.0` رابط‌های HTTP زیر را برای مصرف S3 تعریف می‌کند:
+ADR-0001، Kafka/AsyncAPI را به‌عنوان تصمیم معماری فعلی S3 ثبت کرده است. در ادامه، S2 قرارداد REST نسخهٔ `2.0.0` را با baseline مورخ 2026-12-12 به S3 تحویل داده است. خلاصهٔ جزئیات اجرایی و قواعد بازیابی در `docs/contracts/S2-v2-consumer-contract.md` ثبت شده است.
 
-- `POST /api/v1/holds` و `GET /api/v1/holds/{holdId}`
-- `POST /api/v1/holds/{holdId}/release`
-- `POST /api/v1/holds/{holdId}/capture`
-- `POST /api/v1/journal-entries/{entryId}/reverse`
-- `GET /api/v1/ledger-accounts/{accountId}/balance`
+قرارداد v2.0.0 موارد زیر را مشخص می‌کند:
 
-در این سند، درخواست‌های تغییردهنده باید `Idempotency-Key` بگیرند و درخواست‌ها `X-Correlation-ID` را حمل کنند. پاسخ نمونهٔ ایجاد Hold شناسهٔ `hold_id` را برمی‌گرداند. جزئیات این موارد در بخش Endpointها و نمونهٔ درخواست/پاسخ سند S2 آمده است.
+- Bearer service token opaque روی HTTPS؛ S2 فقط SHA-256 hash را نگهداری می‌کند و JWT/OAuth/mTLS در این قرارداد وجود ندارد.
+- Scopeهای `ledger.holds` برای Hold/Get/Capture/Release، `ledger.read` برای Inquiry و readها، و `ledger.reverse` برای Reverse. S3 نباید `ledger.post` یا `ledger.accounts` بگیرد.
+- عملیات `POST /holds`، `GET /holds/{holdId}`، `POST /holds/{holdId}/capture`، `POST /holds/{holdId}/release` و `POST /journal-entries/{entryId}/reverse`.
+- Inquiry بر اساس transfer: `GET /transfers/{transferId}/operations` و Inquiry بر اساس operation/idempotency key: `GET /operations?operation=...&idempotency_key=...`.
+- Idempotency-Key برای همهٔ payment POSTها الزامی است؛ همان key و body پاسخ موفق اصلی را replay می‌کند. کلید یا body جدید برای جبران نتیجهٔ نامعلوم مجاز نیست.
+- نام wire field شناسه سند Capture برابر `capture_entry_id` است.
+- timeout، disconnect، 5xx و نبود پاسخ نتیجهٔ UNKNOWN هستند. 404 در Inquiry فقط می‌گوید نتیجهٔ commit‌شده‌ای مشاهده نشده و اثبات نمی‌کند درخواست اولیه دیگر commit نخواهد شد.
+- Reverse فقط کامل است؛ سیاست کمبود موجودی و رفتار Holdهای RELEASED/EXPIRED/CAPTURED نیز در سند v2 مشخص شده است.
 
-این دو منبع دو قرارداد انتقال متفاوت را توصیف می‌کنند. حذف پیاده‌سازی Kafka یا فرض اینکه REST جایگزین کامل و تأییدشدهٔ آن شده، با شواهد فعلی سازگار نیست.
+## وضعیت پیاده‌سازی S3 در زمان ثبت این ADR
+
+- Kafka command publisher، result consumer، outbox/inbox و مسیر Saga موجود هستند و باید حفظ شوند.
+- REST موجود در S3 فعلاً یک foundation محدود برای ایجاد Hold است (`S2RestHoldClient` و persistence مربوط به Hold). این کد به‌تنهایی adapter کامل نیست.
+- مراحل بعدی Saga (از جمله Capture/Release و اجرای انتقال داخلی) در پیاده‌سازی فعلی همچنان از مسیر Kafka انجام می‌شوند. بنابراین فعال‌کردن مستقل REST Hold می‌تواند یک Saga را بین دو transport تقسیم کند؛ این حالت مجاز نیست.
+- Adapter کامل REST، persistence شناسه‌های `hold_id`/`capture_entry_id`/reversal، Inquiry و انتخاب انحصاری transport هنوز باید تکمیل و با تست اثبات شوند.
 
 ## تصمیم پیشنهادی
 
-1. هر دو adapter در کد S3 حفظ شوند: Kafka/AsyncAPI v3 موجود و REST مطابق قرارداد S2.
-2. منطق Saga، هویت عملیات، وضعیت انتقال، ثبت رویداد و قواعد جبران در لایهٔ application/domain مشترک بماند؛ adapterها صرفاً مسئول نگاشت و انتقال command/result باشند.
-3. انتخاب transport در زمان اجرا صریح و پیکربندی‌شده باشد. برای هر deployment و هر عملیات Saga دقیقاً یک transport فعال است؛ یک command هرگز هم‌زمان از Kafka و REST ارسال نمی‌شود.
-4. تا زمان تأیید قرارداد REST و تکمیل آزمون‌های آن، مقدار پیش‌فرض همچنان Kafka باقی بماند تا رفتار فعلی تغییر نکند.
-5. هر retry باید همان شناسهٔ عملیات و همان کلید idempotency و همان payload منطقی را حفظ کند. نتیجهٔ timeout یا قطع ارتباط، `UNKNOWN` است و مجوز ارسال Release یا Reverse جدید نیست.
-6. شناسه‌های خارجی `hold_id` و `entry_id`، در صورت استفاده از REST، باید پایدار ذخیره شوند و برای Release/Capture/Reverse دقیقاً همان شناسهٔ منبع به‌کار رود.
+1. Kafka/AsyncAPI فعلی حفظ و تا اطلاع ثانوی transport پیش‌فرض باقی بماند.
+2. هر دو adapter در کد باقی بمانند؛ منطق domain و state machine مشترک باشد و transport فقط در مرز integration انتخاب شود.
+3. transport در سطح deployment صریح و mutually exclusive انتخاب شود (`KAFKA` یا `REST`)، نه با toggle محدود به Hold. هیچ گام مالی از یک Saga نباید به هر دو transport dispatch شود.
+4. REST فقط پس از تکمیل تمام عملیات و مسیرهای Inquiry قابل فعال‌سازی است. روشن‌کردن Hold به‌تنهایی به معنای فعال‌سازی REST نیست.
+5. قبل از dispatch، transfer ID، operation ID، Idempotency-Key و body دقیق باید پایدار ذخیره شوند. در retry همان key و همان body استفاده شود.
+6. نتیجهٔ نامعلوم به `UNKNOWN` نگاشت می‌شود و تا بازیابی از operation/key inquiry یا transfer inquiry باقی می‌ماند. 404 Inquiry مجوز ساخت key جدید یا فرض شکست قطعی نیست.
+7. برای Capture، شناسهٔ واقعی `capture_entry_id` از پاسخ Hold/Capture ذخیره می‌شود؛ Reverse فقط با مرجع journal entry قطعی و trigger تجاری مجاز انجام می‌شود.
+8. Token اختصاصی S3 فقط از secret store/environment خوانده شود، در repository/Jira/log ثبت نشود و صرفاً سه scope موردنیاز S3 را داشته باشد.
 
-## شکاف‌های قراردادی که مانع فعال‌سازی REST در محیط واقعی‌اند
+## شکاف‌های باقیمانده پیش از فعال‌سازی REST
 
-- سند Endpointها مسیرهای Release/Capture/Reverse را فهرست می‌کند، اما جزئیات کامل body، پاسخ موفق و semantics خطا برای همهٔ این عملیات در صفحات بررسی‌شده به‌صورت یک قرارداد اجرایی کامل مشخص نشده است.
-- سند، `hold_id` را در پاسخ ایجاد Hold نشان می‌دهد؛ مدل persistence و نگاشت آن به Saga در S3 باید قبل از فعال‌سازی پیاده و آزموده شود.
-- در فهرست Endpointهای بررسی‌شده، استعلام عمومی وضعیت یک عملیات مالی با نتیجهٔ نامعلوم مشخص نشده است. `GET /holds/{holdId}` وضعیت Hold را می‌دهد، اما به‌تنهایی اثبات نمی‌کند که یک capture یا reverse دیگر با موفقیت ثبت شده است.
-- روش احراز هویت سرویس‌به‌سرویس، issuer/audience، نحوهٔ توزیع و چرخش credential یا کلید در قرارداد بررسی‌شده تعیین نشده است. هیچ scheme امنیتی نباید حدس زده شود.
-- قرارداد Kafka فعلی در `asyncapi/asyncS2.yaml` صراحتاً PROPOSED معرفی شده و نیازمند تأیید S2 است؛ در نتیجه این ADR به‌تنهایی تأیید provider برای schemaهای Kafka محسوب نمی‌شود.
+- `s2-s3-v2.md` اعلام می‌کند تغییرات S2 هنوز محلی‌اند. Merge، deploy، اجرای migrationهای جدید (از جمله `20261212130000_AddReversalCaseId`) و آماده‌شدن endpoint HTTPS هنوز باید از Provider تأیید شود.
+- توکن اختصاصی S3 و endpoint محیط مشترک باید خصوصی تبادل شوند؛ تا آن زمان S3 نباید credential جعلی یا مقدار پیش‌فرض ناامن ایجاد کند.
+- پیاده‌سازی کامل S3 برای Release/Capture/Reverse، دو مسیر Inquiry، persistence و recovery و عدم double dispatch باقی است.
+- تست مشترک واقعی S2/S3 و ثبت پذیرش قرارداد از سوی S3 انجام نشده است. 125 تست گزارش‌شده در handoff، شواهد تست Provider S2 هستند و جای تست‌های مصرف‌کننده یا تست مشترک را نمی‌گیرند.
+- فایل `docs/contracts/source/OpenApi_LedgerAndInventory.yaml` در مخزن، نسخهٔ قبلی قرارداد S2 است. تا زمانی که machine-readable OpenAPI متناظر با v2.0.0 از S2 دریافت نشود، نباید با حدس و از روی MD به‌عنوان قرارداد کامل v2 بازنویسی شود.
 
 ## پیامدها و شروط پذیرش
 
-- Kafka تا زمان تصمیم نهایی تیم، transport پیش‌فرض باقی می‌ماند.
-- REST تنها پس از نهایی‌شدن auth، payloadها، شناسه‌های منبع و رفتار timeout/inquiry قابل فعال‌سازی است.
-- آزمون‌ها باید عدم ارسال دوگانه، idempotency در retry، عدم Release برای Hold مصرف‌شده، عدم تبدیل UNKNOWN به موفق/شکست قطعی، و حفظ رفتار adapter دیگر را اثبات کنند.
-- این سند پیشنهادی است و تا زمان review و پذیرش تیم، ADR-0001 را supersede نمی‌کند.
+- Kafka default و مسیر عملیاتی فعلی باقی می‌ماند.
+- انتخاب REST به تکمیل همه عملیات، credential واقعی، endpoint HTTPS، migration/deploy Provider و تست مشترک وابسته است.
+- تست‌ها باید replay همان key/body، timeout و recovery، outcome نامعلوم، عدم Release برای Hold کپچر‌شده، Reverse تک‌باره و عدم dispatch دوگانه را ثابت کنند.
+- این سند همچنان Proposed است و ADR-0001 را supersede نمی‌کند. پیگیری اجرایی: `KAN-104`، `KAN-109`، `KAN-110` و `KAN-112`.
