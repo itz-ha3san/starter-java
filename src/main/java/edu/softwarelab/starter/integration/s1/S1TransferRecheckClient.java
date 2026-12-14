@@ -34,12 +34,15 @@ public class S1TransferRecheckClient {
             RestClient.Builder builder,
             S1ServiceTokenClient tokenClient,
             @Value("${s1.base-url:http://localhost:8081}") String baseUrl,
+            @Value("${s1.recheck.enabled:false}") boolean enabled,
             @Value("${s1.recheck.connect-timeout-ms:500}") int connectTimeoutMs,
             @Value("${s1.recheck.read-timeout-ms:2000}") int readTimeoutMs) {
         if (connectTimeoutMs < 1 || readTimeoutMs < 1) {
             throw new IllegalArgumentException("S1 transfer-recheck timeouts must be positive");
         }
-        validateBaseUrl(baseUrl);
+        // The client is not used while revalidation is disabled. Internal Compose
+        // HTTP service discovery is acceptable only in that inactive state.
+        if (enabled) validateBaseUrl(baseUrl);
         var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory() {
             @Override
             protected void prepareConnection(HttpURLConnection connection, String httpMethod)
