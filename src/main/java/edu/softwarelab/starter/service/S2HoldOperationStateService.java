@@ -15,6 +15,9 @@ import edu.softwarelab.starter.domain.TransferEvent;
 import edu.softwarelab.starter.domain.TransferEventType;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
+import edu.softwarelab.starter.domain.S2TransferTransportRepository;
+import edu.softwarelab.starter.domain.S2TransferTransportRepository.Transport;
+import org.springframework.beans.factory.annotation.Autowired;
 import edu.softwarelab.starter.integration.s2.S2RestHoldClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,7 +29,22 @@ public class S2HoldOperationStateService {
     private final S2HoldOperationRepository operations;
     private final S2RestHoldClient client;
     private final ObjectMapper objectMapper;
+    private final S2TransferTransportRepository transports;
 
+    @Autowired
+    public S2HoldOperationStateService(TransferRepository transfers,
+                                       S2HoldOperationRepository operations,
+                                       S2RestHoldClient client,
+                                       ObjectMapper objectMapper,
+                                       S2TransferTransportRepository transports) {
+        this.transfers = transfers;
+        this.operations = operations;
+        this.client = client;
+        this.objectMapper = objectMapper;
+        this.transports = transports;
+    }
+
+    /** Backward-compatible constructor for focused tests without transport storage. */
     public S2HoldOperationStateService(TransferRepository transfers,
                                        S2HoldOperationRepository operations,
                                        S2RestHoldClient client,
@@ -35,6 +53,7 @@ public class S2HoldOperationStateService {
         this.operations = operations;
         this.client = client;
         this.objectMapper = objectMapper;
+        this.transports = null;
     }
 
     /** Commits HOLDING and the immutable request before any network call. */
@@ -42,6 +61,10 @@ public class S2HoldOperationStateService {
     public Optional<PreparedHold> prepare(UUID transferId) {
         Transfer transfer = transfers.findByIdForUpdate(transferId).orElse(null);
         if (transfer == null) return Optional.empty();
+        if (transports != null
+                && transports.findOrDefaultKafka(transferId) != Transport.REST) {
+            return Optional.empty();
+        }
 
         if (transfer.status() == TransferStatus.FUNDS_RESERVED) {
             return operations.findByTransferId(transferId)

@@ -12,7 +12,6 @@ import edu.softwarelab.starter.integration.s2.S2RestHoldClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -30,37 +29,29 @@ public class S2HoldReservationService {
 
     private final ObjectMapper objectMapper;
     private final edu.softwarelab.starter.domain.S2HoldOperationRepository operations;
-    private final boolean enabled;
 
     @Autowired
     public S2HoldReservationService(S2RestHoldClient client,
                                     S2HoldOperationStateService state,
                                     ObjectMapper objectMapper,
-                                    edu.softwarelab.starter.domain.S2HoldOperationRepository operations,
-                                    @Value("${s2.rest.hold.enabled:false}") boolean enabled) {
-        if (enabled) {
-            throw new IllegalStateException(
-                    "S2 REST Hold-only recovery is disabled because subsequent Saga operations still use Kafka; "
-                    + "enable REST only after the full-Saga transport implementation in KAN-110.");
-        }
+                                    edu.softwarelab.starter.domain.S2HoldOperationRepository operations) {
         this.client = client;
         this.state = state;
         this.objectMapper = objectMapper;
         this.operations = operations;
-        this.enabled = false;
     }
 
     /** Backward-compatible constructor for focused unit tests. */
     public S2HoldReservationService(S2RestHoldClient client,
                                     S2HoldOperationStateService state,
                                     ObjectMapper objectMapper) {
-        this(client, state, objectMapper, null, false);
+        this(client, state, objectMapper, null);
     }
 
     /** Recovers operations left PENDING/UNKNOWN by a process crash or timeout. */
     @Scheduled(fixedDelayString = "${s2.rest.recovery-poll-interval-ms:5000}")
     public void recoverPending() {
-        if (!enabled || operations == null) return;
+        if (operations == null) return;
         var ids = operations.findRecoverableTransferIds(
                 OffsetDateTime.now(ZoneOffset.UTC).minusSeconds(10), 50);
         for (UUID transferId : ids) {

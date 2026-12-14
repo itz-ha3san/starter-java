@@ -13,6 +13,8 @@ import edu.softwarelab.starter.domain.TransferEvent;
 import edu.softwarelab.starter.domain.TransferEventType;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
+import edu.softwarelab.starter.domain.S2TransferTransportRepository;
+import edu.softwarelab.starter.domain.S2TransferTransportRepository.Transport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,26 +30,48 @@ public class TransferSagaStepService {
     private final TransferRepository transferRepository;
     private final S2CommandPublisher commands;
     private final ObjectMapper objectMapper;
+    private final S2TransferTransportRepository transports;
+    private final S2HoldOperationStateService restHoldState;
+    private final Transport configuredTransport;
+
     @Autowired
     public TransferSagaStepService(TransferRepository transferRepository,
                                    S2CommandPublisher commands,
                                    ObjectMapper objectMapper,
-                                   @Value("${s2.rest.hold.enabled:false}") boolean restHoldEnabled) {
-        if (restHoldEnabled) {
-            throw new IllegalStateException(
-                    "S2 REST Hold-only mode is disabled: it would split one Saga across REST and Kafka. "
-                    + "Keep s2.rest.hold.enabled=false until KAN-110 provides full-Saga transport selection.");
-        }
+                                   S2TransferTransportRepository transports,
+                                   S2HoldOperationStateService restHoldState,
+                                   @Value("${s2.transport:KAFKA}") String configuredTransport) {
         this.transferRepository = transferRepository;
         this.commands = commands;
         this.objectMapper = objectMapper;
+        this.transports = transports;
+        this.restHoldState = restHoldState;
+        this.configuredTransport = S2TransferTransportRepository.parse(configuredTransport);
     }
 
-    /** Backward-compatible constructor for focused unit tests. */
+    /** Backward-compatible constructor for focused Kafka unit tests. */
     public TransferSagaStepService(TransferRepository transferRepository,
                                    S2CommandPublisher commands,
                                    ObjectMapper objectMapper) {
-        this(transferRepository, commands, objectMapper, false);
+        this.transferRepository = transferRepository;
+        this.commands = commands;
+        this.objectMapper = objectMapper;
+        this.transports = null;
+        this.restHoldState = null;
+        this.configuredTransport = Transport.KAFKA;
+    }
+
+    /** Retains compatibility for older tests; Hold-only activation is not supported. */
+    @Deprecated
+    public TransferSagaStepService(TransferRepository transferRepository,
+                                   S2CommandPublisher commands,
+                                   ObjectMapper objectMapper,
+                                   boolean restHoldEnabled) {
+        this(transferRepository, commands, objectMapper);
+        if (restHoldEnabled) {
+            throw new IllegalStateException(
+                    "Use the full-Saga s2.transport=REST selection; the legacy Hold-only toggle is unsupported.");
+        }
     }
 
     @Transactional
@@ -55,6 +79,24 @@ public class TransferSagaStepService {
         Transfer transfer = transferRepository.findByIdForUpdate(transferId)
                 .orElseThrow(() -> new NoSuchElementException("Transfer not found: " + transferId));
         if (transfer.status() != TransferStatus.RISK_APPROVED) return false;
+
+        Transport selectedTransport = transports == null
+                ? Transport.KAFKA
+                : transports.selectForTransfer(transfer.id(), configuredTransport);
+        if (selectedTransport == Transport.REST) {
+            if (restHoldState == null) {
+                throw new IllegalStateException("REST transport selected without the REST Hold state service");
+            }
+            S2HoldOperationStateService.PreparedHold prepared = restHoldState.prepare(transferId)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Could not atomically prepare the REST Hold for " + transferId));
+            if (prepared.command() == null || prepared.operation() == null) {
+                throw new IllegalStateException("REST Hold preparation did not persist its request identity");
+            }
+            log.info("S2 REST Hold prepared transfer={} correlation_id={}",
+                    transfer.id(), transfer.correlationId());
+            return true;
+        }
 
         UUID commandId = commands.publishHoldFunds(transfer);
         if (!transferRepository.updateStatus(transfer.id(), TransferStatus.HOLDING, transfer.version())) {
