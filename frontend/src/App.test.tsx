@@ -6,7 +6,7 @@ import App from './App'
 const mock = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }))
 vi.mock('./api/client', () => ({ api: { POST: mock.post, GET: mock.get } }))
 
-describe('Create Transfer component — Session 09', () => {
+describe('ایجاد انتقال component — Session 09', () => {
   it('creates a transfer with a form-scoped UUID idempotency key', async () => {
     const user = userEvent.setup()
     const transfer = {
@@ -21,12 +21,12 @@ describe('Create Transfer component — Session 09', () => {
     mock.post.mockResolvedValueOnce({ data: transfer, error: undefined })
     render(<App />)
 
-    await user.type(screen.getByLabelText('S1 customer access token:'), 's1-test-access-token')
-    await user.click(screen.getByRole('button', { name: 'Create Transfer' }))
+    await user.type(screen.getByLabelText('توکن دسترسی مشتری S1'), 's1-test-access-token')
+    await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
 
-    expect(await screen.findByText('Transfer created. Current state: RECEIVED.')).toBeInTheDocument()
+    expect(await screen.findByText('انتقال با موفقیت ثبت شد. وضعیت فعلی: در حال بررسی ریسک.')).toBeInTheDocument()
     expect(screen.getByText('1f28e913-df36-4102-af49-f76d6141b707')).toBeInTheDocument()
-    expect(screen.getByText('RECEIVED')).toBeInTheDocument()
+    expect(screen.getAllByText('در حال بررسی ریسک')[0]).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(mock.post).toHaveBeenCalledTimes(1)
     const [path, options] = mock.post.mock.calls[0]
@@ -65,22 +65,22 @@ describe('Create Transfer component — Session 09', () => {
     }).mockResolvedValueOnce({ data: transfer, error: undefined })
     render(<App />)
 
-    await user.type(screen.getByLabelText('S1 customer access token:'), 's1-test-access-token')
-    await user.click(screen.getByRole('button', { name: 'Create Transfer' }))
+    await user.type(screen.getByLabelText('توکن دسترسی مشتری S1'), 's1-test-access-token')
+    await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
 
-    expect(await screen.findByText(/Outcome unknown/)).toBeInTheDocument()
-    const retry = screen.getByRole('button', { name: 'Retry same request' })
+    expect(await screen.findByText(/نتیجه درخواست مشخص نیست/)).toBeInTheDocument()
+    const retry = screen.getByRole('button', { name: 'تلاش مجدد با همان درخواست' })
     expect(retry).toBeEnabled()
     await user.click(retry)
 
-    await screen.findByText('Transfer created. Current state: PENDING_REVIEW.')
+    await screen.findByText('انتقال با موفقیت ثبت شد. وضعیت فعلی: نیازمند بررسی انسانی.')
     expect(mock.post).toHaveBeenCalledTimes(2)
     const first = mock.post.mock.calls[0][1]
     const second = mock.post.mock.calls[1][1]
     expect(second.params.header['Idempotency-Key']).toBe(first.params.header['Idempotency-Key'])
     expect(second.params.header['X-Correlation-ID']).toBe(first.params.header['X-Correlation-ID'])
     expect(second.body).toEqual(first.body)
-    expect(screen.getByText('PENDING_REVIEW')).toBeInTheDocument()
+    expect(screen.getAllByText('نیازمند بررسی انسانی')[0]).toBeInTheDocument()
   })
 
   it('creates a fresh idempotency key only after starting a new form', async () => {
@@ -97,13 +97,13 @@ describe('Create Transfer component — Session 09', () => {
     mock.post.mockResolvedValue({ data: transfer, error: undefined })
     render(<App />)
 
-    await user.type(screen.getByLabelText('S1 customer access token:'), 's1-test-access-token')
-    await user.click(screen.getByRole('button', { name: 'Create Transfer' }))
-    await screen.findByText('Transfer created. Current state: RECEIVED.')
+    await user.type(screen.getByLabelText('توکن دسترسی مشتری S1'), 's1-test-access-token')
+    await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
+    await screen.findByText('انتقال با موفقیت ثبت شد. وضعیت فعلی: در حال بررسی ریسک.')
     const firstKey = mock.post.mock.calls[0][1].params.header['Idempotency-Key']
 
-    await user.click(screen.getByRole('button', { name: 'Start a new transfer form' }))
-    await user.click(screen.getByRole('button', { name: 'Create Transfer' }))
+    await user.click(screen.getByRole('button', { name: 'شروع انتقال جدید' }))
+    await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
     await waitFor(() => expect(mock.post).toHaveBeenCalledTimes(2))
 
     const nextKey = mock.post.mock.calls[1][1].params.header['Idempotency-Key']
@@ -116,8 +116,8 @@ describe('Create Transfer component — Session 09', () => {
     mock.post.mockReturnValueOnce(new Promise((resolve) => { resolveRequest = resolve }))
     render(<App />)
 
-    await user.type(screen.getByLabelText('S1 customer access token:'), 's1-test-access-token')
-    const submit = screen.getByRole('button', { name: 'Create Transfer' })
+    await user.type(screen.getByLabelText('توکن دسترسی مشتری S1'), 's1-test-access-token')
+    const submit = screen.getByRole('button', { name: 'ایجاد انتقال' })
     await user.click(submit)
     expect(submit).toBeDisabled()
     expect(mock.post).toHaveBeenCalledTimes(1)
@@ -134,7 +134,7 @@ describe('Create Transfer component — Session 09', () => {
       },
       error: undefined,
     })
-    await screen.findByText('Transfer created. Current state: RECEIVED.')
+    await screen.findByText('انتقال با موفقیت ثبت شد. وضعیت فعلی: در حال بررسی ریسک.')
   })
 
   it('shows a definitive validation problem without a success message', async () => {
@@ -153,10 +153,10 @@ describe('Create Transfer component — Session 09', () => {
     })
     render(<App />)
 
-    await user.type(screen.getByLabelText('S1 customer access token:'), 's1-test-access-token')
+    await user.type(screen.getByLabelText('توکن دسترسی مشتری S1'), 's1-test-access-token')
     // Keep the request locally valid so the mocked 400 proves the API's
     // RFC 9457 validation response is surfaced as a definitive error.
-    await user.click(screen.getByRole('button', { name: 'Create Transfer' }))
+    await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('VALIDATION_ERROR')
