@@ -172,7 +172,6 @@ public class S2RestHoldClient {
         return response;
     }
 
-    private static boolean isDefinitiveInsufficientFunds(RestClientResponseException ex) {
     private static void validateCommand(HoldCommand command, UUID correlationId) {
         if (command == null || correlationId == null
                 || command.idempotencyKey() == null || command.idempotencyKey().isBlank()

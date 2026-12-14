@@ -221,8 +221,6 @@ class S2RestHoldClientTest {
     }
 
     @Test
-    void validatesRequiredIdsAmountAndCurrencyBeforeCallingS2() {
-    @Test
     void rejectsHoldResponseForAnotherSourceAccount() {
         UUID otherAccountId = UUID.randomUUID();
         s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))

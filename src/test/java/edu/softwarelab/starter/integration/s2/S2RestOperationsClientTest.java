@@ -227,8 +227,6 @@ class S2RestOperationsClientTest {
     }
 
     @Test
-    void operationInquiryUrlEncodesTheOriginalIdempotencyKey() {
-    @Test
     void rejectsTransferInquirySnapshotForAnotherTransfer() {
         UUID otherTransferId = UUID.randomUUID();
         s2Stub.stubFor(get(urlEqualTo("/api/v1/transfers/" + TRANSFER_ID + "/operations"))
