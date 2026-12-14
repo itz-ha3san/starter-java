@@ -126,7 +126,7 @@ class S1ServiceTokenClientTest {
     @Test
     void disabledServiceRevalidationHasNoCredentialOrNetworkFallback() {
         S1ServiceTokenClient disabled = new S1ServiceTokenClient(
-                RestClient.builder(), s1.baseUrl(), CLIENT_ID, CLIENT_SECRET,
+                RestClient.builder(), "http://account:8081", CLIENT_ID, CLIENT_SECRET,
                 false, 500, 1000, Clock.systemUTC());
 
         assertFalse(disabled.isEnabled());

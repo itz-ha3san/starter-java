@@ -41,7 +41,7 @@ class S1TransferRecheckClientTest {
                 "s3-payment-service", "s3-service-secret-0123456789abcdef",
                 true, 500, 1000, Clock.systemUTC());
         client = new S1TransferRecheckClient(
-                RestClient.builder(), tokenClient, s1.baseUrl(), 500, 1000);
+                RestClient.builder(), tokenClient, s1.baseUrl(), true, 500, 1000);
         stubToken("s1-service-token-1");
     }
 
@@ -135,7 +135,13 @@ class S1TransferRecheckClientTest {
     @Test
     void rejectsNonLocalHttpRecheckEndpointDuringConstruction() {
         assertThrows(IllegalArgumentException.class, () -> new S1TransferRecheckClient(
-                RestClient.builder(), tokenClient, "http://s1.internal:8081", 500, 1000));
+                RestClient.builder(), tokenClient, "http://s1.internal:8081", true, 500, 1000));
+    }
+
+    @Test
+    void acceptsInternalComposeHttpUrlWhenRecheckIsDisabled() {
+        assertDoesNotThrow(() -> new S1TransferRecheckClient(
+                RestClient.builder(), tokenClient, "http://account:8081", false, 500, 1000));
     }
 
     @Test
