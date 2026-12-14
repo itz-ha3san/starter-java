@@ -9,16 +9,16 @@ info:
     customer's access token. S1 answers whether the accounts exist and may be used.
 
     Order of the checks (important):
-    1. Source account does not exist -> \`404 NOT_FOUND\`, nothing else is checked.
-    2. Token is not valid for the source account -> \`401 UNAUTHORIZED\`.
-    3. Destination account does not exist -> \`200\`, \`destination.found = false\`; the source info is still returned.
-    4. Destination exists -> \`200\`, \`destination.found = true\` with the destination status and id.
+    1. Source account does not exist -> `404 NOT_FOUND`, nothing else is checked.
+    2. Token is not valid for the source account -> `401 UNAUTHORIZED`.
+    3. Destination account does not exist -> `200`, `destination.found = false`; the source info is still returned.
+    4. Destination exists -> `200`, `destination.found = true` with the destination status and id.
 
-    \`active\` is \`true\` only when the account status is ACTIVE and its owner is ACTIVE.
-    The source \`limit\` is the transfer limit of the source account (GEN-03 money object, IRR).
+    `active` is `true` only when the account status is ACTIVE and its owner is ACTIVE.
+    The source `limit` is the transfer limit of the source account (GEN-03 money object, IRR).
 
-    Account numbers are Sheba (\`IR\` + 24 digits). The token is the customer access token issued by S1 login (S3 only
-    forwards it; its format is described at \`bearerAuth\` below), and "valid" means: signature, expiry and type are fine,
+    Account numbers are Sheba (`IR` + 24 digits). The token is the customer access token issued by S1 login (S3 only
+    forwards it; its format is described at `bearerAuth` below), and "valid" means: signature, expiry and type are fine,
     it was not revoked, AND its user owns the source account.
 servers:
   - url: http://localhost:8081
@@ -48,7 +48,7 @@ paths:
               destination_sheba: IR330990000000000000000002
       responses:
         '200':
-          description: Source exists and the token is valid. The destination may or may not exist (see \`destination.found\`).
+          description: Source exists and the token is valid. The destination may or may not exist (see `destination.found`).
           headers:
             X-Correlation-ID:
               $ref: '#/components/headers/CorrelationId'
@@ -98,26 +98,26 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: |
-        The access token that \`POST /api/v1/auth/login\` (or \`POST /api/v1/auth/refresh\`) returns, sent as
-        \`Authorization: Bearer <token>\`.
+        The access token that `POST /api/v1/auth/login` (or `POST /api/v1/auth/refresh`) returns, sent as
+        `Authorization: Bearer <token>`.
 
         **Only S1 reads this token.** Other services (for example S3) pass it on unchanged; they never verify, decode
-        or store it. S1 checks it and answers \`401 UNAUTHORIZED\` when it is not good.
+        or store it. S1 checks it and answers `401 UNAUTHORIZED` when it is not good.
 
         Format (so that nobody has to guess):
-        - Signed JWT, algorithm \`HS256\`, with a secret that only S1 knows (\`JWT_SECRET\`). There is no JWKS endpoint, no
+        - Signed JWT, algorithm `HS256`, with a secret that only S1 knows (`JWT_SECRET`). There is no JWKS endpoint, no
           public key and no key id: a token can be checked only by S1.
-        - Claims: \`sub\` = the id of the user (a UUID v7 as a string, the same value as \`User.id\`), \`type\` = \`access\`
-          (\`refresh\` for a refresh token, which is refused where an access token is needed), \`ver\` = the token version
-          of the user, \`iat\` and \`exp\` = seconds since 1970 (UTC). There is no \`iss\`, no \`aud\`, and no role or scope:
+        - Claims: `sub` = the id of the user (a UUID v7 as a string, the same value as `User.id`), `type` = `access`
+          (`refresh` for a refresh token, which is refused where an access token is needed), `ver` = the token version
+          of the user, `iat` and `exp` = seconds since 1970 (UTC). There is no `iss`, no `aud`, and no role or scope:
           the role of the user is read from the database at every request.
-        - Lifetime: access token 15 minutes, refresh token 7 days (\`ACCESS_TOKEN_MINUTES\`, \`REFRESH_TOKEN_DAYS\`).
-          The client refreshes with \`POST /auth/refresh\`; a service never does.
-        - Revocation: blocking or deactivating a user makes all his tokens invalid at once (\`ver\` grows). The next call
-          with such a token gets \`401\`.
-        - Key rotation: there is none. To change the secret, S1 is restarted with a new \`JWT_SECRET\`; all tokens become
+        - Lifetime: access token 15 minutes, refresh token 7 days (`ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS`).
+          The client refreshes with `POST /auth/refresh`; a service never does.
+        - Revocation: blocking or deactivating a user makes all his tokens invalid at once (`ver` grows). The next call
+          with such a token gets `401`.
+        - Key rotation: there is none. To change the secret, S1 is restarted with a new `JWT_SECRET`; all tokens become
           invalid and the users log in again.
-        - Clock: only S1 checks \`exp\`, with its own clock, so the clocks of other services do not matter.
+        - Clock: only S1 checks `exp`, with its own clock, so the clocks of other services do not matter.
 
         It is read only after the source account was found (see the order of the checks).
   parameters:
@@ -146,7 +146,7 @@ components:
     Sheba:
       type: string
       pattern: '^IR[0-9]{24}$'
-      description: IBAN in the Iranian format. Digits 5 to 7 are the bank code; LabBank is \`099\`.
+      description: IBAN in the Iranian format. Digits 5 to 7 are the bank code; LabBank is `099`.
       examples:
         - IR120990000000000000000001
     Money:
@@ -183,10 +183,10 @@ components:
         account_id:
           type: [string, 'null']
           format: uuid
-          description: null when \`found\` is false.
+          description: null when `found` is false.
         active:
           type: [boolean, 'null']
-          description: true if the account may receive money; null when \`found\` is false.
+          description: true if the account may receive money; null when `found` is false.
     TransferCheckResult:
       type: object
       required: [source, destination]
