@@ -46,6 +46,7 @@ import java.util.concurrent.TimeUnit;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.junit.jupiter.api.Assertions.*;
+import org.junit.jupiter.api.RepeatedTest;
 
 /**
  * PostgreSQL integration tests backed by the shared GHCR-based Testcontainers
@@ -174,53 +175,48 @@ class TransferPostgresIntegrationTest extends TestcontainersSupport {
         assertEquals(1, count("idempotency_responses"));
     }
 
-    @Test
-    void concurrentRequestsWithSameIdempotencyKeyCommitOnlyOneTransferAndOneOutboxCommand()
-            throws Exception {
+    @RepeatedTest(20)
+    void tenConcurrentRequestsWithSameIdempotencyKeyCommitOnlyOneTransferAndOneOutboxCommand() throws Exception {
         TransferService service = context.getBean("normalService", TransferService.class);
-        ExecutorService workers = Executors.newFixedThreadPool(2);
-        CountDownLatch ready = new CountDownLatch(2);
+        int requestCount = 10;
+        String idempotencyKey = "pg-idem-concurrent-10";
+        ExecutorService workers = Executors.newFixedThreadPool(requestCount);
+        CountDownLatch ready = new CountDownLatch(requestCount);
         CountDownLatch start = new CountDownLatch(1);
-        String idempotencyKey = "pg-idem-concurrent-1";
+        List<Future<Transfer>> futures = new java.util.ArrayList<>();
 
         try {
-            Future<Transfer> first = workers.submit(() -> {
-                ready.countDown();
-                if (!start.await(5, TimeUnit.SECONDS)) {
-                    throw new IllegalStateException("Timed out waiting for concurrent start barrier");
-                }
-                return service.createTransfer(request(), idempotencyKey, UUID.randomUUID());
-            });
-            Future<Transfer> second = workers.submit(() -> {
-                ready.countDown();
-                if (!start.await(5, TimeUnit.SECONDS)) {
-                    throw new IllegalStateException("Timed out waiting for concurrent start barrier");
-                }
-                return service.createTransfer(request(), idempotencyKey, UUID.randomUUID());
-            });
+            for (int i = 0; i < requestCount; i++) {
+                futures.add(workers.submit(() -> {
+                    ready.countDown();
+                    if (!start.await(10, TimeUnit.SECONDS))
+                        throw new IllegalStateException("Timed out waiting for concurrent start barrier");
+                    return service.createTransfer(request(), idempotencyKey, UUID.randomUUID());
+                }));
+            }
 
-            assertTrue(ready.await(5, TimeUnit.SECONDS), "both requests must be ready before release");
+            assertTrue(ready.await(10, TimeUnit.SECONDS), "all ten requests must be ready before release");
             start.countDown();
 
-            Transfer firstResult = first.get(10, TimeUnit.SECONDS);
-            Transfer secondResult = second.get(10, TimeUnit.SECONDS);
+            List<Transfer> results = new java.util.ArrayList<>();
+            for (Future<Transfer> future : futures)
+                results.add(future.get(20, TimeUnit.SECONDS));
 
-            assertEquals(firstResult.id(), secondResult.id(),
-                    "both callers must observe the canonical transfer id");
-            assertEquals(firstResult.requestHash(), secondResult.requestHash());
-            assertEquals(1, count("transfers"),
-                    "the unique idempotency key must allow only one transfer row");
-            assertEquals(2, count("transfer_events"),
-                    "only one CREATED and one RISK_ASSESSMENT_REQUESTED event may be committed");
-            assertEquals(1, count("outbox_messages"),
-                    "only one S4 assessment command may be enqueued");
-            assertEquals(1, count("idempotency_responses"),
-                    "only one immutable response snapshot may be stored");
+            Transfer canonical = results.get(0);
+            for (Transfer result : results) {
+                assertEquals(canonical.id(), result.id(), "all callers must receive the canonical transfer id");
+                assertEquals(canonical.requestHash(), result.requestHash(),
+                        "all callers must observe the same request fingerprint");
+            }
+
+            assertEquals(1, count("transfers"), "only one transfer row may be committed");
+            assertEquals(2, count("transfer_events"), "only CREATED and RISK_ASSESSMENT_REQUESTED may be recorded");
+            assertEquals(1, count("outbox_messages"), "only one risk-assessment command may be enqueued");
+            assertEquals(1, count("idempotency_responses"), "only one response snapshot may be stored");
         } finally {
             start.countDown();
             workers.shutdownNow();
-            assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS),
-                    "concurrent request workers must terminate");
+            assertTrue(workers.awaitTermination(10, TimeUnit.SECONDS), "all concurrent request workers must terminate");
         }
     }
 

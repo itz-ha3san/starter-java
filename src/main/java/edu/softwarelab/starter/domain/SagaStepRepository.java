@@ -31,7 +31,7 @@ public class SagaStepRepository {
         jdbc.update("""
                 INSERT INTO saga_steps (id, transfer_id, step, operation_id, status)
                 VALUES (?, ?, ?, ?, 'PENDING')
-                ON CONFLICT (transfer_id, step) DO NOTHING
+                ON CONFLICT DO NOTHING
                 """, id, transferId, step, operationId);
         return find(transferId, step).orElseThrow(
                 () -> new IllegalStateException("Saga step insert completed but row was not found"));

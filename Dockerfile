@@ -1,4 +1,4 @@
-FROM maven:3.9-eclipse-temurin-17 AS build
+FROM public.ecr.aws/docker/library/maven:3.9-eclipse-temurin-17 AS build
 WORKDIR /src
 
 # Use Aliyun mirror for Maven Central.
@@ -20,7 +20,7 @@ FROM apache/kafka:4.4.0 AS kafka
 # JVM image, as recommended by the Apache Kafka project.
 ENV KAFKA_OPTS="-XX:-UseBASE64Intrinsics"
 
-FROM eclipse-temurin:17-jre AS runtime
+FROM public.ecr.aws/docker/library/eclipse-temurin:17-jre AS runtime
 WORKDIR /app
 # نام jar با finalName در pom.xml هماهنگ است (s3-payment-service)
 COPY --from=build /src/target/s3-payment-service.jar ./app.jar

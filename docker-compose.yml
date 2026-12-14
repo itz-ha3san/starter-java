@@ -95,7 +95,7 @@ services:
         condition: service_healthy
       kafka-init:
         condition: service_completed_successfully
-    environment:
+    environment: &app-environment
       DB_HOST: db
       # DB_PORT in .env is the host-published port; container-to-container stays on 5432.
       DB_PORT: 5432
@@ -116,6 +116,7 @@ services:
       S1_RECHECK_CLIENT_SECRET: ${S1_RECHECK_CLIENT_SECRET:-}
       S1_RECHECK_CONNECT_TIMEOUT_MS: ${S1_RECHECK_CONNECT_TIMEOUT_MS:-500}
       S1_RECHECK_READ_TIMEOUT_MS: ${S1_RECHECK_READ_TIMEOUT_MS:-2000}
+      NEIGHBOR_BASE_URL: ${NEIGHBOR_BASE_URL:-http://host.docker.internal:18081}
       S4_RSK_BASE_URL: ${S4_RSK_BASE_URL:-http://host.docker.internal:8084}
       S4_RSK_USERNAME: ${S4_RSK_USERNAME:-}
       S4_RSK_PASSWORD: ${S4_RSK_PASSWORD:-}
@@ -152,6 +153,23 @@ services:
       - "host.docker.internal:host-gateway"
     ports:
       - "${APP_PORT:-8083}:8083"
+
+  app-2:
+    build: .
+    container_name: s3-app-2
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    environment: *app-environment
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${APP_2_PORT:-8085}:8083"
 
   swagger:
     image: swaggerapi/swagger-ui
