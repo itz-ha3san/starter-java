@@ -60,8 +60,9 @@ class S2RestOperationsClientTest {
         s2Stub.verify(postRequestedFor(urlEqualTo(S2RestOperationsClient.HOLDS_PATH + "/" + HOLD_ID + "/release"))
                 .withHeader("Authorization", equalTo("Bearer test-token"))
                 .withHeader("Idempotency-Key", equalTo(TRANSFER_ID + ":release"))
-                .withHeader("X-Correlation-ID", equalTo(CORRELATION_ID.toString()))
-                .withRequestBody(equalTo("")));
+                .withHeader("X-Correlation-ID", equalTo(CORRELATION_ID.toString())));
+        assertEquals(0, s2Stub.getAllServeEvents().get(0).getRequest().getBody().length,
+                "bodyless Release must not send a JSON literal or synthetic payload");
     }
 
     @Test

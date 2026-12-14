@@ -243,8 +243,8 @@ public class S2RestOperationsClient {
         if (transferId == null || correlationId == null) {
             throw new IllegalArgumentException("S2 transfer inquiry requires transfer and correlation IDs");
         }
-        JsonNode response = executeGet("S2 GET transfer inquiry",
-                TRANSFERS_INQUIRY_PATH.replace("{transferId}", transferId.toString()), correlationId, JsonNode.class);
+        JsonNode response = executeJsonGet("S2 GET transfer inquiry",
+                TRANSFERS_INQUIRY_PATH.replace("{transferId}", transferId.toString()), correlationId);
         if (response == null || !response.isObject() || response.isEmpty()) {
             throw new S2RestOutcomeUnknownException("S2 transfer inquiry returned an empty snapshot");
         }
@@ -284,9 +284,9 @@ public class S2RestOperationsClient {
     }
 
     private JsonNode executeOperationInquiry(Operation operation, String idempotencyKey, UUID correlationId) {
-        requireServiceToken();
+        String body;
         try {
-            return OutboundHttpRetry.execute("S2 GET operation inquiry", correlationId.toString(), maxAttempts,
+            body = executeGetBody("S2 GET operation inquiry", correlationId,
                     () -> restClient.get().uri(uriBuilder -> uriBuilder.path(OPERATIONS_INQUIRY_PATH)
                                     .queryParam("operation", operation.name())
                                     .queryParam("idempotency_key", "{key}")
@@ -294,18 +294,12 @@ public class S2RestOperationsClient {
                             .accept(MediaType.APPLICATION_JSON)
                             .header("Authorization", "Bearer " + serviceToken)
                             .header("X-Correlation-ID", correlationId.toString())
-                            .retrieve().body(JsonNode.class));
-        } catch (RestClientResponseException ex) {
-            int status = ex.getStatusCode().value();
-            if (status == 401 || status == 403) throw new S2RestAuthenticationException(status, ex);
-            if (status == 404) throw new S2ResourceNotFoundException(
+                            .retrieve().body(String.class));
+        } catch (S2ResourceNotFoundException ex) {
+            throw new S2ResourceNotFoundException(
                     "S2 operation inquiry returned HTTP 404", ex);
-            throw new S2RestOutcomeUnknownException(
-                    "S2 operation inquiry could not be confirmed (HTTP " + status + ")", ex);
-        } catch (RestClientException ex) {
-            throw new S2RestOutcomeUnknownException(
-                    "S2 operation inquiry outcome is unknown after HTTP transport failure", ex);
         }
+        return parseJsonBody("S2 GET operation inquiry", body);
     }
 
     private <T> T executePost(String operation, String destination, String path,
@@ -351,6 +345,52 @@ public class S2RestOperationsClient {
             throw new S2RestOutcomeUnknownException(destination + " could not be confirmed (HTTP " + status + ")", ex);
         } catch (RestClientException ex) {
             throw new S2RestOutcomeUnknownException(destination + " outcome is unknown after HTTP transport failure", ex);
+        }
+    }
+
+    /**
+     * Reads an untyped provider JSON document as text and parses it with the
+     * application's Jackson 2 wire mapper. Spring Boot 4's RestClient may use
+     * Jackson 3 converters, whose JsonNode type is not compatible with the
+     * Jackson 2 JsonNode used by this adapter and its domain-level receipt.
+     */
+    private JsonNode executeJsonGet(String destination, String path, UUID correlationId) {
+        String body = executeGetBody(destination, correlationId,
+                () -> restClient.get().uri(path)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer " + serviceToken)
+                        .header("X-Correlation-ID", correlationId.toString())
+                        .retrieve().body(String.class));
+        return parseJsonBody(destination, body);
+    }
+
+    private String executeGetBody(String destination, UUID correlationId,
+                                  java.util.function.Supplier<String> request) {
+        requireServiceToken();
+        try {
+            return OutboundHttpRetry.execute(destination, correlationId.toString(), maxAttempts, request);
+        } catch (RestClientResponseException ex) {
+            int status = ex.getStatusCode().value();
+            if (status == 401 || status == 403) throw new S2RestAuthenticationException(status, ex);
+            if (status == 404) throw new S2ResourceNotFoundException(destination + " returned HTTP 404", ex);
+            throw new S2RestOutcomeUnknownException(destination + " could not be confirmed (HTTP " + status + ")", ex);
+        } catch (RestClientException ex) {
+            throw new S2RestOutcomeUnknownException(destination + " outcome is unknown after HTTP transport failure", ex);
+        }
+    }
+
+    private static JsonNode parseJsonBody(String destination, String body) {
+        if (body == null || body.isBlank()) {
+            throw new S2RestOutcomeUnknownException(destination + " returned an empty JSON response");
+        }
+        try {
+            JsonNode parsed = WIRE_MAPPER.readTree(body);
+            if (parsed == null) {
+                throw new S2RestOutcomeUnknownException(destination + " returned an empty JSON response");
+            }
+            return parsed;
+        } catch (JsonProcessingException ex) {
+            throw new S2RestOutcomeUnknownException(destination + " returned malformed JSON", ex);
         }
     }
 

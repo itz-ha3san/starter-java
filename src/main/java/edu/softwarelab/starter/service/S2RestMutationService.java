@@ -201,7 +201,11 @@ public class S2RestMutationService {
 
     private RestOperation markUnknownSafely(RestOperation persisted, String reason, Throwable original) {
         try {
-            return operations.markUnknown(persisted.transferId(), persisted.operation(), reason);
+            RestOperation updated = operations.markUnknown(
+                    persisted.transferId(), persisted.operation(), reason);
+            // Repository implementations must return the persisted row; retaining the
+            // original snapshot is a defensive fallback for adapters/mocks that return null.
+            return updated == null ? persisted : updated;
         } catch (RuntimeException persistenceFailure) {
             original.addSuppressed(persistenceFailure);
             // The row remains PENDING/UNKNOWN and can be recovered by replaying the

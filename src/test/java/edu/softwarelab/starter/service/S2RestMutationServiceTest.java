@@ -220,15 +220,19 @@ class S2RestMutationServiceTest {
                 command.idempotencyKey(), CORRELATION_ID))
                 .thenReturn(new S2RestOperationsClient.OperationReceipt(200,
                         mapper.readTree(body), mapper.createObjectNode()));
-        when(operations.markApplied(TRANSFER_ID, "RELEASE", HOLD_ID, body))
-                .thenReturn(operation("APPLIED", body));
+        when(operations.markApplied(eq(TRANSFER_ID), eq("RELEASE"), eq(HOLD_ID), anyString()))
+                .thenAnswer(invocation -> operation("APPLIED", invocation.getArgument(3)));
+        when(operations.markUnknown(TRANSFER_ID, "RELEASE", "INQUIRY_RECEIPT_INVALID"))
+                .thenReturn(unknown);
 
         RestOperation recovered = service.recoverOperation(TRANSFER_ID, "RELEASE");
 
         assertEquals("APPLIED", recovered.status());
         verify(client).inquireOperation(S2RestOperationsClient.Operation.RELEASE,
                 command.idempotencyKey(), CORRELATION_ID);
-        verify(operations).markApplied(TRANSFER_ID, "RELEASE", HOLD_ID, body);
+        verify(operations).markApplied(eq(TRANSFER_ID), eq("RELEASE"), eq(HOLD_ID),
+                argThat(saved -> mapper.readTree(saved).equals(mapper.readTree(body))));
+        verify(operations, never()).markUnknown(any(), anyString(), anyString());
         verify(operations, never()).markRejected(any(), anyString(), anyString());
     }
 
