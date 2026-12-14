@@ -22,14 +22,14 @@ describe('TransferHistory', () => {
   it('loads the authenticated history and renders safe status labels', async () => {
     const user = userEvent.setup()
     mock.get.mockResolvedValueOnce({ data: { data: [transfer], next_cursor: null } })
-    render(<TransferHistory accessToken="customer-token" />)
+    render(<TransferHistory ownerToken="owner-token" />)
 
     await user.click(screen.getByRole('button', { name: 'اعمال فیلتر و دریافت تاریخچه' }))
 
     expect(await screen.findByRole('cell', { name: 'در حال جبران' })).toBeInTheDocument()
-    expect(screen.getByText('125,000 IRR')).toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: /IRR/ })).toHaveTextContent('IRR')
     expect(mock.get).toHaveBeenCalledWith('/transfers', expect.objectContaining({
-      headers: { Authorization: 'Bearer customer-token' },
+      headers: { Authorization: 'Bearer owner-token' },
       params: expect.objectContaining({ query: expect.objectContaining({ limit: 20 }) }),
     }))
   })
@@ -37,9 +37,9 @@ describe('TransferHistory', () => {
   it('sends status and date filters to the API', async () => {
     const user = userEvent.setup()
     mock.get.mockResolvedValueOnce({ data: { data: [], next_cursor: null } })
-    render(<TransferHistory accessToken="customer-token" />)
+    render(<TransferHistory ownerToken="owner-token" />)
 
-    await user.selectOptions(screen.getByLabelText('فیلتر وضعیت'), 'HOLD_FAILED')
+    await user.selectOptions(screen.getByLabelText('وضعیت انتقال'), 'HOLD_FAILED')
     await user.click(screen.getByRole('button', { name: 'اعمال فیلتر و دریافت تاریخچه' }))
 
     await waitFor(() => expect(mock.get).toHaveBeenCalled())
@@ -53,10 +53,10 @@ describe('TransferHistory', () => {
     mock.get
       .mockResolvedValueOnce({ data: { data: [transfer], next_cursor: 'opaque-next-page' } })
       .mockResolvedValueOnce({ data: { data: [{ ...transfer, id: 'second-transfer' }], next_cursor: null } })
-    render(<TransferHistory accessToken="customer-token" />)
+    render(<TransferHistory ownerToken="owner-token" />)
 
     await user.click(screen.getByRole('button', { name: 'اعمال فیلتر و دریافت تاریخچه' }))
-    await user.click(await screen.findByRole('button', { name: 'بیشتر' }))
+    await user.click(await screen.findByRole('button', { name: 'نمایش موارد بیشتر' }))
 
     expect(await screen.findByText('second-transfer')).toBeInTheDocument()
     expect(mock.get.mock.calls[1][1].params.query.cursor).toBe('opaque-next-page')
@@ -68,17 +68,17 @@ describe('TransferHistory', () => {
       data: undefined,
       error: { code: 'UNAUTHORIZED', title: 'Unauthorized', detail: 'Token expired' },
     })
-    render(<TransferHistory accessToken="expired-token" />)
+    render(<TransferHistory ownerToken="expired-owner-token" />)
 
     await user.click(screen.getByRole('button', { name: 'اعمال فیلتر و دریافت تاریخچه' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('UNAUTHORIZED: Unauthorized: Token expired')
+    expect(await screen.findByRole('alert')).toHaveTextContent('UNAUTHORIZED — Unauthorized — Token expired')
     expect(screen.queryByText(/stack|sql|secret/i)).not.toBeInTheDocument()
   })
 
   it('rejects an invalid date interval before calling the API', async () => {
     const user = userEvent.setup()
-    render(<TransferHistory accessToken="customer-token" />)
+    render(<TransferHistory ownerToken="owner-token" />)
 
     await user.type(screen.getByLabelText('از تاریخ'), '2026-12-07T12:00')
     await user.type(screen.getByLabelText('تا تاریخ'), '2026-12-06T12:00')

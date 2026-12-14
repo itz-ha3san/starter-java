@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api } from './api/client'
 import TransferHistory from './components/TransferHistory'
+import './App.css'
 
 type Transfer = {
   id: string
@@ -23,27 +24,42 @@ type TransferSubmission = {
 }
 
 const UNKNOWN_OUTCOME_MESSAGE =
-  'Outcome unknown: S3 did not confirm the result before the deadline. Retry the same request to safely retrieve its original response; do not create a new transfer.'
+    'نتیجه درخواست مشخص نیست. برای جلوگیری از ایجاد انتقال تکراری، همان درخواست را دوباره ارسال کنید.'
 
 const STATUS_LABELS: Record<string, string> = {
-  PENDING: 'RECEIVED',
-  RISK_CHECKING: 'RECEIVED',
-  RISK_APPROVED: 'RECEIVED',
-  HOLDING: 'RECEIVED',
-  RISK_MANUAL_REVIEW: 'PENDING_REVIEW',
-  FUNDS_RESERVED: 'FUNDS_RESERVED',
-  CLEARING: 'CLEARING',
-  EXECUTING: 'CLEARING',
-  SETTLED: 'COMPLETED',
-  RISK_REJECTED: 'REJECTED',
-  HOLD_FAILED: 'FAILED',
-  FAILED: 'FAILED',
-  REVERSED: 'REVERSED',
-  COMPENSATING: 'COMPENSATING',
+  PENDING: 'دریافت‌شده',
+  RISK_CHECKING: 'در حال بررسی ریسک',
+  RISK_APPROVED: 'تأیید ریسک',
+  HOLDING: 'در حال رزرو وجه',
+  RISK_MANUAL_REVIEW: 'نیازمند بررسی انسانی',
+  FUNDS_RESERVED: 'وجه رزرو شده',
+  CLEARING: 'در حال تسویه',
+  EXECUTING: 'در حال اجرا',
+  SETTLED: 'موفق',
+  RISK_REJECTED: 'ردشده',
+  HOLD_FAILED: 'رزرو ناموفق',
+  FAILED: 'ناموفق',
+  REVERSED: 'برگشت‌خورده',
+  COMPENSATING: 'در حال جبران',
 }
 
 function displayStatus(status: string) {
   return STATUS_LABELS[status] ?? status
+}
+
+function problemMessage(error: unknown) {
+  const problem = error as {
+    status?: number
+    code?: string
+    title?: string
+    detail?: string
+  }
+
+  return [
+    problem.code,
+    problem.title,
+    problem.detail,
+  ].filter(Boolean).join(' — ') || 'درخواست ناموفق بود.'
 }
 
 export default function App() {
@@ -54,16 +70,17 @@ export default function App() {
   const [completed, setCompleted] = useState(false)
 
   const [customerToken, setCustomerToken] = useState('')
+  const [ownerToken, setOwnerToken] = useState('')
+
   const [sourceAccount, setSourceAccount] = useState('001200456789')
   const [sourceSheba, setSourceSheba] = useState('IR120990000000000000000001')
   const [destAccount, setDestAccount] = useState('001200987654')
   const [destinationSheba, setDestinationSheba] = useState('IR330990000000000000000002')
   const [destIban, setDestIban] = useState('')
   const [amount, setAmount] = useState('2500000')
+  const [description, setDescription] = useState('')
   const [isExternal, setIsExternal] = useState(false)
 
-  // A key belongs to a form, not to an individual click. Keep the whole
-  // request snapshot while the outcome is ambiguous so retry cannot mutate it.
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID())
   const [correlationId, setCorrelationId] = useState(() => crypto.randomUUID())
   const [submission, setSubmission] = useState<TransferSubmission | null>(null)
@@ -73,24 +90,39 @@ export default function App() {
 
   function buildTransferBody(): Record<string, unknown> {
     const parsedAmount = Number(amount)
+
     if (!Number.isSafeInteger(parsedAmount) || parsedAmount <= 0) {
-      throw new Error('Amount must be a positive safe integer in IRR.')
+      throw new Error('مبلغ باید عدد صحیح مثبت و برحسب ریال باشد.')
     }
+
     if (!customerToken.trim()) {
-      throw new Error('An active S1 customer access token is required.')
+      throw new Error('توکن معتبر مشتری S1 الزامی است.')
     }
+
     if (!/^[0-9]{10,12}$/.test(sourceAccount)) {
-      throw new Error('Source account number must contain 10 to 12 digits.')
+      throw new Error('شماره حساب مبدأ باید ۱۰ تا ۱۲ رقم باشد.')
     }
+
     if (!/^IR[0-9]{24}$/.test(sourceSheba)) {
-      throw new Error('Source Sheba must be IR followed by 24 digits.')
+      throw new Error('شبای مبدأ باید با IR شروع شود و ۲۴ رقم داشته باشد.')
     }
+
     if (isExternal && !/^IR[0-9]{24}$/.test(destIban)) {
-      throw new Error('Destination IBAN must be IR followed by 24 digits.')
+      throw new Error('شبای مقصد باید با IR شروع شود و ۲۴ رقم داشته باشد.')
     }
-    if (!isExternal && (!/^[0-9]{10,12}$/.test(destAccount)
-      || !/^IR[0-9]{24}$/.test(destinationSheba))) {
-      throw new Error('Internal destination account number and Sheba are required.')
+
+    if (!isExternal) {
+      if (!/^[0-9]{10,12}$/.test(destAccount)) {
+        throw new Error('شماره حساب مقصد باید ۱۰ تا ۱۲ رقم باشد.')
+      }
+
+      if (!/^IR[0-9]{24}$/.test(destinationSheba)) {
+        throw new Error('شبای مقصد باید با IR شروع شود و ۲۴ رقم داشته باشد.')
+      }
+
+      if (sourceAccount === destAccount) {
+        throw new Error('حساب مبدأ و مقصد نمی‌توانند یکسان باشند.')
+      }
     }
 
     const body: Record<string, unknown> = {
@@ -100,22 +132,29 @@ export default function App() {
       currency: 'IRR',
     }
 
+    if (description.trim()) {
+      body.description = description.trim()
+    }
+
     if (isExternal) {
-      body.dest_iban = destIban
+      body.dest_iban = destIban.toUpperCase()
     } else {
       body.dest_account_number = destAccount
-      body.destination_sheba = destinationSheba
+      body.destination_sheba = destinationSheba.toUpperCase()
     }
+
     return body
   }
 
   async function createTransfer() {
     if (loading || completed) return
+
     setLoading(true)
     setError('')
     setMessage('')
 
     let currentSubmission: TransferSubmission
+
     try {
       currentSubmission = submission ?? {
         idempotencyKey,
@@ -123,13 +162,28 @@ export default function App() {
         body: buildTransferBody(),
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Invalid transfer request')
+      setError(e instanceof Error ? e.message : 'اطلاعات انتقال معتبر نیست.')
       setLoading(false)
       return
     }
 
     try {
-      if (!submission) setSubmission(currentSubmission)
+      if (!submission) {
+        setSubmission(currentSubmission)
+      }
+
+      const headers: Record<string, string> = {
+        'Idempotency-Key': currentSubmission.idempotencyKey,
+        'X-Correlation-ID': currentSubmission.correlationId,
+      }
+
+      if (ownerToken.trim()) {
+        headers.Authorization = `Bearer ${ownerToken.trim()}`
+        headers['X-S1-Customer-Token'] = customerToken.trim()
+      } else {
+        // Local development mode: legacy Customer Bearer token.
+        headers.Authorization = `Bearer ${customerToken.trim()}`
+      }
 
       const { data, error: apiError } = await api.POST('/transfers', {
         params: {
@@ -139,27 +193,25 @@ export default function App() {
           },
         },
         headers: {
-          Authorization: `Bearer ${customerToken.trim()}`,
+          Authorization: headers.Authorization,
+          ...(headers['X-S1-Customer-Token']
+              ? { 'X-S1-Customer-Token': headers['X-S1-Customer-Token'] }
+              : {}),
         },
         body: currentSubmission.body as never,
       })
 
       if (apiError) {
-        const problem = apiError as {
-          status?: number
-          code?: string
-          title?: string
-          detail?: string
-        }
+        const problem = apiError as { status?: number }
+
         if (problem.status === 503 || problem.status === 504) {
           setUnknownOutcome(true)
           setMessage(UNKNOWN_OUTCOME_MESSAGE)
           return
         }
+
         setUnknownOutcome(false)
-        setError(`${problem.code ?? 'ERROR'}: ${problem.title ?? ''} — ${problem.detail ?? ''}`)
-        // A definitive 4xx is not an ambiguous transfer. A corrected/new
-        // form receives a fresh identity instead of reusing this snapshot.
+        setError(problemMessage(apiError))
         setSubmission(null)
         setIdempotencyKey(crypto.randomUUID())
         setCorrelationId(crypto.randomUUID())
@@ -169,11 +221,9 @@ export default function App() {
         setQueryId(created.id)
         setUnknownOutcome(false)
         setCompleted(true)
-        setMessage(`Transfer created. Current state: ${displayStatus(created.status)}.`)
+        setMessage(`انتقال با موفقیت ثبت شد. وضعیت فعلی: ${displayStatus(created.status)}.`)
       }
     } catch {
-      // A network failure has the same ambiguity as HTTP 504: the server may
-      // have committed before the response was lost. Keep the original key/body.
       setUnknownOutcome(true)
       setMessage(UNKNOWN_OUTCOME_MESSAGE)
       setError('')
@@ -197,41 +247,34 @@ export default function App() {
 
   async function getTransfer() {
     if (!queryId.trim()) {
-      setError('Enter a transfer ID.')
+      setError('شناسه انتقال را وارد کنید.')
       return
     }
+
     setLoading(true)
     setError('')
     setMessage('')
 
     try {
       const { data, error: apiError } = await api.GET('/transfers/{id}', {
-        params: { path: { id: queryId.trim() } },
+        params: {
+          path: { id: queryId.trim() },
+        },
+        ...(ownerToken.trim()
+            ? { headers: { Authorization: `Bearer ${ownerToken.trim()}` } }
+            : {}),
       })
 
       if (apiError) {
-        const problem = apiError as {
-          status?: number
-          code?: string
-          title?: string
-          detail?: string
-        }
-        if (problem.status === 503 || problem.status === 504) {
-          setUnknownOutcome(true)
-          setMessage(UNKNOWN_OUTCOME_MESSAGE)
-        } else {
-          setError(`${problem.code ?? 'ERROR'}: ${problem.title ?? ''} — ${problem.detail ?? ''}`)
-        }
+        setError(problemMessage(apiError))
       } else if (data) {
         const current = data as unknown as Transfer
         setTransfer(current)
         setUnknownOutcome(false)
-        setMessage(`Latest transfer state: ${displayStatus(current.status)}.`)
+        setMessage(`آخرین وضعیت انتقال: ${displayStatus(current.status)}.`)
       }
     } catch {
-      setUnknownOutcome(true)
-      setMessage(UNKNOWN_OUTCOME_MESSAGE)
-      setError('')
+      setError('ارتباط با سرویس برقرار نشد. دوباره تلاش کنید.')
     } finally {
       setLoading(false)
     }
@@ -240,178 +283,270 @@ export default function App() {
   const formLocked = unknownOutcome || completed
 
   return (
-    <main
-      style={{
-        maxWidth: 720,
-        margin: '64px auto',
-        padding: 24,
-        fontFamily: 'system-ui, Arial, sans-serif',
-        color: '#17212b',
-      }}
-    >
-      <h1>S3 — Payment Orchestration</h1>
-      <p>Frontend connected to <code>openapi/Payment.yaml</code> via openapi-fetch.</p>
+      <main className="app-shell">
+        <header className="app-header">
+          <div className="brand-mark">S3</div>
+          <div>
+            <p className="eyebrow">LABBANK · PAYMENT SERVICE</p>
+            <h1>سامانه مدیریت انتقال وجه</h1>
+            <p className="header-description">
+              ایجاد، پیگیری و مشاهده تاریخچه انتقال‌های بانکی
+            </p>
+          </div>
+        </header>
 
-      <TransferHistory accessToken={customerToken} />
+        <section className="auth-card">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">AUTHENTICATION</p>
+              <h2>اطلاعات احراز هویت</h2>
+            </div>
+            <span className={ownerToken.trim() ? 'auth-badge ready' : 'auth-badge local'}>
+            {ownerToken.trim() ? 'Owner JWT وارد شده' : 'حالت توسعه محلی'}
+          </span>
+          </div>
 
-      <hr style={{ margin: '24px 0' }} />
-
-      <h2>Create Transfer</h2>
-      <div style={{ display: 'grid', gap: 8, marginBottom: 16 }}>
-        <label>
-          S1 customer access token:
-          <input
-            type="password"
-            autoComplete="off"
-            value={customerToken}
-            disabled={formLocked || loading}
-            onChange={(e) => setCustomerToken(e.target.value)}
-            placeholder="Paste an active S1 access token"
-            style={{ width: '100%', padding: 6 }}
-          />
-        </label>
-        <label>
-          Source account number:
-          <input
-            value={sourceAccount}
-            disabled={formLocked || loading}
-            onChange={(e) => setSourceAccount(e.target.value)}
-            style={{ width: '100%', padding: 6 }}
-          />
-        </label>
-        <label>
-          Source Sheba:
-          <input
-            value={sourceSheba}
-            disabled={formLocked || loading}
-            onChange={(e) => setSourceSheba(e.target.value.toUpperCase())}
-            placeholder="IR + 24 digits"
-            style={{ width: '100%', padding: 6 }}
-          />
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={isExternal}
-            disabled={formLocked || loading}
-            onChange={(e) => setIsExternal(e.target.checked)}
-          />
-          {' '}External transfer (use IBAN instead of account number)
-        </label>
-        {isExternal ? (
-          <label>
-            Destination IBAN:
-            <input
-              value={destIban}
-              disabled={formLocked || loading}
-              onChange={(e) => setDestIban(e.target.value.toUpperCase())}
-              placeholder="IR430120000000000000000001"
-              style={{ width: '100%', padding: 6 }}
-            />
-          </label>
-        ) : (
-          <>
-            <label>
-              Destination account number:
+          <div className="form-grid">
+            <label className="field field-full">
+              <span>توکن دسترسی مشتری S1</span>
               <input
-                value={destAccount}
-                disabled={formLocked || loading}
-                onChange={(e) => setDestAccount(e.target.value)}
-                style={{ width: '100%', padding: 6 }}
+                  type="password"
+                  autoComplete="off"
+                  value={customerToken}
+                  disabled={formLocked || loading}
+                  onChange={(e) => setCustomerToken(e.target.value)}
+                  placeholder="توکن معتبر مشتری را وارد کنید"
+              />
+              <small>برای ایجاد انتقال الزامی است.</small>
+            </label>
+
+            <label className="field field-full">
+              <span>توکن S3 Owner JWT</span>
+              <input
+                  type="password"
+                  autoComplete="off"
+                  value={ownerToken}
+                  onChange={(e) => setOwnerToken(e.target.value)}
+                  placeholder="در حالت محلی خالی بگذارید"
+              />
+              <small>
+                برای احراز هویت Production و دریافت تاریخچه انتقال‌ها لازم است.
+              </small>
+            </label>
+          </div>
+        </section>
+
+        <TransferHistory ownerToken={ownerToken} />
+
+        <section className="panel">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">NEW PAYMENT</p>
+              <h2>ایجاد انتقال وجه</h2>
+            </div>
+            <span className="step-badge">01</span>
+          </div>
+
+          <div className="form-grid">
+            <label className="field">
+              <span>شماره حساب مبدأ</span>
+              <input
+                  value={sourceAccount}
+                  disabled={formLocked || loading}
+                  onChange={(e) => setSourceAccount(e.target.value)}
+                  inputMode="numeric"
+                  placeholder="شماره حساب مبدأ"
               />
             </label>
-            <label>
-              Destination Sheba:
+
+            <label className="field">
+              <span>شبای مبدأ</span>
               <input
-                value={destinationSheba}
-                disabled={formLocked || loading}
-                onChange={(e) => setDestinationSheba(e.target.value.toUpperCase())}
-                placeholder="IR + 24 digits"
-                style={{ width: '100%', padding: 6 }}
+                  value={sourceSheba}
+                  disabled={formLocked || loading}
+                  onChange={(e) => setSourceSheba(e.target.value.toUpperCase())}
+                  placeholder="IR + 24 رقم"
+                  dir="ltr"
               />
             </label>
-          </>
-        )}
-        <label>
-          Amount (IRR):
-          <input
-            type="number"
-            min="1"
-            step="1"
-            value={amount}
-            disabled={formLocked || loading}
-            onChange={(e) => setAmount(e.target.value)}
-            style={{ width: '100%', padding: 6 }}
-          />
-        </label>
-        <button
-          onClick={createTransfer}
-          disabled={loading || completed}
-          style={{ padding: '8px 16px', fontSize: 16, cursor: 'pointer' }}
-        >
-          {loading ? 'Sending…' : unknownOutcome ? 'Retry same request' : 'Create Transfer'}
-        </button>
-        {(unknownOutcome || completed) && (
-          <button onClick={startNewTransfer} disabled={loading}>
-            Start a new transfer form
-          </button>
-        )}
-      </div>
 
-      <hr style={{ margin: '24px 0' }} />
+            <div className="field field-full">
+              <label className="checkbox-field">
+                <input
+                    type="checkbox"
+                    checked={isExternal}
+                    disabled={formLocked || loading}
+                    onChange={(e) => setIsExternal(e.target.checked)}
+                />
+                <span>انتقال خارجی (استفاده از شبا به‌جای شماره حساب)</span>
+              </label>
+            </div>
 
-      <h2>Query Transfer</h2>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-        <input
-          value={queryId}
-          onChange={(e) => setQueryId(e.target.value)}
-          placeholder="Transfer UUID"
-          style={{ flex: 1, padding: 6 }}
-        />
-        <button
-          onClick={getTransfer}
-          disabled={loading}
-          style={{ padding: '8px 16px', cursor: 'pointer' }}
-        >
-          Get
-        </button>
-      </div>
+            {isExternal ? (
+                <label>
+                  Destination Sheba (IBAN):
+                  <input
+                      value={destIban}
+                      disabled={formLocked || loading}
+                      onChange={(e) => setDestIban(e.target.value.toUpperCase())}
+                      placeholder="IR + 24 digits"
+                      style={{ width: '100%', padding: 6 }}
+                  />
+                </label>
+            ) : (
+                <>
+                  <label>
+                    Destination account number:
+                    <input
+                        value={destAccount}
+                        disabled={formLocked || loading}
+                        onChange={(e) => setDestAccount(e.target.value)}
+                        placeholder="Internal destination account number"
+                        style={{ width: '100%', padding: 6 }}
+                    />
+                  </label>
+                  <label>
+                    Destination Sheba (for S1 validation):
+                    <input
+                        value={destinationSheba}
+                        disabled={formLocked || loading}
+                        onChange={(e) => setDestinationSheba(e.target.value.toUpperCase())}
+                        placeholder="IR + 24 digits"
+                        style={{ width: '100%', padding: 6 }}
+                    />
+                  </label>
+                </>
+            )}
 
-      {message && <p role="status" aria-live="polite">{message}</p>}
-      {unknownOutcome && (
-        <p role="status" aria-live="polite">
-          Retry is safe because it uses the original Idempotency-Key and identical request body.
-        </p>
-      )}
-      {error && <p role="alert" style={{ color: '#b42318' }}>{error}</p>}
+            <label className="field">
+              <span>مبلغ (ریال)</span>
+              <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={amount}
+                  disabled={formLocked || loading}
+                  onChange={(e) => setAmount(e.target.value)}
+              />
+            </label>
 
-      {transfer && (
-        <div>
-          <h3>Transfer</h3>
-          <dl>
-            <dt>Transfer ID</dt>
-            <dd>{transfer.id}</dd>
-            <dt>Current state</dt>
-            <dd role="status">{displayStatus(transfer.status)}</dd>
-            <dt>Amount</dt>
-            <dd>{transfer.amount.toLocaleString()} {transfer.currency}</dd>
-          </dl>
-          <details>
-            <summary>Technical response</summary>
-            <pre
-              style={{
-                padding: 20,
-                background: '#eef2f6',
-                borderRadius: 8,
-                whiteSpace: 'pre-wrap',
-                overflowX: 'auto',
-              }}
+            <label className="field">
+              <span>توضیحات (اختیاری)</span>
+              <input
+                  value={description}
+                  maxLength={256}
+                  disabled={formLocked || loading}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="شرح انتقال"
+              />
+            </label>
+          </div>
+
+          <div className="form-actions">
+            <button
+                className="button button-primary"
+                onClick={createTransfer}
+                disabled={loading || completed}
             >
-              {JSON.stringify(transfer, null, 2)}
-            </pre>
-          </details>
-        </div>
-      )}
-    </main>
+              {loading
+                  ? 'در حال ارسال...'
+                  : unknownOutcome
+                      ? 'تلاش مجدد با همان درخواست'
+                      : 'ایجاد انتقال'}
+            </button>
+
+            {(unknownOutcome || completed) && (
+                <button
+                    className="button button-secondary"
+                    onClick={startNewTransfer}
+                    disabled={loading}
+                >
+                  شروع انتقال جدید
+                </button>
+            )}
+          </div>
+        </section>
+
+        <section className="panel">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">TRANSFER LOOKUP</p>
+              <h2>پیگیری انتقال</h2>
+            </div>
+            <span className="step-badge">02</span>
+          </div>
+
+          <div className="lookup-row">
+            <label className="field">
+              <span>شناسه انتقال (UUID)</span>
+              <input
+                  value={queryId}
+                  onChange={(e) => setQueryId(e.target.value)}
+                  placeholder="شناسه انتقال را وارد کنید"
+                  dir="ltr"
+              />
+            </label>
+            <button
+                className="button button-primary lookup-button"
+                onClick={getTransfer}
+                disabled={loading}
+            >
+              {loading ? '...' : 'جست‌وجو'}
+            </button>
+          </div>
+        </section>
+
+        {(message || error) && (
+            <section className={`feedback ${error ? 'feedback-error' : 'feedback-success'}`}>
+              <p role={error ? 'alert' : 'status'}>{error || message}</p>
+              {unknownOutcome && (
+                  <small>
+                    درخواست مجدد با همان Idempotency-Key و همان اطلاعات ارسال می‌شود.
+                  </small>
+              )}
+            </section>
+        )}
+
+        {transfer && (
+            <section className="panel result-panel">
+              <div className="section-heading">
+                <div>
+                  <p className="eyebrow">TRANSFER DETAILS</p>
+                  <h2>جزئیات انتقال</h2>
+                </div>
+                <span className="status-pill">{displayStatus(transfer.status)}</span>
+              </div>
+
+              <div className="result-grid">
+                <div>
+                  <span>شناسه انتقال</span>
+                  <strong className="uuid-value">{transfer.id}</strong>
+                </div>
+                <div>
+                  <span>مبلغ</span>
+                  <strong>{transfer.amount.toLocaleString('fa-IR')} {transfer.currency}</strong>
+                </div>
+                <div>
+                  <span>نوع انتقال</span>
+                  <strong>{transfer.is_internal ? 'داخلی' : 'خارجی'}</strong>
+                </div>
+                <div>
+                  <span>وضعیت</span>
+                  <strong>{displayStatus(transfer.status)}</strong>
+                </div>
+              </div>
+
+              <details className="technical-details">
+                <summary>مشاهده پاسخ فنی سرویس</summary>
+                <pre>{JSON.stringify(transfer, null, 2)}</pre>
+              </details>
+            </section>
+        )}
+
+        <footer className="app-footer">
+          <span>LabBank · S3 Payment Orchestration</span>
+          <span>API Version 1</span>
+        </footer>
+      </main>
   )
 }
