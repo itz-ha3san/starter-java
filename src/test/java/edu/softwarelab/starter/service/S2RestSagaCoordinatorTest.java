@@ -19,6 +19,7 @@ import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient;
+import edu.softwarelab.starter.integration.s2.S2RestHoldClient;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.CaptureResponse;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.HoldResponse;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.JournalEntryResponse;
@@ -161,6 +162,42 @@ class S2RestSagaCoordinatorTest {
                 "S5 authoritative Inquiry confirmed FAILED");
         verify(sagaState).markReleased(TRANSFER_ID, HOLD_ID);
         verify(mutations, never()).capture(any(), any(), isNull(), anyBoolean(), any(), any());
+    }
+
+
+    @Test
+    void definitiveInsufficientFundsOnInternalHoldStopsBeforeCaptureOrRelease() {
+        Transfer approved = transfer(TransferStatus.RISK_APPROVED, true);
+        when(selections.findOrDefaultKafka(TRANSFER_ID)).thenReturn(S2Transport.REST);
+        when(transfers.findById(TRANSFER_ID)).thenReturn(Optional.of(approved));
+        doThrow(new S2RestHoldClient.S2HoldRejectedException(422, null))
+                .when(holds).reserve(TRANSFER_ID);
+
+        assertFalse(coordinator.startHold(TRANSFER_ID));
+
+        verify(holds).reserve(TRANSFER_ID);
+        verify(sagaState, never()).afterHold(TRANSFER_ID);
+        verify(mutations, never()).capture(any(), any(), any(), anyBoolean(), any(), any());
+        verify(mutations, never()).release(any(), any(), any(), anyString());
+        verify(restOperations, never()).find(any(), anyString());
+    }
+
+    @Test
+    void definitiveInsufficientFundsOnExternalHoldDoesNotEnqueueS5OrContinueSaga() {
+        Transfer approved = transfer(TransferStatus.RISK_APPROVED, false);
+        when(selections.findOrDefaultKafka(TRANSFER_ID)).thenReturn(S2Transport.REST);
+        when(transfers.findById(TRANSFER_ID)).thenReturn(Optional.of(approved));
+        doThrow(new S2RestHoldClient.S2HoldRejectedException(422, null))
+                .when(holds).reserve(TRANSFER_ID);
+
+        assertFalse(coordinator.startHold(TRANSFER_ID));
+
+        verify(holds).reserve(TRANSFER_ID);
+        // afterHold is the only path that moves an external REST transfer to CLEARING
+        // and enqueues the S5 command through the shared outbox.
+        verify(sagaState, never()).afterHold(TRANSFER_ID);
+        verify(mutations, never()).capture(any(), any(), any(), anyBoolean(), any(), any());
+        verify(mutations, never()).release(any(), any(), any(), anyString());
     }
 
     private static Transfer transfer(TransferStatus status, boolean internal) {
