@@ -80,6 +80,40 @@ class S1TransferAccountCheckServiceTest {
                         SOURCE_SHEBA, DESTINATION_SHEBA, TOKEN, 1_000L, CORRELATION_ID, OWNER_ID));
     }
 
+
+    @Test
+    void failsClosedWhenExternalCheckResponseOmitsSourceOwnerIdentity() {
+        stubS1(200, destinationNotFoundResponse());
+
+        assertThrows(S1AccountClient.S1UnavailableException.class,
+                () -> service.checkExternal(
+                        SOURCE_SHEBA, DESTINATION_SHEBA, TOKEN, 1_000L, CORRELATION_ID, OWNER_ID));
+        verifyExpectedRequest();
+    }
+
+    @Test
+    void failsClosedWhenS1ReturnsMalformedSourceOwnerIdentity() {
+        stubS1(200, """
+                {
+                  "source": {
+                    "account_id": "%s",
+                    "owner_id": "not-a-uuid",
+                    "active": true,
+                    "limit": {"amount": 50000000, "currency": "IRR"}
+                  },
+                  "destination": {
+                    "found": true,
+                    "account_id": "%s",
+                    "active": true
+                  }
+                }
+                """.formatted(SOURCE_ID, DESTINATION_ID));
+
+        assertThrows(S1AccountClient.S1UnavailableException.class,
+                () -> service.check(
+                        SOURCE_SHEBA, DESTINATION_SHEBA, TOKEN, 1_000L, CORRELATION_ID, OWNER_ID));
+    }
+
     @Test
     void rejectsTransferWhenDestinationIsNotFound() {
         stubS1(200, destinationNotFoundResponse());

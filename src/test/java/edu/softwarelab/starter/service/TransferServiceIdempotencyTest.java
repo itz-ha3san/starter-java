@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.domain.OutboxRepository;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferRepository;
+import edu.softwarelab.starter.integration.s1.S1AccountClient;
 import edu.softwarelab.starter.integration.s1.S1TransferAccountCheckService;
 import edu.softwarelab.starter.messaging.S4RiskAssessmentProducer;
 
@@ -167,6 +168,50 @@ class TransferServiceIdempotencyTest {
                 anyString(), anyString(), anyString(), anyLong(), anyString(), eq(owner));
         verify(outboxRepository, times(1)).enqueue(
                 any(UUID.class), any(UUID.class), anyString(), anyString(), anyString());
+    }
+
+
+    @Test
+    void ownerMismatchFromS1PreventsTransferPersistenceAndRiskDispatch() {
+        UUID owner = UUID.randomUUID();
+        var request = new TransferService.CreateTransferRequest(
+                "001200456789", "001200987654", null, 2_500_000L, "IRR",
+                "owner mismatch must not create transfer",
+                "IR120990000000000000000001", "IR330990000000000000000002");
+        when(s1TransferAccountCheckService.check(
+                anyString(), anyString(), anyString(), anyLong(), anyString(), eq(owner)))
+                .thenThrow(new S1TransferAccountCheckService.OwnerIdentityMismatchException());
+
+        assertThrows(S1TransferAccountCheckService.OwnerIdentityMismatchException.class,
+                () -> service.createTransfer(request, "idem-owner-mismatch", UUID.randomUUID(),
+                        "customer-token", owner));
+
+        verify(s1TransferAccountCheckService).check(
+                anyString(), anyString(), anyString(), anyLong(), anyString(), eq(owner));
+        verify(transferRepository, never()).save(any(Transfer.class));
+        verifyNoInteractions(outboxRepository);
+    }
+
+    @Test
+    void missingOwnerIdentityFromS1PreventsExternalTransferPersistenceAndRiskDispatch() {
+        UUID owner = UUID.randomUUID();
+        var request = new TransferService.CreateTransferRequest(
+                "001200456789", null, "IR330990000000000000000002", 2_500_000L, "IRR",
+                "missing owner identity must fail closed",
+                "IR120990000000000000000001", null);
+        when(s1TransferAccountCheckService.checkExternal(
+                anyString(), anyString(), anyString(), anyLong(), anyString(), eq(owner)))
+                .thenThrow(new S1AccountClient.S1UnavailableException(
+                        "S1 transfer-check response omitted source.owner_id"));
+
+        assertThrows(S1AccountClient.S1UnavailableException.class,
+                () -> service.createTransfer(request, "idem-owner-missing-external", UUID.randomUUID(),
+                        "customer-token", owner));
+
+        verify(s1TransferAccountCheckService).checkExternal(
+                anyString(), anyString(), anyString(), anyLong(), anyString(), eq(owner));
+        verify(transferRepository, never()).save(any(Transfer.class));
+        verifyNoInteractions(outboxRepository);
     }
 
     @Test
