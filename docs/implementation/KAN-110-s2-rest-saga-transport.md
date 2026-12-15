@@ -11,6 +11,10 @@ Migration V14 creates s2_transfer_transport and backfills existing transfers as 
 
 The REST transport is not enabled by changing the old Hold-only flag. S2_REST_HOLD_ENABLED is removed; a Hold-only switch would allow the first Saga step to run over REST while later Capture/Release steps still ran over Kafka.
 
+## Startup configuration guard
+
+When `S2_TRANSPORT=REST`, S3 refuses to start if `S2_REST_SERVICE_TOKEN` is missing, blank, or padded with leading/trailing whitespace. Both REST clients also reject sending a configured token to a non-HTTPS endpoint (loopback HTTP remains available for local development). This is only a local configuration preflight: it does not prove that S2 v2 is deployed, that the provider OpenAPI matches, or that joint acceptance has completed. Those external gates remain KAN-112/KAN-113.
+
 ## REST internal transfer
 
 1. The selected REST coordinator persists and sends Hold using the KAN-109 durable Hold operation repository.
