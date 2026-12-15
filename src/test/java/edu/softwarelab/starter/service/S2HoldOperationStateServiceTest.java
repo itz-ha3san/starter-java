@@ -32,8 +32,8 @@ class S2HoldOperationStateServiceTest {
     private static final UUID SOURCE_ID = UUID.randomUUID();
     private static final UUID DESTINATION_ID = UUID.randomUUID();
     private static final String IDEMPOTENCY_KEY = TRANSFER_ID + ":hold";
-    private static final String REQUEST_BODY = "{\\"transfer_id\\":\\""
-            + TRANSFER_ID + "\\"}";
+    private static final String REQUEST_BODY = "{\"transfer_id\":\""
+            + TRANSFER_ID + "\"}";
 
     private TransferRepository transfers;
     private S2HoldOperationRepository operations;
@@ -78,8 +78,8 @@ class S2HoldOperationStateServiceTest {
         ArgumentCaptor<TransferEvent> event = ArgumentCaptor.forClass(TransferEvent.class);
         verify(transfers).saveEvent(event.capture());
         assertEquals(TransferEventType.TRANSFER_FAILED, event.getValue().eventType());
-        assertTrue(event.getValue().payload().contains("\\"reason_code\\":\\"INSUFFICIENT_FUNDS\\""));
-        assertTrue(event.getValue().payload().contains("\\"next_status\\":\\"HOLD_FAILED\\""));
+        assertTrue(event.getValue().payload().contains("\"reason_code\":\"INSUFFICIENT_FUNDS\""));
+        assertTrue(event.getValue().payload().contains("\"next_status\":\"HOLD_FAILED\""));
     }
 
     @Test
@@ -106,7 +106,7 @@ class S2HoldOperationStateServiceTest {
     private static HoldOperation operation(String status, UUID holdId, String lastError) {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         return new HoldOperation(TRANSFER_ID, IDEMPOTENCY_KEY, REQUEST_BODY, status,
-                holdId, holdId == null ? null : "{\\"hold_id\\":\\""+holdId+"\\"}",
+                holdId, holdId == null ? null : "{\"hold_id\":\""+holdId+"\"}",
                 lastError, now, now);
     }
 }
