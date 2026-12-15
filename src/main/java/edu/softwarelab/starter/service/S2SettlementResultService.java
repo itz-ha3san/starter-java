@@ -17,11 +17,14 @@ import edu.softwarelab.starter.domain.TransferEvent;
 import edu.softwarelab.starter.domain.TransferEventType;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository;
+import edu.softwarelab.starter.domain.S2Transport;
+import edu.softwarelab.starter.domain.S2TransportSelectionRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository.SagaStep;
 import edu.softwarelab.starter.domain.TransferStatus;
 import edu.softwarelab.starter.messaging.MessageEnvelope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,17 +45,29 @@ public class S2SettlementResultService {
     private final SagaCommandService commands;
     private final S2CommandPublisher s2Commands;
     private final ObjectMapper objectMapper;
+    private final S2TransportSelectionRepository transportSelections;
+
+    @Autowired
+    public S2SettlementResultService(TransferRepository transfers,
+                            SagaStepRepository steps,
+                            SagaCommandService commands,
+                            S2CommandPublisher s2Commands,
+                            ObjectMapper objectMapper,
+                            S2TransportSelectionRepository transportSelections) {
+        this.transfers = transfers;
+        this.steps = steps;
+        this.commands = commands;
+        this.s2Commands = s2Commands;
+        this.objectMapper = objectMapper;
+        this.transportSelections = transportSelections;
+    }
 
     public S2SettlementResultService(TransferRepository transfers,
                             SagaStepRepository steps,
                             SagaCommandService commands,
                             S2CommandPublisher s2Commands,
                             ObjectMapper objectMapper) {
-        this.transfers = transfers;
-        this.steps = steps;
-        this.commands = commands;
-        this.s2Commands = s2Commands;
-        this.objectMapper = objectMapper;
+        this(transfers, steps, commands, s2Commands, objectMapper, null);
     }
 
     @Transactional
@@ -68,6 +83,13 @@ public class S2SettlementResultService {
         if (!"3.0".equals(envelope.getSchemaVersion()) || !"S2-LDG".equals(envelope.getProducer())) {
             log.warn("Ignoring S2 result with unexpected producer/schema_version message_id={}",
                     envelope.getMessageId());
+            return;
+        }
+
+        if (transportSelections != null
+                && transportSelections.findOrDefaultKafka(envelope.getTransactionId()) == S2Transport.REST) {
+            log.warn("Ignoring late Kafka S2 result for REST-pinned transfer={} message_id={}",
+                    envelope.getTransactionId(), envelope.getMessageId());
             return;
         }
 

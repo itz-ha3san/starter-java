@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.OffsetDateTime;
@@ -15,6 +16,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.softwarelab.starter.domain.S2Transport;
+import edu.softwarelab.starter.domain.S2TransportSelectionRepository;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferEvent;
 import edu.softwarelab.starter.domain.TransferEventType;
@@ -60,6 +63,31 @@ class TransferSagaStepServiceTest {
         assertTrue(event.payload().contains(S2CommandPublisher.HOLD_TOPIC));
         assertTrue(event.payload().contains(correlationId.toString()));
         verify(kafkaCommands).publishHoldFunds(transfer);
+    }
+
+
+    @Test
+    void honorsTheImmutableRestPinEvenWhenThisInstanceDefaultsToKafka() {
+        TransferRepository transfers = mock(TransferRepository.class);
+        S2TransportSelectionRepository selections = mock(S2TransportSelectionRepository.class);
+        TransferSagaStepKafkaService kafka = mock(TransferSagaStepKafkaService.class);
+        S2RestSagaCoordinator rest = mock(S2RestSagaCoordinator.class);
+        UUID transferId = UUID.randomUUID();
+        Transfer approved = approvedTransfer(transferId, UUID.randomUUID());
+        when(transfers.findById(transferId)).thenReturn(Optional.of(approved));
+        // A prior process already pinned this Saga to REST; a new Kafka-default
+        // process must resume REST rather than splitting the same transfer.
+        when(selections.selectOrGet(transferId, S2Transport.KAFKA)).thenReturn(S2Transport.REST);
+        when(rest.startHold(transferId)).thenReturn(true);
+
+        TransferSagaStepService service = new TransferSagaStepService(
+                transfers, selections, kafka, rest, "KAFKA");
+
+        assertTrue(service.startHold(transferId));
+
+        verify(selections).selectOrGet(transferId, S2Transport.KAFKA);
+        verify(rest).startHold(transferId);
+        verifyNoInteractions(kafka);
     }
 
     @Test

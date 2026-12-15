@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -18,6 +19,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import edu.softwarelab.starter.domain.SagaDriverRepository;
 import edu.softwarelab.starter.domain.S2HoldOperationRepository;
+import edu.softwarelab.starter.domain.S2Transport;
+import edu.softwarelab.starter.domain.S2TransportSelectionRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository.SagaStep;
 import edu.softwarelab.starter.domain.Transfer;
@@ -46,6 +49,25 @@ class SagaDriverTest {
     void setUp() {
         driver = new SagaDriver(candidates, steps, s2Commands, sagaCommands);
         when(candidates.claimByStatus(any(TransferStatus.class), anyInt())).thenReturn(List.of());
+    }
+
+
+    @Test
+    void neverRepairsS2KafkaCommandsForRestPinnedTransfers() {
+        Transfer transfer = transfer(TransferStatus.HOLDING, true);
+        S2TransportSelectionRepository selections = mock(S2TransportSelectionRepository.class);
+        when(candidates.claimByStatus(TransferStatus.HOLDING, 50)).thenReturn(List.of(transfer));
+        when(selections.findOrDefaultKafka(TRANSFER_ID)).thenReturn(S2Transport.REST);
+        SagaDriver restAwareDriver = new SagaDriver(
+                candidates, steps, s2Commands, sagaCommands, restHoldOperations, selections);
+
+        restAwareDriver.drive();
+
+        verify(selections).findOrDefaultKafka(TRANSFER_ID);
+        verify(s2Commands, never()).publishHoldFunds(any());
+        verify(s2Commands, never()).publishExecuteInternalTransfer(any());
+        verify(s2Commands, never()).publishReleaseFunds(any());
+        verifyNoInteractions(sagaCommands);
     }
 
     @Test

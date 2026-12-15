@@ -8,10 +8,13 @@ import java.util.UUID;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.domain.OutboxRepository;
+import edu.softwarelab.starter.domain.S2Transport;
+import edu.softwarelab.starter.domain.S2TransportSelectionRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.messaging.MessageEnvelope;
 import edu.softwarelab.starter.messaging.dto.S2CommandData;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,11 +35,20 @@ public class S2CommandPublisher {
     private final SagaStepRepository steps;
     private final OutboxRepository outbox;
     private final ObjectMapper mapper;
+    private final S2TransportSelectionRepository transportSelections;
 
-    public S2CommandPublisher(SagaStepRepository steps, OutboxRepository outbox, ObjectMapper mapper) {
+    @Autowired
+    public S2CommandPublisher(SagaStepRepository steps, OutboxRepository outbox, ObjectMapper mapper,
+                              S2TransportSelectionRepository transportSelections) {
         this.steps = steps;
         this.outbox = outbox;
         this.mapper = mapper;
+        this.transportSelections = transportSelections;
+    }
+
+    /** Backward-compatible constructor for isolated Kafka unit tests. */
+    public S2CommandPublisher(SagaStepRepository steps, OutboxRepository outbox, ObjectMapper mapper) {
+        this(steps, outbox, mapper, null);
     }
 
     @Transactional
@@ -78,6 +90,11 @@ public class S2CommandPublisher {
     }
 
     private UUID publish(Transfer transfer, String step, String topic, String messageType, Object data) {
+        if (transportSelections != null
+                && transportSelections.findOrDefaultKafka(transfer.id()) != S2Transport.KAFKA) {
+            throw new IllegalStateException(
+                    "Refusing to enqueue S2 Kafka command for REST-pinned transfer " + transfer.id());
+        }
         SagaStepRepository.SagaStep sagaStep = steps.ensureStep(transfer.id(), step);
         UUID messageId = messageId(step, transfer.id());
         MessageEnvelope envelope = MessageEnvelope.builder()

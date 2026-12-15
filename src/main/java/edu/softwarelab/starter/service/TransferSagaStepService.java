@@ -1,83 +1,82 @@
 package edu.softwarelab.starter.service;
 
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.softwarelab.starter.domain.S2Transport;
+import edu.softwarelab.starter.domain.S2TransportSelectionRepository;
 import edu.softwarelab.starter.domain.Transfer;
-import edu.softwarelab.starter.domain.TransferEvent;
-import edu.softwarelab.starter.domain.TransferEventType;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
-/** Single-transfer transaction boundary for the RISK_APPROVED -> HOLDING step. */
+/**
+ * Pins one transport for the entire transfer Saga, then delegates to a
+ * transactional Kafka starter or the REST coordinator. Selection commits
+ * before either transport performs a financial operation.
+ */
 @Service
 public class TransferSagaStepService {
-    private static final Logger log = LoggerFactory.getLogger(TransferSagaStepService.class);
+    private final TransferRepository transfers;
+    private final S2TransportSelectionRepository selections;
+    private final TransferSagaStepKafkaService kafka;
+    private final S2RestSagaCoordinator rest;
+    private final S2Transport configuredTransport;
 
-    private final TransferRepository transferRepository;
-    private final S2CommandPublisher commands;
-    private final ObjectMapper objectMapper;
     @Autowired
-    public TransferSagaStepService(TransferRepository transferRepository,
+    public TransferSagaStepService(TransferRepository transfers,
+                                   S2TransportSelectionRepository selections,
+                                   TransferSagaStepKafkaService kafka,
+                                   S2RestSagaCoordinator rest,
+                                   @Value("${s2.transport:KAFKA}") String configuredTransport) {
+        this.transfers = transfers;
+        this.selections = selections;
+        this.kafka = kafka;
+        this.rest = rest;
+        this.configuredTransport = S2Transport.parse(configuredTransport);
+    }
+
+    /** Backward-compatible constructor for Kafka-only focused unit tests. */
+    public TransferSagaStepService(TransferRepository transfers,
                                    S2CommandPublisher commands,
-                                   ObjectMapper objectMapper,
-                                   @Value("${s2.rest.hold.enabled:false}") boolean restHoldEnabled) {
-        if (restHoldEnabled) {
+                                   com.fasterxml.jackson.databind.ObjectMapper mapper) {
+        this(transfers, null, new TransferSagaStepKafkaService(transfers, commands, mapper), null, "KAFKA");
+    }
+
+    /** Legacy Hold-only toggle constructor remains fail-closed. */
+    public TransferSagaStepService(TransferRepository transfers,
+                                   S2CommandPublisher commands,
+                                   com.fasterxml.jackson.databind.ObjectMapper mapper,
+                                   boolean legacyRestHoldEnabled) {
+        this(transfers, commands, mapper);
+        if (legacyRestHoldEnabled) {
             throw new IllegalStateException(
-                    "S2 REST Hold-only mode is disabled: it would split one Saga across REST and Kafka. "
-                    + "Keep s2.rest.hold.enabled=false until KAN-110 provides full-Saga transport selection.");
+                    "S2_REST_HOLD_ENABLED is removed; select the complete Saga transport using S2_TRANSPORT");
         }
-        this.transferRepository = transferRepository;
-        this.commands = commands;
-        this.objectMapper = objectMapper;
     }
 
-    /** Backward-compatible constructor for focused unit tests. */
-    public TransferSagaStepService(TransferRepository transferRepository,
-                                   S2CommandPublisher commands,
-                                   ObjectMapper objectMapper) {
-        this(transferRepository, commands, objectMapper, false);
-    }
-
-    @Transactional
     public boolean startHold(UUID transferId) {
-        Transfer transfer = transferRepository.findByIdForUpdate(transferId)
+        if (transferId == null) throw new IllegalArgumentException("Transfer ID is required");
+        // Compatibility constructor is intentionally Kafka-only and bypasses selection lookups.
+        if (selections == null) return kafka.startHold(transferId);
+        Transfer transfer = transfers.findById(transferId)
                 .orElseThrow(() -> new NoSuchElementException("Transfer not found: " + transferId));
-        if (transfer.status() != TransferStatus.RISK_APPROVED) return false;
 
-        UUID commandId = commands.publishHoldFunds(transfer);
-        if (!transferRepository.updateStatus(transfer.id(), TransferStatus.HOLDING, transfer.version())) {
-            throw new IllegalStateException("Could not atomically start S2 hold for " + transferId);
+        // A pinned REST transfer may be resumed from HOLDING/FUNDS_RESERVED after a crash.
+        if (transfer.status() != TransferStatus.RISK_APPROVED) {
+            if (selections != null
+                    && selections.findOrDefaultKafka(transferId) == S2Transport.REST) {
+                return rest.startHold(transferId);
+            }
+            return false;
         }
-        appendEvent(transfer.id(), TransferEventType.FUNDS_HOLD_REQUESTED, Map.of(
-                "command_message_id", commandId,
-                "operation_id", commands.operationId("s2-hold", transfer.id()),
-                "topic", S2CommandPublisher.HOLD_TOPIC,
-                "correlation_id", transfer.correlationId()));
-        log.info("S2 HoldFunds queued transfer={} message_id={} correlation_id={}",
-                transfer.id(), commandId, transfer.correlationId());
-        return true;
-    }
 
-    private void appendEvent(UUID transferId, TransferEventType type, Object payload) {
-        try {
-            transferRepository.saveEvent(new TransferEvent(
-                    UUID.randomUUID(), transferId, type,
-                    objectMapper.writeValueAsString(payload),
-                    OffsetDateTime.now(ZoneOffset.UTC)));
-        } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("Could not serialize saga event " + type, ex);
-        }
+        if (selections == null) return kafka.startHold(transferId);
+        S2Transport selected = selections.selectOrGet(transferId, configuredTransport);
+        return selected == S2Transport.REST
+                ? rest.startHold(transferId)
+                : kafka.startHold(transferId);
     }
 }

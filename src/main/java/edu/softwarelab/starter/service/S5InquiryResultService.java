@@ -13,6 +13,8 @@ import java.util.UUID;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.domain.S5InquiryRepository;
+import edu.softwarelab.starter.domain.S2Transport;
+import edu.softwarelab.starter.domain.S2TransportSelectionRepository;
 import edu.softwarelab.starter.domain.S5InquiryRepository.InquiryAttempt;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferEvent;
@@ -23,6 +25,7 @@ import edu.softwarelab.starter.messaging.MessageEnvelope;
 import edu.softwarelab.starter.messaging.dto.ExternalTransferResultData;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,13 +41,22 @@ public class S5InquiryResultService {
     private final S5InquiryRepository inquiries;
     private final SagaCommandService commands;
     private final ObjectMapper objectMapper;
+    private final S2TransportSelectionRepository transportSelections;
 
+    @Autowired
     public S5InquiryResultService(TransferRepository transfers, S5InquiryRepository inquiries,
-                                  SagaCommandService commands, ObjectMapper objectMapper) {
+                                  SagaCommandService commands, ObjectMapper objectMapper,
+                                  S2TransportSelectionRepository transportSelections) {
         this.transfers = transfers;
         this.inquiries = inquiries;
         this.commands = commands;
         this.objectMapper = objectMapper;
+        this.transportSelections = transportSelections;
+    }
+
+    public S5InquiryResultService(TransferRepository transfers, S5InquiryRepository inquiries,
+                                  SagaCommandService commands, ObjectMapper objectMapper) {
+        this(transfers, inquiries, commands, objectMapper, null);
     }
 
     @Transactional
@@ -166,6 +178,15 @@ public class S5InquiryResultService {
                 transfer.id(), snapshot.externalReference(), nextStatus, transfer.version()))
             throw new IllegalStateException("Could not persist S5 settlement reference before capture");
 
+        if (transportSelections != null
+                && transportSelections.findOrDefaultKafka(transfer.id()) == S2Transport.REST) {
+            audit(transfer.id(), TransferEventType.S5_RESULT_RECEIVED, envelope,
+                    Map.of("action", "REST_COORDINATOR_WILL_CAPTURE",
+                            "s5_external_reference", snapshot.externalReference()));
+            inquiries.complete(transfer.id());
+            return;
+        }
+
         UUID commandId = commands.enqueueCaptureFunds(transfer);
 
         audit(transfer.id(), TransferEventType.FUNDS_CAPTURE_REQUESTED, envelope,
@@ -197,6 +218,16 @@ public class S5InquiryResultService {
                 transfer.id(), snapshot.externalReference(),
                 TransferStatus.COMPENSATING, transfer.version()))
             throw new IllegalStateException("Could not persist COMPENSATING after authoritative S5 FAILED snapshot");
+
+        if (transportSelections != null
+                && transportSelections.findOrDefaultKafka(transfer.id()) == S2Transport.REST) {
+            audit(transfer.id(), TransferEventType.S5_RESULT_RECEIVED, envelope,
+                    Map.of("action", "REST_COORDINATOR_WILL_RELEASE",
+                            "reason", "S5 authoritative inquiry confirmed terminal FAILED",
+                            "s5_external_reference", snapshot.externalReference()));
+            inquiries.complete(transfer.id());
+            return;
+        }
 
         UUID commandId = commands.enqueueReleaseFunds(transfer);
 

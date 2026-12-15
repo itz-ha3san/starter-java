@@ -11,6 +11,8 @@ import java.util.UUID;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.domain.OutboxRepository;
 import edu.softwarelab.starter.domain.S5InquiryRepository;
+import edu.softwarelab.starter.domain.S2Transport;
+import edu.softwarelab.starter.domain.S2TransportSelectionRepository;
 import edu.softwarelab.starter.domain.SagaStepRepository;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferRepository;
@@ -45,6 +47,7 @@ class SagaS5InquiryE2ETest extends TestcontainersSupport {
     private SagaStepRepository steps;
     private SagaCommandService commands;
     private S5InquiryRepository inquiries;
+    private S2TransportSelectionRepository transportSelections;
     private S5InquiryCommandService inquiryCommands;
     private S5InquiryResultService inquiryResults;
     private S5InquiryScheduler scheduler;
@@ -79,8 +82,9 @@ class SagaS5InquiryE2ETest extends TestcontainersSupport {
         steps = new SagaStepRepository(jdbc);
         commands = new SagaCommandService(outbox, steps, mapper);
         inquiries = new S5InquiryRepository(jdbc);
+        transportSelections = new S2TransportSelectionRepository(jdbc);
         inquiryCommands = new S5InquiryCommandService(inquiries, outbox, mapper);
-        inquiryResults = new S5InquiryResultService(transfers, inquiries, commands, mapper);
+        inquiryResults = new S5InquiryResultService(transfers, inquiries, commands, mapper, transportSelections);
         scheduler = new S5InquiryScheduler(inquiries, transfers, inquiryCommands, mapper);
     }
 
@@ -244,6 +248,47 @@ class SagaS5InquiryE2ETest extends TestcontainersSupport {
         assertEquals(1, count("""
             SELECT attempts FROM s5_inquiry_tracking WHERE transfer_id = ?
             """, transfer.id()));
+    }
+
+
+    @Test
+    void authoritativeFailedInquiryForRestPinnedTransferDoesNotQueueKafkaRelease() {
+        Transfer transfer = createExternalTransfer();
+        prepareInquiry(transfer);
+        transportSelections.selectOrGet(transfer.id(), S2Transport.REST);
+
+        S5InquiryResultService.Outcome outcome = transactions.execute(
+                status -> inquiryResults.receive(inquiryResult(transfer, "FAILED")));
+
+        assertEquals(S5InquiryResultService.Outcome.APPLIED, outcome);
+        assertEquals("COMPENSATING", status(transfer.id()));
+        assertEquals("FAILED", jdbc.queryForObject(
+                "SELECT decision FROM s5_final_decisions WHERE transfer_id = ?", String.class, transfer.id()));
+        assertEquals(0, count("""
+                SELECT COUNT(*) FROM outbox_messages
+                 WHERE aggregate_id = ? AND topic = ?
+                """, transfer.id(), SagaCommandService.S2_RELEASE_TOPIC));
+        assertEquals("COMPLETED", trackingStatus(transfer.id()));
+    }
+
+    @Test
+    void authoritativeSettledInquiryForRestPinnedTransferDoesNotQueueKafkaCapture() {
+        Transfer transfer = createExternalTransfer();
+        prepareInquiry(transfer);
+        transportSelections.selectOrGet(transfer.id(), S2Transport.REST);
+
+        S5InquiryResultService.Outcome outcome = transactions.execute(
+                status -> inquiryResults.receive(inquiryResult(transfer, "SETTLED")));
+
+        assertEquals(S5InquiryResultService.Outcome.APPLIED, outcome);
+        assertEquals("CLEARING", status(transfer.id()));
+        assertEquals("SETTLED", jdbc.queryForObject(
+                "SELECT decision FROM s5_final_decisions WHERE transfer_id = ?", String.class, transfer.id()));
+        assertEquals(0, count("""
+                SELECT COUNT(*) FROM outbox_messages
+                 WHERE aggregate_id = ? AND topic = ?
+                """, transfer.id(), SagaCommandService.S2_CAPTURE_TOPIC));
+        assertEquals("COMPLETED", trackingStatus(transfer.id()));
     }
 
     @Test
