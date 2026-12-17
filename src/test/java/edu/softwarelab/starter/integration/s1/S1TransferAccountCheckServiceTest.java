@@ -73,7 +73,7 @@ class S1TransferAccountCheckServiceTest {
 
     @Test
     void failsClosedWhenAuthenticatedS1ResponseOmitsSourceOwnerIdentity() {
-        stubS1(200, destinationFoundResponse());
+        stubS1(200, destinationFoundResponseWithoutOwner());
 
         assertThrows(S1AccountClient.S1UnavailableException.class,
                 () -> service.check(
@@ -83,7 +83,7 @@ class S1TransferAccountCheckServiceTest {
 
     @Test
     void failsClosedWhenExternalCheckResponseOmitsSourceOwnerIdentity() {
-        stubS1(200, destinationNotFoundResponse());
+        stubS1(200, destinationNotFoundResponseWithoutOwner());
 
         assertThrows(S1AccountClient.S1UnavailableException.class,
                 () -> service.checkExternal(
@@ -383,6 +383,23 @@ class S1TransferAccountCheckServiceTest {
     }
 
     // These payloads intentionally mirror the named 200 examples in openapi/S1.yaml.
+    private static String destinationFoundResponseWithoutOwner() {
+        return """
+                {
+                  "source": {
+                    "account_id": "%s",
+                    "active": true,
+                    "limit": {"amount": 50000000, "currency": "IRR"}
+                  },
+                  "destination": {
+                    "found": true,
+                    "account_id": "%s",
+                    "active": true
+                  }
+                }
+                """.formatted(SOURCE_ID, DESTINATION_ID);
+    }
+
     private static String destinationFoundResponse() {
         return destinationFoundResponse(true, true);
     }
@@ -457,6 +474,23 @@ class S1TransferAccountCheckServiceTest {
                   }
                 }
                 """.formatted(SOURCE_ID, ownerId, limit);
+    }
+
+    private static String destinationNotFoundResponseWithoutOwner() {
+        return """
+                {
+                  "source": {
+                    "account_id": "%s",
+                    "active": true,
+                    "limit": {"amount": 50000000, "currency": "IRR"}
+                  },
+                  "destination": {
+                    "found": false,
+                    "account_id": null,
+                    "active": null
+                  }
+                }
+                """.formatted(SOURCE_ID);
     }
 
     private static String destinationNotFoundResponse() {
