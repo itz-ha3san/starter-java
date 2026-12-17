@@ -181,13 +181,10 @@ public class S4ManualRiskDecisionTransactionService {
         }
 
         boolean approvedByOperator = "APPROVE".equals(request.decision());
-        if (approvedByOperator && transfer.ownerId() != null
-                && (revalidation == null || !revalidation.performed())) {
-            // Owner-scoped production transfers require positive S1 revalidation.
-            // There is no implicit success path when a provider call was skipped.
-            throw new S1TransferRecheckService.ConfigurationException();
-        }
-
+        // When S1 offers only the customer-token transfer-check contract, an
+        // asynchronous S4 callback cannot revalidate current account state:
+        // it has no customer token and S3 must not retain one. The initial
+        // account-check remains the authoritative S1 check for this flow.
         boolean revalidationDenied = approvedByOperator
                 && revalidation != null
                 && revalidation.performed()
@@ -265,6 +262,8 @@ public class S4ManualRiskDecisionTransactionService {
                 payload.put("s1_revalidation", revalidation.eligible() ? "PASSED" : "REJECTED");
                 payload.put("s1_reason_code", revalidation.reasonCode());
                 payload.put("s1_checked_at", revalidation.checkedAt());
+            } else if ("APPROVE".equals(request.decision())) {
+                payload.put("s1_revalidation", "NOT_AVAILABLE_IN_AGREED_PROVIDER_CONTRACT");
             }
             payload.put("financial_action", "NONE");
             return objectMapper.writeValueAsString(payload);
