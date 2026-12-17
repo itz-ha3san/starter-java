@@ -1,6 +1,7 @@
 package edu.softwarelab.starter.integration.s1;
 
 import java.util.UUID;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
@@ -18,7 +19,7 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 
-/** HTTP consumer for the S1 transfer-check contract (openapi/S1.yaml). */
+/** HTTP consumer for S1 auth/me and the transfer-check OpenAPI 1.1.0 contract. */
 @Component
 public class S1AccountClient {
     private static final Logger log = LoggerFactory.getLogger(S1AccountClient.class);
@@ -201,6 +202,7 @@ public class S1AccountClient {
         return value == null || value.isBlank() ? "-" : value;
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record CurrentUserResponse(UUID id, String status) { }
 
     public record TransferCheckRequest(String source_sheba, String destination_sheba) {
