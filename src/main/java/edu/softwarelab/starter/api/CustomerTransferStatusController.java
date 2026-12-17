@@ -8,7 +8,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
-import edu.softwarelab.starter.security.OwnerResolver;
+import edu.softwarelab.starter.security.S1CustomerIdentityResolver;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -23,13 +23,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class CustomerTransferStatusController {
 
     private final TransferRepository transferRepository;
-    private final OwnerResolver ownerResolver;
+    private final S1CustomerIdentityResolver identityResolver;
 
     public CustomerTransferStatusController(
             TransferRepository transferRepository,
-            OwnerResolver ownerResolver) {
+            S1CustomerIdentityResolver identityResolver) {
         this.transferRepository = transferRepository;
-        this.ownerResolver = ownerResolver;
+        this.identityResolver = identityResolver;
     }
 
     public enum PublicStatus {
@@ -66,8 +66,7 @@ public class CustomerTransferStatusController {
     public ResponseEntity<CustomerTransferStatusDto> getStatus(
             @PathVariable UUID id,
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-        UUID ownerId = ownerResolver.resolveOwnerId(authorization)
-                .orElseThrow(OwnerResolver.AuthenticationException::new);
+        UUID ownerId = identityResolver.authenticate(authorization, null).userId();
         Transfer transfer = transferRepository.findByIdAndOwnerId(id, ownerId)
                 .orElseThrow(() -> new java.util.NoSuchElementException("Transfer not found"));
         return ResponseEntity.ok(CustomerTransferStatusDto.from(transfer));
