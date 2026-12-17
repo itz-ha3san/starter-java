@@ -361,6 +361,22 @@ class S1TransferAccountCheckServiceTest {
                 () -> new S1AccountClient(s1Stub.baseUrl()).getCurrentUserId(TOKEN, CORRELATION_ID));
     }
 
+
+    @Test
+    void rejectsStaffIdentityEvenWhenS1AuthMeAcceptsItsAccessToken() {
+        s1Stub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(
+                        urlEqualTo(S1AccountClient.CURRENT_USER_PATH))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"id":"0192a7e4-0000-7000-8000-000000000001",
+                                 "status":"ACTIVE","role":"OFFICER"}
+                                """)));
+
+        assertThrows(S1AccountClient.S1AuthenticationException.class,
+                () -> new S1AccountClient(s1Stub.baseUrl()).getCurrentUserId(TOKEN, CORRELATION_ID));
+    }
+
     private static String problem(int status, String code) {
         return "{\"type\":\"about:blank\",\"title\":\"S1 error\",\"status\":"
                 + status + ",\"code\":\"" + code + "\",\"detail\":\"S1 test error\"}";
