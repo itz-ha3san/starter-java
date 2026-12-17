@@ -1,6 +1,8 @@
 package edu.softwarelab.starter.integration.s1;
 
 import java.util.UUID;
+import java.net.URI;
+import java.net.http.HttpClient;
 import java.time.Duration;
 import edu.softwarelab.starter.integration.OutboundHttpRetry;
 
@@ -14,7 +16,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 
 /** HTTP consumer for the S1 transfer-check contract (openapi/S1.yaml). */
 @Component
@@ -26,11 +28,11 @@ public class S1AccountClient {
     private final RestClient restClient;
 
     public S1AccountClient(String baseUrl) {
-        this(RestClient.builder(), baseUrl, 500, 2_000);
+        this(RestClient.builder(), baseUrl, 500, 2_000, false);
     }
 
     public S1AccountClient(String baseUrl, int connectTimeoutMs, int readTimeoutMs) {
-        this(RestClient.builder(), baseUrl, connectTimeoutMs, readTimeoutMs);
+        this(RestClient.builder(), baseUrl, connectTimeoutMs, readTimeoutMs, false);
     }
 
     @Autowired
@@ -38,14 +40,44 @@ public class S1AccountClient {
             RestClient.Builder builder,
             @Value("${s1.base-url}") String baseUrl,
             @Value("${s1.connect-timeout-ms:500}") int connectTimeoutMs,
-            @Value("${s1.read-timeout-ms:2000}") int readTimeoutMs) {
+            @Value("${s1.read-timeout-ms:2000}") int readTimeoutMs,
+            @Value("${s1.allow-insecure-http:false}") boolean allowInsecureHttp) {
         if (connectTimeoutMs < 1 || readTimeoutMs < 1) {
             throw new IllegalArgumentException("S1 HTTP timeouts must be positive");
         }
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
+        URI endpoint = validateBaseUri(baseUrl, allowInsecureHttp);
+        HttpClient httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofMillis(connectTimeoutMs))
+                // Never forward a bearer credential to a redirect target.
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .version(HttpClient.Version.HTTP_1_1)
+                .build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
-        this.restClient = builder.baseUrl(baseUrl).requestFactory(requestFactory).build();
+        this.restClient = builder.baseUrl(endpoint.toString()).requestFactory(requestFactory).build();
+    }
+
+    private static URI validateBaseUri(String baseUrl, boolean allowInsecureHttp) {
+        final URI uri;
+        try {
+            uri = URI.create(baseUrl);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("S1 base URL is invalid", ex);
+        }
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        if (!uri.isAbsolute() || host == null || uri.getUserInfo() != null
+                || uri.getQuery() != null || uri.getFragment() != null
+                || !("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme))) {
+            throw new IllegalArgumentException("S1 base URL must be an absolute HTTP(S) origin without credentials or query");
+        }
+        boolean loopback = "localhost".equalsIgnoreCase(host)
+                || "127.0.0.1".equals(host) || "::1".equals(host);
+        if (!"https".equalsIgnoreCase(scheme) && !loopback && !allowInsecureHttp) {
+            throw new IllegalArgumentException(
+                    "S1 must use HTTPS outside loopback; S1_ALLOW_INSECURE_HTTP is development-only");
+        }
+        return uri;
     }
 
     /**
