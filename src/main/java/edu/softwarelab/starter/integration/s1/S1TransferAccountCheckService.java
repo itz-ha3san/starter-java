@@ -34,13 +34,13 @@ public class S1TransferAccountCheckService {
                 sourceSheba, destinationSheba, customerBearerToken, correlationId);
         verifyOwnerBinding(result, expectedOwnerId);
 
-        if (!result.source().active()) {
+        if (!Boolean.TRUE.equals(result.source().active())) {
             throw new TransferNotAllowedException("Source account is not active");
         }
         if (amount > result.source().limit().amount()) {
             throw new TransferNotAllowedException("Transfer amount exceeds source account limit");
         }
-        if (!result.destination().found()) {
+        if (!Boolean.TRUE.equals(result.destination().found())) {
             throw new TransferNotAllowedException("Destination account was not found by S1");
         }
         if (!Boolean.TRUE.equals(result.destination().active())) {
@@ -78,10 +78,10 @@ public class S1TransferAccountCheckService {
         if (amount > result.source().limit().amount()) {
             throw new TransferNotAllowedException("Transfer amount exceeds source account limit");
         }
-        if (result.destination().found() && !Boolean.TRUE.equals(result.destination().active())) {
+        if (Boolean.TRUE.equals(result.destination().found()) && !Boolean.TRUE.equals(result.destination().active())) {
             throw new TransferNotAllowedException("Destination account is not active");
         }
-        UUID destinationId = result.destination().found()
+        UUID destinationId = Boolean.TRUE.equals(result.destination().found())
                 ? result.destination().account_id() : null;
         return new CheckedAccounts(result.source().account_id(), destinationId,
                 result.source().limit().amount(), result.source().limit().currency());
