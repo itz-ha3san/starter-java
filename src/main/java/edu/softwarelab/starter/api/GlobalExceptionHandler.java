@@ -29,8 +29,8 @@ import edu.softwarelab.starter.integration.s1.S1TransferRecheckService;
 import edu.softwarelab.starter.integration.s1.S1TransferAccountCheckService;
 import edu.softwarelab.starter.service.TransferService.IdempotencyKeyReusedException;
 import edu.softwarelab.starter.service.S4ManualRiskDecisionService;
-import edu.softwarelab.starter.api.TransferController.CustomerAuthenticationRequiredException;
 import edu.softwarelab.starter.security.OwnerResolver;
+import edu.softwarelab.starter.security.S1CustomerIdentityResolver;
 
 /** Maps application and upstream exceptions to the public Problem Details contract. */
 @RestControllerAdvice
@@ -87,10 +87,11 @@ public class GlobalExceptionHandler {
                 "The transfer is not allowed for the supplied accounts or amount");
     }
 
-    @ExceptionHandler(CustomerAuthenticationRequiredException.class)
-    public ResponseEntity<ProblemDetail> handleMissingCustomerToken(CustomerAuthenticationRequiredException ignored) {
+    @ExceptionHandler(S1CustomerIdentityResolver.AuthenticationException.class)
+    public ResponseEntity<ProblemDetail> handleS1CustomerAuthentication(
+            S1CustomerIdentityResolver.AuthenticationException ignored) {
         return problem(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Authentication required",
-                "A valid S1 customer Bearer token is required");
+                "A valid S1 customer access token is required");
     }
 
     @ExceptionHandler(OwnerResolver.AuthenticationException.class)
