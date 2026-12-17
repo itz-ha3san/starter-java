@@ -141,18 +141,21 @@ public class S1AccountClient {
         }
         if (response == null || response.source() == null
                 || response.source().account_id() == null
+                || response.source().owner_id() == null
+                || response.source().active() == null
                 || response.source().limit() == null
                 || response.source().limit().amount() < 0
                 || !"IRR".equals(response.source().limit().currency())
-                || response.destination() == null) {
+                || response.destination() == null
+                || response.destination().found() == null) {
             throw new S1UnavailableException("S1 returned an incomplete transfer-check response");
         }
-        if (response.destination().found()
+        if (Boolean.TRUE.equals(response.destination().found())
                 && (response.destination().account_id() == null
                     || response.destination().active() == null)) {
             throw new S1UnavailableException("S1 marked destination found without account identity/state");
         }
-        if (!response.destination().found()
+        if (Boolean.FALSE.equals(response.destination().found())
                 && (response.destination().account_id() != null
                     || response.destination().active() != null)) {
             throw new S1UnavailableException("S1 returned inconsistent not-found destination fields");
@@ -181,8 +184,8 @@ public class S1AccountClient {
     }
 
     public record Money(long amount, String currency) { }
-    public record SourceAccount(UUID account_id, UUID owner_id, boolean active, Money limit) { }
-    public record DestinationAccount(boolean found, UUID account_id, Boolean active) { }
+    public record SourceAccount(UUID account_id, UUID owner_id, Boolean active, Money limit) { }
+    public record DestinationAccount(Boolean found, UUID account_id, Boolean active) { }
     public record TransferCheckResponse(SourceAccount source, DestinationAccount destination) { }
 
     public static class S1UnavailableException extends RuntimeException {
