@@ -1,0 +1,962 @@
+openapi: 3.1.0
+info:
+  title: S1 - Customer & Account Management (LabBank)
+  version: 1.0.0
+  description: |
+    Contract of the S1 service (ACC1-S). It lists all MVP endpoints: the ones already implemented and the
+    planned ones (marked "Planned").
+
+    Standards of the project document (section 3) are followed: paths under `/api/v1`, money as
+    `{amount, currency}` (integer Rial), UUID ids, ISO 8601 UTC time, RFC 9457 errors with a `code`,
+    cursor pagination (`limit` max 200 + `cursor`), `snake_case` field names.
+
+    Validation errors are `400 VALIDATION_ERROR` (GEN-06).
+
+    The access token (JWT) is described at `components.securitySchemes.bearerAuth`: only S1 reads it.
+servers:
+  - url: http://localhost:8081/api/v1
+    description: S1 on a developer machine
+tags:
+  - name: auth
+    description: Login, refresh and the current user
+  - name: users
+    description: Customers (registration, profile, status)
+  - name: accounts
+    description: Bank accounts (loop endpoint for S2, transfer check for S3)
+paths:
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Log in with national code and password
+      description: |
+        Only ACTIVE users get a token. After 5 wrong passwords the account is locked for 15 minutes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              national_code: '0013542419'
+              password: Str0ng-pass1
+      responses:
+        '200':
+          description: Tokens of the user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/LoginLocked'
+  /auth/refresh:
+    post:
+      tags: [auth]
+      operationId: refreshToken
+      summary: Exchange a refresh token for a new pair of tokens
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+            example:
+              refresh_token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e30.signature
+      responses:
+        '200':
+          description: New tokens.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /auth/me:
+    get:
+      tags: [auth]
+      operationId: getCurrentUser
+      summary: Profile of the logged-in user
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The current user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /users:
+    post:
+      tags: [users]
+      operationId: registerUser
+      summary: Register a new user
+      description: The status of a new user is ACTIVE and the role is USER. The national code must be unique.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCreate'
+            example:
+              national_code: '0013542419'
+              name: Ali Rezaei
+              birth_date: '1995-03-21'
+              phone_number: '09123456789'
+              address: Tehran, Azadi St., No. 10
+              postal_code: '1593656789'
+              password: Str0ng-pass1
+      responses:
+        '201':
+          description: The new user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    get:
+      tags: [users]
+      operationId: listUsers
+      summary: List or search users
+      description: |
+        A normal user only sees his own record; staff (ADMIN, MANAGER, OFFICER) see everybody.
+        Results are ordered by id.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: national_code
+          in: query
+          required: false
+          description: Exact national code to look for (Persian digits are accepted).
+          schema:
+            type: string
+            pattern: '^[0-9]{10}$'
+          example: '0013542419'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of users.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserList'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /users/{user_id}:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    get:
+      tags: [users]
+      operationId: getUser
+      summary: Profile of a user
+      description: |
+        A user can read his own profile; staff (ADMIN, MANAGER, OFFICER) can read any profile. A normal user gets 403 for any
+        other id, even when the id does not exist.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The user. No sensitive field (password hash, lock counters) is returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [users]
+      operationId: updateUser
+      summary: Update the contact information of a user
+      description: |
+        Replaces the phone number, address and postal code (all three are required).
+        Other fields can not be changed here. A user can edit his own profile; an ADMIN can edit any profile.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserUpdate'
+            example:
+              phone_number: '09129998877'
+              address: Tehran, Enghelab St., No. 5
+              postal_code: '1946813561'
+      responses:
+        '200':
+          description: The user with the new values.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /users/{user_id}/status:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    patch:
+      tags: [users]
+      operationId: updateUserStatus
+      summary: Change the status of a user
+      description: |
+        Only ADMIN, MANAGER (branch manager) or OFFICER (compliance officer). Nobody can change his own status (409).
+        A BLOCKED or INACTIVE user can not log in and all his tokens stop working. His accounts are not changed.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserStatusUpdate'
+            example:
+              status: BLOCKED
+              reason: Court order
+      responses:
+        '200':
+          description: The user with the new status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /accounts:
+    post:
+      tags: [accounts]
+      operationId: createAccount
+      summary: Open a new account for a user
+      description: |
+        A customer opens an account for himself; ADMIN, MANAGER and OFFICER can open one for any user.
+        The owner must exist (404) and be ACTIVE (400 with code `USER_NOT_ACTIVE`). A user can have at most 5 ACTIVE accounts (409); BLOCKED and INACTIVE accounts do not count.
+        The Sheba number is generated by S1. After the account is saved, S1 tells S2 that the account was created.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountCreate'
+            example:
+              user_id: 0192a7e4-0000-7000-8000-000000000001
+              account_type: CURRENT
+      responses:
+        '201':
+          description: The new account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    get:
+      tags: [accounts]
+      operationId: listAccounts
+      summary: List or search accounts
+      description: Find an account by Sheba number, or list the accounts of a user.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: sheba_number
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/Sheba'
+        - name: user_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of accounts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountList'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /accounts/transfer-check:
+    post:
+      tags: [accounts]
+      operationId: checkTransferAccounts
+      summary: Check the source and destination account of a transfer (S3)
+      description: |
+        Order of the checks: source account exists (else 404) -> token is valid for the source account (else 401)
+        -> destination account (`destination.found` is false when it is not a LabBank account).
+        Details: `docs/contracts/s1-transfer-check.openapi.yaml`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferCheckRequest'
+            example:
+              source_sheba: IR740990000000000000000001
+              destination_sheba: IR470990000000000000000002
+      responses:
+        '200':
+          description: Source info and destination info.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferCheckResult'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /accounts/{account_id}:
+    parameters:
+      - $ref: '#/components/parameters/AccountId'
+    get:
+      tags: [accounts]
+      operationId: getAccount
+      summary: Details and status of an account
+      description: The owner of the account or staff (ADMIN, MANAGER, OFFICER). Anybody else gets 404.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+              examples:
+                active:
+                  summary: An ACTIVE account
+                  value:
+                    id: 0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11
+                    user_id: 0192a7e4-0000-7000-8000-000000000001
+                    sheba_number: IR740990000000000000000001
+                    status: ACTIVE
+                    account_type: CURRENT
+                    currency: IRR
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /accounts/{account_id}/status:
+    parameters:
+      - $ref: '#/components/parameters/AccountId'
+    patch:
+      tags: [accounts]
+      operationId: updateAccountStatus
+      summary: Change the status of an account
+      description: |
+        Only staff (ADMIN, MANAGER, OFFICER). The change does not touch the other accounts of the owner or the owner.
+        After the status is saved, S1 tells S2 with a boolean (`active`).
+        Making an account ACTIVE again is refused (409) when the owner already has 5 ACTIVE accounts.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountStatusUpdate'
+            example:
+              status: BLOCKED
+      responses:
+        '200':
+          description: The account with the new status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /accounts/{account_id}/transfer-limit:
+    parameters:
+      - $ref: '#/components/parameters/AccountId'
+    get:
+      tags: [accounts]
+      operationId: getTransferLimit
+      summary: Transfer limit of an account
+      description: The owner of the account or staff (ADMIN, MANAGER, OFFICER). Anybody else gets 404.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The transfer limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Money'
+              example:
+                amount: 50000000
+                currency: IRR
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [accounts]
+      operationId: updateTransferLimit
+      summary: Set the transfer limit of an account
+      description: Only staff (ADMIN, MANAGER, OFFICER). The limit is the highest amount of one transfer from this account.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferLimitUpdate'
+            example:
+              amount: 200000000
+      responses:
+        '200':
+          description: The new transfer limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Money'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        The access token that `POST /auth/login` (or `POST /auth/refresh`) returns, sent as
+        `Authorization: Bearer <token>`.
+
+        **Only S1 reads this token.** Other services (for example S3) pass it on unchanged; they never verify, decode
+        or store it. S1 checks it and answers `401 UNAUTHORIZED` when it is not good.
+
+        Format (so that nobody has to guess):
+        - Signed JWT, algorithm `HS256`, with a secret that only S1 knows (`JWT_SECRET`). There is no JWKS endpoint, no
+          public key and no key id: a token can be checked only by S1.
+        - Claims: `sub` = the id of the user (a UUID v7 as a string, the same value as `User.id`), `type` = `access`
+          (`refresh` for a refresh token, which is refused where an access token is needed), `ver` = the token version
+          of the user, `iat` and `exp` = seconds since 1970 (UTC). There is no `iss`, no `aud`, and no role or scope:
+          the role of the user is read from the database at every request.
+        - Lifetime: access token 15 minutes, refresh token 7 days (`ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS`).
+          The client refreshes with `POST /auth/refresh`; a service never does.
+        - Revocation: blocking or deactivating a user makes all his tokens invalid at once (`ver` grows). The next call
+          with such a token gets `401`.
+        - Key rotation: there is none. To change the secret, S1 is restarted with a new `JWT_SECRET`; all tokens become
+          invalid and the users log in again.
+        - Clock: only S1 checks `exp`, with its own clock, so the clocks of other services do not matter.
+  parameters:
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      description: Id of the user.
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Same key and same body give the first answer again (header `Idempotent-Replay: true`).
+        Same key with another body gives 409 `IDEMPOTENCY_KEY_REUSED`. Only successful answers are remembered.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+    AccountId:
+      name: account_id
+      in: path
+      required: true
+      description: Id of the account.
+      schema:
+        type: string
+        format: uuid
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Page size.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: The `next_cursor` of the previous page.
+      schema:
+        type: string
+  responses:
+    ValidationError:
+      description: Invalid or incomplete input.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://errors.labbank.example/validation-error
+            title: Validation error
+            status: 400
+            code: VALIDATION_ERROR
+            detail: Invalid or incomplete input
+            correlation_id: 0192a7e5-3b0d-7c55-9a51-0c7e2b1d8f40
+            errors:
+              - field: phone_number
+                message: Phone number is not valid
+    Unauthorized:
+      description: Wrong credentials, or the token is missing, expired or not valid.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://errors.labbank.example/unauthorized
+            title: Unauthorized
+            status: 401
+            code: UNAUTHORIZED
+            detail: Token is not valid
+            correlation_id: 0192a7e5-3b0d-7c55-9a51-0c7e2b1d8f40
+    Forbidden:
+      description: The user is not allowed to do this (not the owner, not an admin, or not ACTIVE).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://errors.labbank.example/forbidden
+            title: Forbidden
+            status: 403
+            code: FORBIDDEN
+            detail: You are not allowed to do this
+            correlation_id: 0192a7e5-3b0d-7c55-9a51-0c7e2b1d8f40
+    NotFound:
+      description: The resource does not exist.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://errors.labbank.example/not-found
+            title: Not found
+            status: 404
+            code: NOT_FOUND
+            detail: No resource with this id
+            correlation_id: 0192a7e5-3b0d-7c55-9a51-0c7e2b1d8f40
+    Conflict:
+      description: Conflict with the current state (for example a duplicate national code).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://errors.labbank.example/conflict
+            title: Conflict
+            status: 409
+            code: CONFLICT
+            detail: National code already exists
+            correlation_id: 0192a7e5-3b0d-7c55-9a51-0c7e2b1d8f40
+    LoginLocked:
+      description: Too many wrong passwords; the account is locked for a while.
+      headers:
+        Retry-After:
+          description: Seconds until the lock ends.
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://errors.labbank.example/login-temporarily-locked
+            title: Login temporarily locked
+            status: 429
+            code: LOGIN_TEMPORARILY_LOCKED
+            detail: Too many failed attempts, try again later
+            correlation_id: 0192a7e5-3b0d-7c55-9a51-0c7e2b1d8f40
+  schemas:
+    Problem:
+      type: object
+      description: RFC 9457 problem details (GEN-06).
+      required: [type, title, status, code, detail]
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        code:
+          type: string
+          description: A code of the shared list (VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, CONFLICT, ...) or a service code.
+        detail:
+          type: string
+        correlation_id:
+          type: [string, 'null']
+        errors:
+          type: array
+          description: Only for VALIDATION_ERROR.
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+    Money:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Amount in Rial. Never a float (GEN-03).
+        currency:
+          type: string
+          enum: [IRR]
+    Sheba:
+      type: string
+      pattern: '^IR[0-9]{24}$'
+      description: IBAN in the Iranian format. Digits 5 to 7 are the bank code; LabBank is `099`.
+    UserStatus:
+      type: string
+      enum: [ACTIVE, INACTIVE, BLOCKED]
+    AccountStatus:
+      type: string
+      enum: [ACTIVE, INACTIVE, BLOCKED]
+    LoginRequest:
+      type: object
+      required: [national_code, password]
+      additionalProperties: false
+      properties:
+        national_code:
+          type: string
+        password:
+          type: string
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      additionalProperties: false
+      properties:
+        refresh_token:
+          type: string
+    TokenResponse:
+      type: object
+      required: [access_token, refresh_token, token_type, expires_in]
+      properties:
+        access_token:
+          type: string
+        refresh_token:
+          type: string
+        token_type:
+          type: string
+          enum: [bearer]
+        expires_in:
+          type: integer
+          description: Lifetime of the access token in seconds.
+      examples:
+        - access_token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e30.signature
+          refresh_token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e31.signature
+          token_type: bearer
+          expires_in: 900
+    User:
+      type: object
+      required: [id, national_code, name, birth_date, status, phone_number, address, postal_code, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        national_code:
+          type: string
+          pattern: '^[0-9]{10}$'
+        name:
+          type: string
+          maxLength: 100
+        birth_date:
+          type: string
+          format: date
+        status:
+          $ref: '#/components/schemas/UserStatus'
+        phone_number:
+          type: string
+          pattern: '^09[0-9]{9}$'
+        address:
+          type: string
+          maxLength: 255
+        postal_code:
+          type: string
+          pattern: '^[0-9]{10}$'
+        role:
+          type: string
+          enum: [USER, ADMIN, MANAGER, OFFICER]
+      examples:
+        - id: 0192a7e4-0000-7000-8000-000000000001
+          national_code: '0013542419'
+          name: Ali Rezaei
+          birth_date: '1995-03-21'
+          status: ACTIVE
+          phone_number: '09123456789'
+          address: Tehran, Azadi St., No. 10
+          postal_code: '1593656789'
+          role: USER
+    UserCreate:
+      type: object
+      required: [national_code, name, birth_date, phone_number, address, postal_code, password]
+      additionalProperties: false
+      properties:
+        national_code:
+          type: string
+          pattern: '^[0-9]{10}$'
+          description: Valid Iranian national code (check digit); unique.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        birth_date:
+          type: string
+          format: date
+          description: Not in the future.
+        phone_number:
+          type: string
+          pattern: '^09[0-9]{9}$'
+        address:
+          type: string
+          minLength: 5
+          maxLength: 255
+        postal_code:
+          type: string
+          pattern: '^[0-9]{10}$'
+        password:
+          type: string
+          minLength: 8
+          description: At most 72 bytes (bcrypt).
+    UserUpdate:
+      type: object
+      required: [phone_number, address, postal_code]
+      additionalProperties: false
+      properties:
+        phone_number:
+          type: string
+          pattern: '^09[0-9]{9}$'
+        address:
+          type: string
+          minLength: 5
+          maxLength: 255
+        postal_code:
+          type: string
+          pattern: '^[0-9]{10}$'
+    UserStatusUpdate:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status:
+          $ref: '#/components/schemas/UserStatus'
+        reason:
+          type: string
+          maxLength: 255
+          description: Optional reason, kept in the audit log.
+    UserList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+        next_cursor:
+          type: [string, 'null']
+          description: Null on the last page.
+    AccountType:
+      type: string
+      enum: [CURRENT, SAVINGS, DEPOSIT]
+    Account:
+      type: object
+      required: [id, user_id, sheba_number, status, account_type, currency]
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+          description: The owner.
+        sheba_number:
+          $ref: '#/components/schemas/Sheba'
+        status:
+          $ref: '#/components/schemas/AccountStatus'
+        account_type:
+          $ref: '#/components/schemas/AccountType'
+        currency:
+          type: string
+          enum: [IRR]
+          description: ISO 4217 code of the currency of the account (GEN-03).
+      examples:
+        - id: 0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11
+          user_id: 0192a7e4-0000-7000-8000-000000000001
+          sheba_number: IR740990000000000000000001
+          status: ACTIVE
+          account_type: CURRENT
+          currency: IRR
+    AccountCreate:
+      type: object
+      required: [user_id]
+      additionalProperties: false
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        account_type:
+          $ref: '#/components/schemas/AccountType'
+          default: CURRENT
+    AccountList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Account'
+        next_cursor:
+          type: [string, 'null']
+    AccountStatusUpdate:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status:
+          $ref: '#/components/schemas/AccountStatus'
+    TransferLimitUpdate:
+      type: object
+      required: [amount]
+      additionalProperties: false
+      properties:
+        amount:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1000000000000
+          description: Amount in Rial (GEN-03). Never a float.
+    TransferCheckRequest:
+      type: object
+      required: [source_sheba, destination_sheba]
+      additionalProperties: false
+      properties:
+        source_sheba:
+          $ref: '#/components/schemas/Sheba'
+        destination_sheba:
+          $ref: '#/components/schemas/Sheba'
+    TransferCheckResult:
+      type: object
+      required: [source, destination]
+      properties:
+        source:
+          type: object
+          required: [account_id, owner_id, active, limit]
+          properties:
+            account_id:
+              type: string
+              format: uuid
+            owner_id:
+              type: string
+              format: uuid
+              description: Id of the real owner of the source account, read from the database of S1.
+            active:
+              type: boolean
+            limit:
+              $ref: '#/components/schemas/Money'
+        destination:
+          type: object
+          required: [found, account_id, active]
+          properties:
+            found:
+              type: boolean
+            account_id:
+              type: [string, 'null']
+              format: uuid
+            active:
+              type: [boolean, 'null']
