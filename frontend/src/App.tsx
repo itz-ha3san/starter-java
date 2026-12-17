@@ -70,7 +70,6 @@ export default function App() {
   const [completed, setCompleted] = useState(false)
 
   const [customerToken, setCustomerToken] = useState('')
-  const [ownerToken, setOwnerToken] = useState('')
 
   const [sourceAccount, setSourceAccount] = useState('001200456789')
   const [sourceSheba, setSourceSheba] = useState('IR120990000000000000000001')
@@ -172,19 +171,6 @@ export default function App() {
         setSubmission(currentSubmission)
       }
 
-      const headers: Record<string, string> = {
-        'Idempotency-Key': currentSubmission.idempotencyKey,
-        'X-Correlation-ID': currentSubmission.correlationId,
-      }
-
-      if (ownerToken.trim()) {
-        headers.Authorization = `Bearer ${ownerToken.trim()}`
-        headers['X-S1-Customer-Token'] = customerToken.trim()
-      } else {
-        // Local development mode: legacy Customer Bearer token.
-        headers.Authorization = `Bearer ${customerToken.trim()}`
-      }
-
       const { data, error: apiError } = await api.POST('/transfers', {
         params: {
           header: {
@@ -193,10 +179,7 @@ export default function App() {
           },
         },
         headers: {
-          Authorization: headers.Authorization,
-          ...(headers['X-S1-Customer-Token']
-              ? { 'X-S1-Customer-Token': headers['X-S1-Customer-Token'] }
-              : {}),
+          Authorization: `Bearer ${customerToken.trim()}`,
         },
         body: currentSubmission.body as never,
       })
@@ -256,13 +239,16 @@ export default function App() {
     setMessage('')
 
     try {
+      if (!customerToken.trim()) {
+        setError('برای مشاهده انتقال، توکن معتبر مشتری S1 الزامی است.')
+        return
+      }
+
       const { data, error: apiError } = await api.GET('/transfers/{id}', {
         params: {
           path: { id: queryId.trim() },
         },
-        ...(ownerToken.trim()
-            ? { headers: { Authorization: `Bearer ${ownerToken.trim()}` } }
-            : {}),
+        headers: { Authorization: `Bearer ${customerToken.trim()}` },
       })
 
       if (apiError) {
@@ -301,8 +287,8 @@ export default function App() {
               <p className="eyebrow">AUTHENTICATION</p>
               <h2>اطلاعات احراز هویت</h2>
             </div>
-            <span className={ownerToken.trim() ? 'auth-badge ready' : 'auth-badge local'}>
-            {ownerToken.trim() ? 'Owner JWT وارد شده' : 'حالت توسعه محلی'}
+            <span className={customerToken.trim() ? 'auth-badge ready' : 'auth-badge local'}>
+            {customerToken.trim() ? 'توکن مشتری وارد شده' : 'نیازمند احراز هویت'}
           </span>
           </div>
 
@@ -320,23 +306,10 @@ export default function App() {
               <small>برای ایجاد انتقال الزامی است.</small>
             </label>
 
-            <label className="field field-full">
-              <span>توکن S3 Owner JWT</span>
-              <input
-                  type="password"
-                  autoComplete="off"
-                  value={ownerToken}
-                  onChange={(e) => setOwnerToken(e.target.value)}
-                  placeholder="در حالت محلی خالی بگذارید"
-              />
-              <small>
-                برای احراز هویت Production و دریافت تاریخچه انتقال‌ها لازم است.
-              </small>
-            </label>
           </div>
         </section>
 
-        <TransferHistory ownerToken={ownerToken} />
+        <TransferHistory customerToken={customerToken} />
 
         <section className="panel">
           <div className="section-heading">
