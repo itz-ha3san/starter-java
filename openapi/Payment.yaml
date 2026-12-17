@@ -137,11 +137,12 @@ paths:
       operationId: listTransfers
       summary: List the authenticated customer's transfers
       description: >-
-        Returns transfers belonging only to the authenticated owner. The
-        authenticated owner is derived from the Bearer JWT; clients cannot
-        supply or override owner identity. Time and status filters are applied
-        before keyset pagination. The runtime endpoint is delivered with the
-        owner-scoped repository integration in KAN-47 and KAN-99.
+        Returns transfers belonging only to the authenticated S1 customer.
+        S3 sends the supplied Bearer access token to S1 GET /api/v1/auth/me
+        for validation and obtains the canonical user UUID. S3 does not decode,
+        verify, cache or persist the HS256 token. Clients cannot supply or
+        override the owner identity. Time and status filters are applied before
+        keyset pagination.
       tags: [transfers]
       security:
         - bearerAuth: []
@@ -167,30 +168,24 @@ paths:
       operationId: createTransfer
       summary: Create a new transfer request
       description: >-
-        Requires two independent credentials. Authorization contains the
-        short-lived S1-issued Owner JWT for audience labbank-s3-pay. The
-        X-S1-Customer-Token header contains the raw S1 customer access token
-        without a Bearer prefix; S3 forwards it to S1 as Authorization: Bearer
-        for transfer-check. S3 compares the source.owner_id returned by S1 with
-        the Owner JWT owner_id before persisting a transfer or creating any
-        outbox command. A mismatch or incomplete S1 identity response fails
-        closed. S3 persists only account UUIDs returned by S1. It then queues
-        the S4-RSK REST assessment through the transactional outbox. S4's
-        initial REVIEW result waits for a later asynchronous HTTP callback; no
-        funds move before that decision and the downstream Saga permits it.
+        Authorization contains the S1-issued Customer Access Token returned by
+        POST /api/v1/auth/login or /api/v1/auth/refresh. S3 validates the token
+        by calling S1 GET /api/v1/auth/me and obtains the canonical user UUID;
+        S3 never decodes or verifies the HS256 token. The same token is forwarded
+        to S1 POST /api/v1/accounts/transfer-check as Authorization: Bearer.
+        S1 validates source ownership and returns source.owner_id from its
+        database. S3 requires that UUID to match the user id returned by auth/me
+        before persisting a transfer or creating any outbox command. Missing,
+        malformed or mismatched owner identity fails closed. S3 persists only
+        account UUIDs returned by S1, never the customer token. It then queues
+        the S4-RSK REST assessment through the transactional outbox. An initial
+        REVIEW result waits for a later authenticated asynchronous S4 callback;
+        no funds move before that decision and the downstream Saga permits it.
         The Idempotency-Key header is required for idempotent API creation.
       tags: [transfers]
       security:
         - bearerAuth: []
       parameters:
-        - name: X-S1-Customer-Token
-          in: header
-          required: true
-          description: Raw S1 customer access token; do not include the Bearer prefix. S3 forwards it only to S1 transfer-check.
-          schema:
-            type: string
-            minLength: 1
-            maxLength: 8192
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/CorrelationId'
       requestBody:
@@ -313,11 +308,12 @@ paths:
       operationId: getCustomerTransferStatus
       summary: Get the authenticated customer's public transfer status
       description: >-
-        Read-only customer inquiry. The owner is resolved from the Bearer JWT
-        and enforced in the repository query using both transfer id and owner_id.
+        Read-only customer inquiry. S3 validates the supplied S1 Customer
+        Access Token through GET /api/v1/auth/me, then enforces the returned
+        user UUID in the repository query using both transfer id and owner_id.
         A missing transfer and a transfer owned by another customer return the
-        same 404 response. This endpoint is separate from the backward-compatible,
-        unauthenticated neighbor status endpoint.
+        same 404 response. This endpoint is separate from the neighbor status
+        endpoint.
       tags: [transfers]
       security:
         - bearerAuth: []
@@ -342,9 +338,12 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: >-
-        Short-lived S1-issued RS256 Owner JWT. S3 validates it against the
-        pinned S1 JWKS with issuer labbank-s1-acc, audience labbank-s3-pay,
-        token_use=s3_owner and owner_id UUID.
+        S1 Customer Access Token returned by /api/v1/auth/login or
+        /api/v1/auth/refresh. It is an HS256 JWT validated only by S1.
+        S3 forwards it unchanged to S1 /api/v1/auth/me and
+        /api/v1/accounts/transfer-check. S3 must not decode, verify, cache,
+        log or persist the token. Access tokens expire after 15 minutes;
+        refresh tokens are not accepted by S1 endpoints requiring access tokens.
   parameters:
     TransferId:
       name: id
