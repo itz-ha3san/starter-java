@@ -124,10 +124,12 @@ public class S1AccountClient {
             }
             throw new S1UnavailableException("S1 current-user lookup failed", ex);
         }
-        if (response == null || response.id() == null || !"ACTIVE".equals(response.status())) {
-            // The /auth/me contract returns the authenticated user profile.
-            // Treat a missing identity or a non-active account as a provider/auth failure.
-            throw new S1AuthenticationException("S1 returned no active authenticated user", null);
+        if (response == null || response.id() == null
+                || !"ACTIVE".equals(response.status())
+                || !"USER".equals(response.role())) {
+            // S3 is a customer payment channel: staff identities are never
+            // accepted as customer owners, even if S1 authenticates the staff token.
+            throw new S1AuthenticationException("S1 did not resolve an active customer identity", null);
         }
         return response.id();
     }
@@ -203,7 +205,7 @@ public class S1AccountClient {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record CurrentUserResponse(UUID id, String status) { }
+    public record CurrentUserResponse(UUID id, String status, String role) { }
 
     public record TransferCheckRequest(String source_sheba, String destination_sheba) {
         public TransferCheckRequest {
