@@ -21,6 +21,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 public class S1AccountClient {
     private static final Logger log = LoggerFactory.getLogger(S1AccountClient.class);
     static final String TRANSFER_CHECK_PATH = "/api/v1/accounts/transfer-check";
+    static final String CURRENT_USER_PATH = "/api/v1/auth/me";
 
     private final RestClient restClient;
 
@@ -45,6 +46,57 @@ public class S1AccountClient {
         requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
         requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
         this.restClient = builder.baseUrl(baseUrl).requestFactory(requestFactory).build();
+    }
+
+    /**
+     * Ask S1 to validate the customer access token and return only the canonical
+     * user id needed for owner-scoped S3 queries. S3 never decodes the HS256 JWT.
+     */
+    public UUID getCurrentUserId(String bearerToken, String correlationId) {
+        if (bearerToken == null || bearerToken.isBlank()
+                || bearerToken.length() > 8192
+                || bearerToken.chars().anyMatch(Character::isWhitespace)) {
+            throw new IllegalArgumentException("S1 customer access token is required");
+        }
+        CurrentUserResponse response;
+        try {
+            response = restClient.get()
+                    .uri(CURRENT_USER_PATH)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + bearerToken)
+                    .headers(headers -> {
+                        if (correlationId != null && !correlationId.isBlank()) {
+                            headers.set("X-Correlation-ID", correlationId);
+                        }
+                    })
+                    .retrieve()
+                    .body(CurrentUserResponse.class);
+        } catch (RestClientResponseException ex) {
+            int status = ex.getStatusCode().value();
+            log.warn("upstream_request destination=S1:{} result=http_error status={} correlation_id={}",
+                    CURRENT_USER_PATH, status, safeCorrelation(correlationId));
+            if (status == 401 || status == 403) {
+                throw new S1AuthenticationException("S1 rejected the customer access token", ex);
+            }
+            if (status == 504) {
+                throw new S1TimeoutException("S1 current-user lookup timed out", ex);
+            }
+            throw new S1UnavailableException("S1 current-user lookup returned HTTP " + status, ex);
+        } catch (RestClientException ex) {
+            boolean timeout = OutboundHttpRetry.isTimeout(ex);
+            log.warn("upstream_request destination=S1:{} result={} correlation_id={}",
+                    CURRENT_USER_PATH, timeout ? "timeout" : "transport_error", safeCorrelation(correlationId));
+            if (timeout) {
+                throw new S1TimeoutException("S1 current-user lookup exceeded its configured deadline", ex);
+            }
+            throw new S1UnavailableException("S1 current-user lookup failed", ex);
+        }
+        if (response == null || response.id() == null || !"ACTIVE".equals(response.status())) {
+            // The /auth/me contract returns the authenticated user profile.
+            // Treat a missing identity or a non-active account as a provider/auth failure.
+            throw new S1AuthenticationException("S1 returned no active authenticated user", null);
+        }
+        return response.id();
     }
 
     public TransferCheckResponse checkTransferAccounts(String sourceSheba,
@@ -113,6 +165,8 @@ public class S1AccountClient {
     private static String safeCorrelation(String value) {
         return value == null || value.isBlank() ? "-" : value;
     }
+
+    public record CurrentUserResponse(UUID id, String status) { }
 
     public record TransferCheckRequest(String source_sheba, String destination_sheba) {
         public TransferCheckRequest {
