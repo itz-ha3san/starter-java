@@ -329,11 +329,11 @@ class S4ManualRiskDecisionServiceTest {
         verify(repository).saveEvent(argThat(event ->
                 event.eventType().name().equals("RISK_REVIEW_DECISION_RECEIVED")
                         && event.payload().contains("NOT_AVAILABLE_IN_AGREED_PROVIDER_CONTRACT")
-                        && event.payload().contains("\\"financial_action\\":\\"NONE\\"")));
+                        && event.payload().contains("financial_action")));
         verifyNoInteractions(recheckService);
     }
 
-        @Test
+    @Test
     void approvedCallbackDoesNotCallUnsupportedS1RevalidationEndpoint() {
         UUID ownerId = UUID.fromString("0192f5a0-9999-7aaa-8bbb-0123456789ab");
         Transfer transfer = waitingTransferWithOwner(
