@@ -136,7 +136,7 @@ class TransferControllerMvcTest {
     }
 
     @Test
-    void createTransferRejectsCustomerTokenRejectedByS1 throws Exception {
+    void createTransferRejectsCustomerTokenRejectedByS1() throws Exception {
 
         when(identityResolver.authenticate(eq("Bearer invalid-customer-token"), anyString()))
                 .thenThrow(new S1CustomerIdentityResolver.AuthenticationException());
@@ -155,7 +155,7 @@ class TransferControllerMvcTest {
     }
 
     @Test
-    void createTransferUsesOneCustomerTokenForS3AndS1 throws Exception {
+    void createTransferUsesOneCustomerTokenForS3AndS1() throws Exception {
         Transfer transfer = sampleTransfer();
 
         when(transferService.createTransfer(
