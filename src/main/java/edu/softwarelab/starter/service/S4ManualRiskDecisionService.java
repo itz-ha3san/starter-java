@@ -79,13 +79,14 @@ public class S4ManualRiskDecisionService {
         Transfer snapshot = transferRepository.findById(transactionId).orElse(null);
         Long expectedVersion = snapshot == null ? null : snapshot.version();
 
-        S1TransferRecheckService.RevalidationResult revalidation = null;
-        if (!preflight.skipRevalidation() && shouldRevalidate(snapshot, request)) {
-            revalidation = s1TransferRecheckService.revalidate(snapshot, correlationId);
-        }
-
+        // The agreed S1 provider contract exposes customer-authenticated
+        // transfer-check only. It does not expose a service identity or a
+        // post-review revalidation endpoint. A callback from S4 carries no
+        // customer credential, and S3 never persists customer access tokens.
+        // Therefore this phase intentionally relies on the successful S1
+        // transfer-check performed before the transfer was persisted.
         return transactionService.apply(transactionId, deliveryId, request,
-                correlationId, expectedVersion, revalidation);
+                correlationId, expectedVersion, null);
     }
 
     private static boolean isAllowedDecision(String decision) {
