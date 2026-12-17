@@ -314,6 +314,53 @@ class S1TransferAccountCheckServiceTest {
         s1Stub.verify(1, postRequestedFor(urlEqualTo(S1AccountClient.TRANSFER_CHECK_PATH)));
     }
 
+
+    @Test
+    void resolvesCurrentUserFromS1WithoutDecodingOrCachingCustomerToken() {
+        UUID userId = UUID.fromString("0192a7e4-0000-7000-8000-000000000001");
+        s1Stub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(
+                        urlEqualTo(S1AccountClient.CURRENT_USER_PATH))
+                .withHeader("Authorization", equalTo("Bearer " + TOKEN))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"id":"0192a7e4-0000-7000-8000-000000000001",
+                                 "status":"ACTIVE","role":"USER","national_code":"redacted"}
+                                """)));
+
+        assertEquals(userId, new S1AccountClient(s1Stub.baseUrl()).getCurrentUserId(TOKEN, CORRELATION_ID));
+
+        s1Stub.verify(1, getRequestedFor(urlEqualTo(S1AccountClient.CURRENT_USER_PATH))
+                .withHeader("Authorization", equalTo("Bearer " + TOKEN))
+                .withHeader("X-Correlation-ID", equalTo(CORRELATION_ID)));
+    }
+
+    @Test
+    void mapsInvalidCurrentUserTokenToAuthenticationFailure() {
+        s1Stub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(
+                        urlEqualTo(S1AccountClient.CURRENT_USER_PATH))
+                .willReturn(aResponse().withStatus(401)
+                        .withHeader("Content-Type", "application/problem+json")
+                        .withBody(problem(401, "UNAUTHORIZED"))));
+
+        assertThrows(S1AccountClient.S1AuthenticationException.class,
+                () -> new S1AccountClient(s1Stub.baseUrl()).getCurrentUserId(TOKEN, CORRELATION_ID));
+    }
+
+    @Test
+    void failsClosedWhenCurrentUserResponseHasNoActiveIdentity() {
+        s1Stub.stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(
+                        urlEqualTo(S1AccountClient.CURRENT_USER_PATH))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"id":"0192a7e4-0000-7000-8000-000000000001","status":"BLOCKED"}
+                                """)));
+
+        assertThrows(S1AccountClient.S1AuthenticationException.class,
+                () -> new S1AccountClient(s1Stub.baseUrl()).getCurrentUserId(TOKEN, CORRELATION_ID));
+    }
+
     private static String problem(int status, String code) {
         return "{\"type\":\"about:blank\",\"title\":\"S1 error\",\"status\":"
                 + status + ",\"code\":\"" + code + "\",\"detail\":\"S1 test error\"}";
@@ -381,6 +428,7 @@ class S1TransferAccountCheckServiceTest {
                 {
                   "source": {
                     "account_id": "%s",
+                    "owner_id": "%s",
                     "active": %s,
                     "limit": {"amount": 50000000, "currency": "IRR"}
                   },
@@ -390,7 +438,7 @@ class S1TransferAccountCheckServiceTest {
                     "active": %s
                   }
                 }
-                """.formatted(SOURCE_ID, sourceActive, DESTINATION_ID, destinationActive);
+                """.formatted(SOURCE_ID, OWNER_ID, sourceActive, DESTINATION_ID, destinationActive);
     }
 
     private static String destinationNotFoundResponseWithOwnerAndLimit(UUID ownerId, long limit) {
@@ -438,6 +486,7 @@ class S1TransferAccountCheckServiceTest {
                 {
                   "source": {
                     "account_id": "%s",
+                    "owner_id": "%s",
                     "active": %s,
                     "limit": {"amount": 50000000, "currency": "IRR"}
                   },
@@ -447,6 +496,6 @@ class S1TransferAccountCheckServiceTest {
                     "active": null
                   }
                 }
-                """.formatted(SOURCE_ID, sourceActive);
+                """.formatted(SOURCE_ID, OWNER_ID, sourceActive);
     }
 }
