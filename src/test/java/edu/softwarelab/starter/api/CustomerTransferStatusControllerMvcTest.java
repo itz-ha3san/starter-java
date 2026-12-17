@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import java.util.Optional;
 
 import org.springframework.dao.DataAccessResourceFailureException;
 
@@ -46,7 +47,8 @@ class CustomerTransferStatusControllerMvcTest {
                         throw new S1CustomerIdentityResolver.AuthenticationException();
                     }
                     String token = authorization.substring(7);
-                    return new S1CustomerIdentityResolver.AuthenticatedCustomer(OWNER, token);
+                    UUID authenticatedUser = "other-token".equals(token) ? OTHER : OWNER;
+                    return new S1CustomerIdentityResolver.AuthenticatedCustomer(authenticatedUser, token);
                 });
     }
 
@@ -87,7 +89,7 @@ class CustomerTransferStatusControllerMvcTest {
         when(transferRepository.findByIdAndOwnerId(ID, OTHER)).thenReturn(Optional.empty());
 
         mockMvc.perform(get("/api/v1/customer/transfers/{id}/status", ID)
-                        .header("Authorization", "Bearer token"))
+                        .header("Authorization", "Bearer other-token"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"));
     }
