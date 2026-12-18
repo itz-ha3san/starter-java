@@ -314,6 +314,3 @@ class S2RestOperationsClientTest {
     }
 
 }
-                """.formatted(REVERSAL_ID, TRANSFER_ID, ENTRY_ID, CORRELATION_ID);
-    }
-}
