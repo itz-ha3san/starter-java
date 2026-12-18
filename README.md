@@ -39,8 +39,8 @@ S3 Payment (Spring Boot) ──┬── REST → S1 (auth/me + transfer-check)
 | متغیر | مقدار نمونه | کاربرد و محدودیت |
 |---|---|---|
 | `DB_PORT` | `5432` | فقط پورت منتشرشده روی Host است. سرویس `app` داخل شبکه Compose همیشه به نام سرویس `db` و پورت داخلی `5432` متصل می‌شود؛ تغییر DB_PORT نباید مقدار داخلی `app` را تغییر دهد. |
-| `S1_BASE_URL` | `http://host.docker.internal:8081` | مقدار محلی برای دسترسی کانتینر Compose به S1 روی Host؛ در production با نشانی HTTPS واقعی جایگزین شود. |
-| `S1_ALLOW_INSECURE_HTTP` | `true` | فقط در توسعه محلی برای S1 فاقد TLS؛ در production حتماً `false`. |
+| `S1_BASE_URL` | `https://s1.example.internal` | نشانی نمونه Provider؛ پیش از اجرای واقعی با endpoint HTTPS قابل‌دسترسی S1 جایگزین شود. |
+| `S1_ALLOW_INSECURE_HTTP` | `false` | حالت امن پیش‌فرض؛ در production باید false باقی بماند. |
 | `S1_CONNECT_TIMEOUT_MS` | `500` | Timeout اتصال S3 به S1. |
 | `S1_READ_TIMEOUT_MS` | `2000` | Timeout دریافت پاسخ S1. |
 | `S4_CALLBACK_JWKS_URI` | `http://host.docker.internal:8084/.well-known/jwks-s3-callback.json` | JWKS اختصاصی امضای callbackهای S4؛ در محیط غیرمحلی HTTPS اجباری است. |
@@ -64,6 +64,8 @@ S3 Payment (Spring Boot) ──┬── REST → S1 (auth/me + transfer-check)
 cp env.example .env
 docker compose up -d --build
 ```
+
+برای اجرای واقعی flow انتقال، مقدار `S1_BASE_URL` در فایل `.env` باید به endpoint قابل‌دسترسی Provider S1 اشاره کند. در production فقط HTTPS و `S1_ALLOW_INSECURE_HTTP=false` مجاز است. اگر S1 محلی روی Host و فقط با HTTP اجرا می‌شود، برای محیط توسعه Compose به‌صورت صریح از `S1_BASE_URL=http://host.docker.internal:8081` همراه `S1_ALLOW_INSECURE_HTTP=true` استفاده کنید؛ این تنظیم هرگز نباید به production منتقل شود.
 
 > **نکته‌ی شبکه (ایران):** اگر هنگام `docker compose up --build` خطای
 > `Remote host terminated the handshake` یا `SSL peer shut down incorrectly`
