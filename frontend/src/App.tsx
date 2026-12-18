@@ -13,6 +13,7 @@ type Transfer = {
   status: string
   is_internal: boolean
   description?: string | null
+  idempotency_key?: string | null
   created_at: string
   updated_at: string
 }
@@ -373,8 +374,25 @@ export default function App() {
         setError(problemMessage(apiError))
       } else if (data) {
         const current = data as unknown as Transfer
+        if (unknownOutcome && submission) {
+          // A lookup only resolves the ambiguous create when the returned
+          // transfer carries the same idempotency key. A different transfer
+          // must never release the original request's duplicate-payment guard.
+          if (current.idempotency_key !== submission.idempotencyKey) {
+            setError('این شناسه انتقال با درخواست نامشخص فعلی مطابقت ندارد.')
+            setMessage(UNKNOWN_OUTCOME_MESSAGE)
+            return
+          }
+          clearPendingSubmission()
+          setSubmission(null)
+          setIdempotencyKey(crypto.randomUUID())
+          setCorrelationId(crypto.randomUUID())
+          setUnknownOutcome(false)
+          setCompleted(true)
+        } else {
+          setUnknownOutcome(false)
+        }
         setTransfer(current)
-        setUnknownOutcome(false)
         setMessage(`آخرین وضعیت انتقال: ${displayStatus(current.status)}.`)
       }
     } catch {

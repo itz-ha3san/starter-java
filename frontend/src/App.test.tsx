@@ -218,6 +218,47 @@ describe('ایجاد انتقال component — Session 09', () => {
     expect(retry.body).toEqual(first.body)
   })
 
+  it('only unlocks an ambiguous create after lookup confirms its idempotency key', async () => {
+    const user = userEvent.setup()
+    const transfer = {
+      id: '1f28e913-df36-4102-af49-f76d6141b707',
+      idempotency_key: 'different-idempotency-key',
+      amount: 2500000,
+      currency: 'IRR',
+      status: 'RISK_MANUAL_REVIEW',
+      is_internal: true,
+      created_at: '2026-11-08T12:00:00Z',
+      updated_at: '2026-11-08T12:00:00Z',
+    }
+    mock.post.mockResolvedValueOnce({
+      data: undefined,
+      error: { status: 503, code: 'SERVICE_UNAVAILABLE', title: 'Unavailable', detail: 'temporary failure' },
+    })
+    mock.get.mockResolvedValueOnce({ data: transfer, error: undefined })
+    render(<App />)
+
+    await user.type(screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید'), 's1-customer-token')
+    await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
+    expect(await screen.findByText(/نتیجه درخواست مشخص نیست/)).toBeInTheDocument()
+    const first = mock.post.mock.calls[0][1]
+    await user.type(screen.getByPlaceholderText('شناسه انتقال را وارد کنید'), transfer.id)
+    await user.click(screen.getByRole('button', { name: 'جست‌وجو' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('با درخواست نامشخص فعلی مطابقت ندارد')
+    expect(screen.queryByRole('button', { name: 'شروع انتقال جدید' })).not.toBeInTheDocument()
+    expect(window.sessionStorage.getItem('s3.pending-transfer.v1')).not.toBeNull()
+
+    mock.get.mockResolvedValueOnce({
+      data: { ...transfer, idempotency_key: first.params.header['Idempotency-Key'] },
+      error: undefined,
+    })
+    await user.click(screen.getByRole('button', { name: 'جست‌وجو' }))
+
+    expect(await screen.findByText('آخرین وضعیت انتقال: نیازمند بررسی انسانی.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'شروع انتقال جدید' })).toBeInTheDocument()
+    expect(window.sessionStorage.getItem('s3.pending-transfer.v1')).toBeNull()
+  })
+
   it('creates a fresh idempotency key only after starting a new form', async () => {
     const user = userEvent.setup()
     const transfer = {
