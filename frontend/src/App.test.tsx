@@ -48,7 +48,7 @@ describe('ایجاد انتقال component — Session 09', () => {
     expect(options.headers.Authorization).toBe('Bearer s1-test-access-token')
   })
 
-  it.each([503, 504])('retries HTTP %i with the exact same key, correlation ID and request body', async (status) => {
+  it.each([500, 502, 503, 504])('retries HTTP %i with the exact same key, correlation ID and request body', async (status) => {
     const user = userEvent.setup()
     const transfer = {
       id: '1f28e913-df36-4102-af49-f76d6141b707',
@@ -81,6 +81,56 @@ describe('ایجاد انتقال component — Session 09', () => {
     expect(second.params.header['X-Correlation-ID']).toBe(first.params.header['X-Correlation-ID'])
     expect(second.body).toEqual(first.body)
     expect(screen.getAllByText('نیازمند بررسی انسانی')[0]).toBeInTheDocument()
+  })
+
+  it('allows a fresh S1 token after an ambiguous outcome without changing the original idempotency key', async () => {
+    const user = userEvent.setup()
+    const transfer = {
+      id: '1f28e913-df36-4102-af49-f76d6141b707',
+      amount: 2500000,
+      currency: 'IRR',
+      status: 'RISK_MANUAL_REVIEW',
+      is_internal: true,
+      created_at: '2026-11-08T12:00:00Z',
+      updated_at: '2026-11-08T12:00:00Z',
+    }
+    mock.post.mockResolvedValueOnce({
+      data: undefined,
+      error: { status: 503, code: 'SERVICE_UNAVAILABLE', title: 'Unavailable', detail: 'temporary failure' },
+    }).mockResolvedValueOnce({
+      data: undefined,
+      error: { status: 401, code: 'UNAUTHORIZED', title: 'Authentication required', detail: 'access token expired' },
+    }).mockResolvedValueOnce({ data: transfer, error: undefined })
+    render(<App />)
+
+    const tokenInput = screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید')
+    await user.type(tokenInput, 'expired-s1-access-token')
+    await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
+    expect(await screen.findByText(/نتیجه درخواست مشخص نیست/)).toBeInTheDocument()
+
+    const first = mock.post.mock.calls[0][1]
+    const retry = screen.getByRole('button', { name: 'تلاش مجدد با همان درخواست' })
+    expect(tokenInput).toBeEnabled()
+    await user.click(retry)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('توکن مشتری S1 منقضی یا نامعتبر شده است')
+    expect(tokenInput).toBeEnabled()
+    const second = mock.post.mock.calls[1][1]
+    expect(second.params.header['Idempotency-Key']).toBe(first.params.header['Idempotency-Key'])
+    expect(second.params.header['X-Correlation-ID']).toBe(first.params.header['X-Correlation-ID'])
+    expect(second.body).toEqual(first.body)
+
+    await user.clear(tokenInput)
+    await user.type(tokenInput, 'refreshed-s1-access-token')
+    await user.click(screen.getByRole('button', { name: 'تلاش مجدد با همان درخواست' }))
+    expect(await screen.findByText('انتقال با موفقیت ثبت شد. وضعیت فعلی: نیازمند بررسی انسانی.')).toBeInTheDocument()
+
+    expect(mock.post).toHaveBeenCalledTimes(3)
+    const third = mock.post.mock.calls[2][1]
+    expect(third.params.header['Idempotency-Key']).toBe(first.params.header['Idempotency-Key'])
+    expect(third.params.header['X-Correlation-ID']).toBe(first.params.header['X-Correlation-ID'])
+    expect(third.body).toEqual(first.body)
+    expect(third.headers.Authorization).toBe('Bearer refreshed-s1-access-token')
   })
 
   it('creates a fresh idempotency key only after starting a new form', async () => {

@@ -152,6 +152,12 @@ export default function App() {
     setError('')
     setMessage('')
 
+    if (!customerToken.trim()) {
+      setError('برای ایجاد یا بازیابی انتقال، توکن معتبر مشتری S1 الزامی است.')
+      setLoading(false)
+      return
+    }
+
     let currentSubmission: TransferSubmission
 
     try {
@@ -187,8 +193,20 @@ export default function App() {
       if (apiError) {
         const problem = apiError as { status?: number }
 
-        if (problem.status === 503 || problem.status === 504) {
+        if (typeof problem.status === 'number' && problem.status >= 500) {
+          // A server-side failure can occur after the transfer was committed.
+          // Preserve the original idempotency key and payload for every 5xx.
           setUnknownOutcome(true)
+          setMessage(UNKNOWN_OUTCOME_MESSAGE)
+          return
+        }
+
+        if (unknownOutcome && (problem.status === 401 || problem.status === 403)) {
+          // The original request may already exist. Let the customer replace
+          // an expired/revoked token and replay the identical request so S3
+          // can return the idempotent result without creating a second transfer.
+          setUnknownOutcome(true)
+          setError('توکن مشتری S1 منقضی یا نامعتبر شده است. توکن تازه همان حساب را وارد کنید و همان درخواست را دوباره بفرستید.')
           setMessage(UNKNOWN_OUTCOME_MESSAGE)
           return
         }
@@ -299,11 +317,15 @@ export default function App() {
                   type="password"
                   autoComplete="off"
                   value={customerToken}
-                  disabled={formLocked || loading}
+                  disabled={completed || loading}
                   onChange={(e) => setCustomerToken(e.target.value)}
                   placeholder="توکن معتبر مشتری را وارد کنید"
               />
-              <small>برای ایجاد انتقال الزامی است.</small>
+              <small>
+                {unknownOutcome
+                  ? 'در صورت انقضای توکن، توکن تازه همان حساب را وارد کنید؛ اطلاعات انتقال و کلید تکرارناپذیری ثابت می‌مانند.'
+                  : 'برای ایجاد انتقال الزامی است.'}
+              </small>
             </label>
 
           </div>
