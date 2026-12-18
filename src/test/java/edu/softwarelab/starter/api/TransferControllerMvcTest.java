@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -138,8 +139,9 @@ class TransferControllerMvcTest {
     @Test
     void createTransferRejectsCustomerTokenRejectedByS1() throws Exception {
 
-        when(identityResolver.authenticate(eq("Bearer invalid-customer-token"), anyString()))
-                .thenThrow(new S1CustomerIdentityResolver.AuthenticationException());
+        doThrow(new S1CustomerIdentityResolver.AuthenticationException())
+                .when(identityResolver)
+                .authenticate(eq("Bearer invalid-customer-token"), anyString());
 
         mockMvc.perform(post("/api/v1/transfers")
                         .header("Idempotency-Key", "owner-missing")
