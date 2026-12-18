@@ -184,6 +184,34 @@ class S2RestOperationsClientTest {
     }
 
     @Test
+    void parsesS6CommittedReversalFromTheReadOnlyTransferSnapshot() {
+        s2Stub.stubFor(get(urlEqualTo("/api/v1/transfers/" + TRANSFER_ID + "/operations"))
+                .willReturn(okJson("""
+                        {"transfer_id":"%s","state":"REVERSED","observed_at":"2026-12-18T12:00:00Z"}
+                        """.formatted(TRANSFER_ID))));
+
+        var snapshot = client.inquireTransferState(TRANSFER_ID, CORRELATION_ID);
+
+        assertEquals(TRANSFER_ID, snapshot.transferId());
+        assertEquals(S2RestOperationsClient.TransferLedgerState.REVERSED, snapshot.state());
+        assertEquals("2026-12-18T12:00:00Z", snapshot.observedAt());
+        s2Stub.verify(getRequestedFor(urlEqualTo("/api/v1/transfers/" + TRANSFER_ID + "/operations"))
+                .withHeader("Authorization", equalTo("Bearer test-token"))
+                .withHeader("X-Correlation-ID", equalTo(CORRELATION_ID.toString())));
+    }
+
+    @Test
+    void unknownTransferInquiryStateRemainsOutcomeUnknown() {
+        s2Stub.stubFor(get(urlEqualTo("/api/v1/transfers/" + TRANSFER_ID + "/operations"))
+                .willReturn(okJson("""
+                        {"transfer_id":"%s","state":"REVERSAL_PENDING"}
+                        """.formatted(TRANSFER_ID))));
+
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.inquireTransferState(TRANSFER_ID, CORRELATION_ID));
+    }
+
+    @Test
     void rejectsTransferInquirySnapshotForAnotherTransfer() {
         UUID otherTransferId = UUID.randomUUID();
         s2Stub.stubFor(get(urlEqualTo("/api/v1/transfers/" + TRANSFER_ID + "/operations"))
