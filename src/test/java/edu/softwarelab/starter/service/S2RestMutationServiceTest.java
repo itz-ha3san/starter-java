@@ -15,9 +15,6 @@ import edu.softwarelab.starter.integration.s2.S2RestOperationsClient;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.CaptureCommand;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.HoldResponse;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.CaptureResponse;
-import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.JournalEntryResponse;
-import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.Money;
-import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.ReverseCommand;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.TransferType;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.ReleaseCommand;
 import org.mockito.ArgumentCaptor;
@@ -162,42 +159,6 @@ class S2RestMutationServiceTest {
     }
 
     @Test
-    void persistsReverseIdentityAndReversalEntryIdBeforeReturningSuccess() throws Exception {
-        UUID originalEntryId = UUID.randomUUID();
-        UUID reversalEntryId = UUID.randomUUID();
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        ReverseCommand reverseCommand = new ReverseCommand(
-                TRANSFER_ID + ":reverse", TRANSFER_ID, originalEntryId,
-                "{\"reason\":\"settlement rejected\",\"case_id\":\"case-1\"}");
-        JournalEntryResponse reversal = new JournalEntryResponse(reversalEntryId, 2L, "REVERSAL",
-                "TRANSFER", TRANSFER_ID, "reversal", new Money(2_500_000L, "IRR"), now,
-                now.toLocalDate(), originalEntryId, false, CORRELATION_ID.toString(), java.util.List.of());
-        RestOperation reversePending = new RestOperation(UUID.randomUUID(), TRANSFER_ID, CORRELATION_ID, "REVERSE",
-                reverseCommand.idempotencyKey(), originalEntryId, reverseCommand.requestBody(), "PENDING",
-                null, null, null, now, now);
-        when(client.prepareReverse(TRANSFER_ID, originalEntryId, "settlement rejected", "case-1"))
-                .thenReturn(reverseCommand);
-        when(operations.prepare(TRANSFER_ID, CORRELATION_ID, "REVERSE", reverseCommand.idempotencyKey(),
-                originalEntryId, reverseCommand.requestBody())).thenReturn(reversePending);
-        when(client.reverse(reverseCommand, CORRELATION_ID)).thenReturn(reversal);
-        when(operations.markApplied(eq(TRANSFER_ID), eq("REVERSE"), eq(reversalEntryId), anyString()))
-                .thenAnswer(invocation -> new RestOperation(UUID.randomUUID(), TRANSFER_ID, CORRELATION_ID, "REVERSE",
-                        reverseCommand.idempotencyKey(), originalEntryId, reverseCommand.requestBody(), "APPLIED",
-                        reversalEntryId, invocation.getArgument(3), null, now, now));
-
-        JournalEntryResponse result = service.reverse(
-                TRANSFER_ID, originalEntryId, "settlement rejected", "case-1", CORRELATION_ID);
-
-        assertEquals(reversalEntryId, result.entryId());
-        InOrder order = inOrder(client, operations);
-        order.verify(client).prepareReverse(TRANSFER_ID, originalEntryId, "settlement rejected", "case-1");
-        order.verify(operations).prepare(TRANSFER_ID, CORRELATION_ID, "REVERSE", reverseCommand.idempotencyKey(),
-                originalEntryId, reverseCommand.requestBody());
-        order.verify(client).reverse(reverseCommand, CORRELATION_ID);
-        order.verify(operations).markApplied(eq(TRANSFER_ID), eq("REVERSE"), eq(reversalEntryId), anyString());
-    }
-
-    @Test
     void databaseFailureAfterProviderSuccessRemainsOutcomeUnknownAndLeavesRecoveryIdentity() {
         when(client.release(command, CORRELATION_ID)).thenReturn(released);
         when(operations.markApplied(eq(TRANSFER_ID), eq("RELEASE"), eq(HOLD_ID), anyString()))
@@ -314,51 +275,6 @@ class S2RestMutationServiceTest {
         verify(client, never()).validateReleaseResponse(
                 any(HoldResponse.class), eq(TRANSFER_ID), eq(HOLD_ID));
         verify(operations, never()).markApplied(any(), anyString(), any(), anyString());
-        verify(operations, never()).markRejected(any(), anyString(), anyString());
-    }
-
-    @Test
-    void reverseInsufficientFundsRemainsRetryableWithTheSamePersistedIdentity() {
-        UUID originalEntryId = UUID.randomUUID();
-        ReverseCommand reverseCommand = new ReverseCommand(TRANSFER_ID + ":reverse", TRANSFER_ID,
-                originalEntryId, "{\"reason\":\"settlement rejected\"}");
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        RestOperation pendingReverse = new RestOperation(UUID.randomUUID(), TRANSFER_ID, CORRELATION_ID,
-                "REVERSE", reverseCommand.idempotencyKey(), originalEntryId, reverseCommand.requestBody(),
-                "PENDING", null, null, null, now, now);
-        RestOperation unknownReverse = new RestOperation(pendingReverse.operationId(), TRANSFER_ID, CORRELATION_ID,
-                "REVERSE", reverseCommand.idempotencyKey(), originalEntryId, reverseCommand.requestBody(),
-                "UNKNOWN", null, null, "RETRYABLE_NO_EFFECT_422:INSUFFICIENT_FUNDS", now, now);
-        when(client.prepareReverse(TRANSFER_ID, originalEntryId, "settlement rejected", null))
-                .thenReturn(reverseCommand);
-        when(operations.prepare(TRANSFER_ID, CORRELATION_ID, "REVERSE", reverseCommand.idempotencyKey(),
-                originalEntryId, reverseCommand.requestBody())).thenReturn(pendingReverse, unknownReverse);
-        UUID reversalId = UUID.randomUUID();
-        OffsetDateTime postedAt = OffsetDateTime.now(ZoneOffset.UTC);
-        JournalEntryResponse reversal = new JournalEntryResponse(reversalId, 1L, "REVERSAL", "TRANSFER",
-                TRANSFER_ID, "reversal", new Money(2_500_000L, "IRR"), postedAt, postedAt.toLocalDate(),
-                originalEntryId, false, CORRELATION_ID.toString(), java.util.List.of());
-        when(client.reverse(reverseCommand, CORRELATION_ID)).thenThrow(
-                new S2RestOperationsClient.S2RestRetryableMutationException(422, "INSUFFICIENT_FUNDS", null))
-                .thenReturn(reversal);
-        when(operations.markUnknown(TRANSFER_ID, "REVERSE", "RETRYABLE_NO_EFFECT_422:INSUFFICIENT_FUNDS"))
-                .thenReturn(unknownReverse);
-        when(operations.markApplied(eq(TRANSFER_ID), eq("REVERSE"), eq(reversalId), anyString()))
-                .thenAnswer(invocation -> new RestOperation(pendingReverse.operationId(), TRANSFER_ID,
-                        CORRELATION_ID, "REVERSE", reverseCommand.idempotencyKey(), originalEntryId,
-                        reverseCommand.requestBody(), "APPLIED", reversalId, invocation.getArgument(3), null, now, now));
-
-        assertThrows(S2RestOperationsClient.S2RestRetryableMutationException.class,
-                () -> service.reverse(TRANSFER_ID, originalEntryId,
-                        "settlement rejected", null, CORRELATION_ID));
-        JournalEntryResponse retried = service.reverse(TRANSFER_ID, originalEntryId,
-                "settlement rejected", null, CORRELATION_ID);
-
-        assertEquals(reversalId, retried.entryId());
-        verify(operations, times(2)).prepare(TRANSFER_ID, CORRELATION_ID, "REVERSE",
-                reverseCommand.idempotencyKey(), originalEntryId, reverseCommand.requestBody());
-        verify(client, times(2)).reverse(reverseCommand, CORRELATION_ID);
-        verify(operations).markUnknown(TRANSFER_ID, "REVERSE", "RETRYABLE_NO_EFFECT_422:INSUFFICIENT_FUNDS");
         verify(operations, never()).markRejected(any(), anyString(), anyString());
     }
 
