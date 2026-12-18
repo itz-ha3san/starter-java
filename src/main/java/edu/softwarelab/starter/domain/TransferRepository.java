@@ -392,7 +392,9 @@ public class TransferRepository {
     public boolean markReversedFromS2Inquiry(UUID id, long expectedVersion) {
         int rows = jdbc.update("""
                 UPDATE transfers
-                   SET status = 'REVERSED'
+                   SET status = 'REVERSED',
+                       version = version + 1,
+                       updated_at = now()
                  WHERE id = ?
                    AND status = 'SETTLED'
                    AND version = ?
