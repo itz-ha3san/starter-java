@@ -384,6 +384,22 @@ public class TransferRepository {
         return rows > 0;
     }
 
+    /**
+     * Applies an S2 inquiry snapshot confirming a reversal already committed by
+     * S6. Only the database-approved SETTLED -> REVERSED transition is allowed.
+     */
+    @Transactional
+    public boolean markReversedFromS2Inquiry(UUID id, long expectedVersion) {
+        int rows = jdbc.update("""
+                UPDATE transfers
+                   SET status = 'REVERSED'
+                 WHERE id = ?
+                   AND status = 'SETTLED'
+                   AND version = ?
+                """, id, expectedVersion);
+        return rows == 1;
+    }
+
     @Transactional
     public boolean updateRiskAndStatus(UUID id,
                                        String riskDecision,

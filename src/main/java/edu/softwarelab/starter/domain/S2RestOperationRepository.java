@@ -34,7 +34,7 @@ public class S2RestOperationRepository {
         Objects.requireNonNull(transferId, "transferId is required");
         Objects.requireNonNull(correlationId, "correlationId is required");
         Objects.requireNonNull(resourceId, "resourceId is required");
-        if (operation == null || !List.of("CAPTURE", "RELEASE", "REVERSE").contains(operation)) {
+        if (operation == null || !List.of("CAPTURE", "RELEASE").contains(operation)) {
             throw new IllegalArgumentException("Unsupported S2 REST mutation operation");
         }
         if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 128) {

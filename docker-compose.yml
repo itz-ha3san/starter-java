@@ -77,7 +77,6 @@ services:
         $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.transfer.internal.v3 --partitions 3 --replication-factor 1
         $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.funds.capture.v3 --partitions 3 --replication-factor 1
         $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.funds.release.v3 --partitions 3 --replication-factor 1
-        $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.transfer.reverse.v3 --partitions 3 --replication-factor 1
         $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.operation.inquire.v3 --partitions 3 --replication-factor 1
         $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s2.s3.event.operation-result.v3 --partitions 3 --replication-factor 1
 
@@ -141,6 +140,13 @@ services:
       S2_REST_MAX_ATTEMPTS: ${S2_REST_MAX_ATTEMPTS:-3}
       S2_REST_HOLD_TTL_SECONDS: ${S2_REST_HOLD_TTL_SECONDS:-900}
       S2_REST_SAGA_RECOVERY_POLL_INTERVAL_MS: ${S2_REST_SAGA_RECOVERY_POLL_INTERVAL_MS:-5000}
+      S2_TRANSFER_RECONCILIATION_ENABLED: ${S2_TRANSFER_RECONCILIATION_ENABLED:-false}
+      S2_TRANSFER_RECONCILIATION_POLL_INTERVAL_MS: ${S2_TRANSFER_RECONCILIATION_POLL_INTERVAL_MS:-30000}
+      S2_TRANSFER_RECONCILIATION_BATCH_SIZE: ${S2_TRANSFER_RECONCILIATION_BATCH_SIZE:-10}
+      S2_TRANSFER_RECONCILIATION_LEASE_SECONDS: ${S2_TRANSFER_RECONCILIATION_LEASE_SECONDS:-60}
+      S2_TRANSFER_RECONCILIATION_INTERVAL_MS: ${S2_TRANSFER_RECONCILIATION_INTERVAL_MS:-300000}
+      S2_TRANSFER_RECONCILIATION_BACKOFF_BASE_MS: ${S2_TRANSFER_RECONCILIATION_BACKOFF_BASE_MS:-5000}
+      S2_TRANSFER_RECONCILIATION_BACKOFF_MAX_MS: ${S2_TRANSFER_RECONCILIATION_BACKOFF_MAX_MS:-900000}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
