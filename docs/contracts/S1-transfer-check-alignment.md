@@ -94,11 +94,15 @@ Staging فعلی S1 که صرفاً HTTP است، تنها با گزینه صر�
 - token در persistence و log ظاهر نمی‌شود.
 
 
-تاریخ دریافت سند: 2026-12-14
+## سابقه تاریخی — اختلاف نسخه قبلی 1.0.0 (منسوخ‌شده)
 
-منبع: `docs/contracts/source/s1-transfer-check.openapi.yaml`، نسخه OpenAPI `1.0.0`
+بخش زیر سابقه وضعیت اولیه در 2026-12-14 را نگه می‌دارد و دیگر توصیف‌کننده قرارداد فعال یا پیاده‌سازی فعلی نیست.
 
-وضعیت: **ناسازگاری باز؛ نیازمند تأیید و اصلاح Provider**
+تاریخ دریافت سند اولیه: 2026-12-14
+
+منبع اولیه: `docs/contracts/source/s1-transfer-check.openapi.yaml`، نسخه OpenAPI `1.0.0`
+
+وضعیت آن زمان: **ناسازگاری باز؛ نیازمند تأیید و اصلاح Provider**
 
 ## قرارداد دریافت‌شده از S1
 
@@ -106,7 +110,7 @@ Staging فعلی S1 که صرفاً HTTP است، تنها با گزینه صر�
 
 ## الزام امنیتی موجود در S3
 
-در `docs/contracts/S1-owner-jwt.md` و پیاده‌سازی `S1TransferAccountCheckService.verifyOwnerBinding`، S3 مالک احرازشده از Owner JWT مستقل (RS256) را با مالک واقعی حسابی که S1 از روی Customer Access Token شناسایی کرده مقایسه می‌کند. نبود `source.owner_id` در پاسخ، عمداً خطای dependency ایجاد می‌کند و پیش از ایجاد Transfer/Outbox مانع ادامه می‌شود.
+در طراحی اولیه، S3 قرار بود مالک احرازشده از Owner JWT مستقل را با مالک واقعی حساب مقایسه کند. آن طراحی در 2026-12-17 superseded شد: مطابق قرارداد فعال، S3 مالک canonical را از `GET /api/v1/auth/me` می‌گیرد و آن را با `source.owner_id` پاسخ Transfer Check تطبیق می‌دهد.
 
 این دو قرارداد در وضعیت فعلی قابل جمع نیستند: S3 مجاز نیست Customer Access Token را decode/verify کند و پاسخ جدید S1 نیز شناسه مالک حساب را برنمی‌گرداند. حذف Owner binding یا استخراج مالک از Customer Token در S3، تضعیف امنیت و تغییر قرارداد مصوب قبلی خواهد بود؛ بنابراین انجام نمی‌شود.
 
@@ -144,7 +148,7 @@ Schema جدید S1 برای `source.limit.amount` مقدار صحیح با `mini
 
 - پاسخ 200 بدون `source.owner_id` در مسیر داخلی و خارجی fail-closed می‌شود.
 - `source.owner_id` با قالب UUID نامعتبر به‌عنوان پاسخ ناقص/ناسازگار Provider رد می‌شود.
-- اختلاف مالک S1 با Owner JWT پیش از ذخیره Transfer یا enqueue کردن فرمان ریسک رد می‌شود.
+- اختلاف مالک بین `/auth/me` و `source.owner_id` پیش از ذخیره Transfer یا enqueue کردن Outbox رد می‌شود.
 - نبود Owner ID در پاسخ خارجی نیز پیش از هر write یا outbox dispatch رد می‌شود.
 
-این تست‌ها تضمین رفتار امن S3 هستند و جایگزین پذیرش Provider نیستند. KAN-111 فقط پس از انتشار OpenAPI اصلاح‌شده و پاسخ واقعی S1 که `source.owner_id` را طبق قرارداد برمی‌گرداند، قابل بستن است.
+این تست‌ها تضمین رفتار fail-closed سمت Consumer هستند. قرارداد Provider اکنون نسخه 1.1.0 است و پاسخ رسمی باید `source.owner_id` را برگرداند؛ KAN-111 پس از merge شدن PR و تأیید اجرای مشترک قابل بستن است.
