@@ -1,10 +1,16 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
 const mock = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }))
 vi.mock('./api/client', () => ({ api: { POST: mock.post, GET: mock.get } }))
+
+beforeEach(() => {
+  window.sessionStorage.clear()
+  mock.post.mockReset()
+  mock.get.mockReset()
+})
 
 describe('ایجاد انتقال component — Session 09', () => {
   it('creates a transfer with a form-scoped UUID idempotency key', async () => {
@@ -132,6 +138,55 @@ describe('ایجاد انتقال component — Session 09', () => {
     expect(third.params.header['X-Correlation-ID']).toBe(first.params.header['X-Correlation-ID'])
     expect(third.body).toEqual(first.body)
     expect(third.headers.Authorization).toBe('Bearer refreshed-s1-access-token')
+  })
+
+  it('restores an ambiguous transfer after a page reload without persisting the S1 token', async () => {
+    const user = userEvent.setup()
+    const transfer = {
+      id: '1f28e913-df36-4102-af49-f76d6141b707',
+      amount: 2500000,
+      currency: 'IRR',
+      status: 'RISK_MANUAL_REVIEW',
+      is_internal: true,
+      created_at: '2026-11-08T12:00:00Z',
+      updated_at: '2026-11-08T12:00:00Z',
+    }
+    mock.post.mockResolvedValueOnce({
+      data: undefined,
+      error: { status: 503, code: 'SERVICE_UNAVAILABLE', title: 'Unavailable', detail: 'temporary failure' },
+    })
+    const firstRender = render(<App />)
+
+    await user.type(screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید'), 's1-secret-access-token')
+    await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
+    expect(await screen.findByText(/نتیجه درخواست مشخص نیست/)).toBeInTheDocument()
+
+    const first = mock.post.mock.calls[0][1]
+    const stored = window.sessionStorage.getItem('s3.pending-transfer.v1')
+    expect(stored).not.toBeNull()
+    expect(stored).not.toContain('s1-secret-access-token')
+    const parsed = JSON.parse(stored as string)
+    expect(parsed.submission.idempotencyKey).toBe(first.params.header['Idempotency-Key'])
+    expect(parsed.submission.correlationId).toBe(first.params.header['X-Correlation-ID'])
+    expect(parsed.submission.body).toEqual(first.body)
+
+    firstRender.unmount()
+    mock.post.mockResolvedValueOnce({ data: transfer, error: undefined })
+    render(<App />)
+
+    expect(await screen.findByText(/نتیجه درخواست مشخص نیست/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'تلاش مجدد با همان درخواست' })).toBeEnabled()
+    await user.type(screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید'), 'refreshed-s1-access-token')
+    await user.click(screen.getByRole('button', { name: 'تلاش مجدد با همان درخواست' }))
+
+    expect(await screen.findByText('انتقال با موفقیت ثبت شد. وضعیت فعلی: نیازمند بررسی انسانی.')).toBeInTheDocument()
+    expect(mock.post).toHaveBeenCalledTimes(2)
+    const second = mock.post.mock.calls[1][1]
+    expect(second.params.header['Idempotency-Key']).toBe(first.params.header['Idempotency-Key'])
+    expect(second.params.header['X-Correlation-ID']).toBe(first.params.header['X-Correlation-ID'])
+    expect(second.body).toEqual(first.body)
+    expect(second.headers.Authorization).toBe('Bearer refreshed-s1-access-token')
+    expect(window.sessionStorage.getItem('s3.pending-transfer.v1')).toBeNull()
   })
 
   it('keeps an ambiguous transfer locked after an idempotency conflict', async () => {

@@ -23,6 +23,75 @@ type TransferSubmission = {
   body: Record<string, unknown>
 }
 
+const PENDING_TRANSFER_STORAGE_KEY = 's3.pending-transfer.v1'
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * Keep only the idempotency identity and exact request body for this browser
+ * tab so a reload cannot silently discard an ambiguous payment attempt.
+ * The S1 access token is deliberately never written to browser storage.
+ */
+function restorePendingSubmission(): TransferSubmission | null {
+  try {
+    const serialized = window.sessionStorage.getItem(PENDING_TRANSFER_STORAGE_KEY)
+    if (!serialized) return null
+
+    const parsed = JSON.parse(serialized) as {
+      version?: number
+      submission?: Partial<TransferSubmission>
+    }
+    const candidate = parsed.submission
+
+    if (parsed.version !== 1
+        || !candidate
+        || typeof candidate.idempotencyKey !== 'string'
+        || !UUID_PATTERN.test(candidate.idempotencyKey)
+        || typeof candidate.correlationId !== 'string'
+        || !UUID_PATTERN.test(candidate.correlationId)
+        || !candidate.body
+        || typeof candidate.body !== 'object'
+        || Array.isArray(candidate.body)) {
+      window.sessionStorage.removeItem(PENDING_TRANSFER_STORAGE_KEY)
+      return null
+    }
+
+    return {
+      idempotencyKey: candidate.idempotencyKey,
+      correlationId: candidate.correlationId,
+      body: candidate.body as Record<string, unknown>,
+    }
+  } catch {
+    // Storage can be disabled or the saved value can be malformed. In that
+    // case do not invent a replacement key for a request we cannot recover.
+    try {
+      window.sessionStorage.removeItem(PENDING_TRANSFER_STORAGE_KEY)
+    } catch {
+      // Ignore storage access failures; callers fail closed before sending.
+    }
+    return null
+  }
+}
+
+function persistPendingSubmission(submission: TransferSubmission): boolean {
+  try {
+    window.sessionStorage.setItem(PENDING_TRANSFER_STORAGE_KEY, JSON.stringify({
+      version: 1,
+      submission,
+    }))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function clearPendingSubmission() {
+  try {
+    window.sessionStorage.removeItem(PENDING_TRANSFER_STORAGE_KEY)
+  } catch {
+    // Best-effort cleanup; no credentials are stored in this record.
+  }
+}
+
 const UNKNOWN_OUTCOME_MESSAGE =
     'نتیجه درخواست مشخص نیست. برای جلوگیری از ایجاد انتقال تکراری، همان درخواست را دوباره ارسال کنید.'
 
@@ -63,10 +132,12 @@ function problemMessage(error: unknown) {
 }
 
 export default function App() {
+  const [restoredSubmission] = useState(() => restorePendingSubmission())
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
-  const [unknownOutcome, setUnknownOutcome] = useState(false)
+  const [message, setMessage] = useState(() =>
+    restoredSubmission ? UNKNOWN_OUTCOME_MESSAGE : '')
+  const [unknownOutcome, setUnknownOutcome] = useState(() => restoredSubmission !== null)
   const [completed, setCompleted] = useState(false)
 
   const [customerToken, setCustomerToken] = useState('')
@@ -80,9 +151,11 @@ export default function App() {
   const [description, setDescription] = useState('')
   const [isExternal, setIsExternal] = useState(false)
 
-  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID())
-  const [correlationId, setCorrelationId] = useState(() => crypto.randomUUID())
-  const [submission, setSubmission] = useState<TransferSubmission | null>(null)
+  const [idempotencyKey, setIdempotencyKey] = useState(() =>
+    restoredSubmission?.idempotencyKey ?? crypto.randomUUID())
+  const [correlationId, setCorrelationId] = useState(() =>
+    restoredSubmission?.correlationId ?? crypto.randomUUID())
+  const [submission, setSubmission] = useState<TransferSubmission | null>(restoredSubmission)
 
   const [transfer, setTransfer] = useState<Transfer | null>(null)
   const [queryId, setQueryId] = useState('')
@@ -172,6 +245,15 @@ export default function App() {
       return
     }
 
+    // Persist the exact body and idempotency identity before the request can
+    // reach S3. If browser storage is unavailable, fail closed rather than
+    // sending a payment whose retry identity would be lost on a reload.
+    if (!persistPendingSubmission(currentSubmission)) {
+      setError('مرورگر امکان نگهداری موقت شناسه درخواست را نمی‌دهد؛ برای جلوگیری از انتقال تکراری، درخواست ارسال نشد.')
+      setLoading(false)
+      return
+    }
+
     try {
       if (!submission) {
         setSubmission(currentSubmission)
@@ -221,18 +303,25 @@ export default function App() {
           return
         }
 
+        clearPendingSubmission()
         setUnknownOutcome(false)
         setError(problemMessage(apiError))
         setSubmission(null)
         setIdempotencyKey(crypto.randomUUID())
         setCorrelationId(crypto.randomUUID())
       } else if (data) {
+        clearPendingSubmission()
         const created = data as unknown as Transfer
         setTransfer(created)
         setQueryId(created.id)
         setUnknownOutcome(false)
         setCompleted(true)
         setMessage(`انتقال با موفقیت ثبت شد. وضعیت فعلی: ${displayStatus(created.status)}.`)
+      } else {
+        // The create contract requires a transfer representation. An empty
+        // successful response is not enough evidence to release its key.
+        setUnknownOutcome(true)
+        setMessage(UNKNOWN_OUTCOME_MESSAGE)
       }
     } catch {
       setUnknownOutcome(true)
@@ -244,6 +333,7 @@ export default function App() {
   }
 
   function startNewTransfer() {
+    clearPendingSubmission()
     setLoading(false)
     setError('')
     setMessage('')
@@ -333,7 +423,7 @@ export default function App() {
               />
               <small>
                 {unknownOutcome
-                  ? 'در صورت انقضای توکن، توکن تازه همان حساب را وارد کنید؛ اطلاعات انتقال و کلید تکرارناپذیری ثابت می‌مانند.'
+                  ? 'درخواست و کلید آن تا مشخص‌شدن نتیجه فقط در همین زبانه نگهداری می‌شوند؛ توکن ذخیره نمی‌شود. در صورت انقضا، توکن تازه همان حساب را وارد کنید.'
                   : 'برای ایجاد انتقال الزامی است.'}
               </small>
             </label>
