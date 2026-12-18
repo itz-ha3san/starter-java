@@ -100,7 +100,7 @@ class SagaManualReviewE2ETest extends TestcontainersSupport {
     }
 
     @Test
-    void approvedManualReviewIsAppliedWithoutUnsupportedPostReviewS1Revalidation() {
+    void approvedManualReviewIsAppliedWithoutUnsupportedPostReviewS1Revalidation() throws Exception {
         Transfer transfer = createTransferUnderRiskAssessment();
         UUID decisionId = UUID.randomUUID();
         createManualReview(transfer.id(), decisionId);
@@ -125,7 +125,7 @@ class SagaManualReviewE2ETest extends TestcontainersSupport {
                 String.class, transfer.id());
         assertNotNull(auditPayload);
         assertTrue(auditPayload.contains("NOT_AVAILABLE_IN_AGREED_PROVIDER_CONTRACT"));
-        assertTrue(auditPayload.contains("\"financial_action\":\"NONE\""));
+        assertEquals("NONE", mapper.readTree(auditPayload).path("financial_action").asText());
     }
 
     @Test
