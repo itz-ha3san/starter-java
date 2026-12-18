@@ -107,6 +107,7 @@ describe('ایجاد انتقال component — Session 09', () => {
     await user.type(tokenInput, 'expired-s1-access-token')
     await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
     expect(await screen.findByText(/نتیجه درخواست مشخص نیست/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'شروع انتقال جدید' })).not.toBeInTheDocument()
 
     const first = mock.post.mock.calls[0][1]
     const retry = screen.getByRole('button', { name: 'تلاش مجدد با همان درخواست' })
@@ -131,6 +132,35 @@ describe('ایجاد انتقال component — Session 09', () => {
     expect(third.params.header['X-Correlation-ID']).toBe(first.params.header['X-Correlation-ID'])
     expect(third.body).toEqual(first.body)
     expect(third.headers.Authorization).toBe('Bearer refreshed-s1-access-token')
+  })
+
+  it('keeps an ambiguous transfer locked after an idempotency conflict', async () => {
+    const user = userEvent.setup()
+    mock.post.mockResolvedValueOnce({
+      data: undefined,
+      error: { status: 503, code: 'SERVICE_UNAVAILABLE', title: 'Unavailable', detail: 'temporary failure' },
+    }).mockResolvedValueOnce({
+      data: undefined,
+      error: { status: 409, code: 'IDEMPOTENCY_KEY_REUSED', title: 'Conflict', detail: 'key is bound to another owner or payload' },
+    })
+    render(<App />)
+
+    await user.type(screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید'), 's1-customer-token')
+    await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
+    expect(await screen.findByText(/نتیجه درخواست مشخص نیست/)).toBeInTheDocument()
+
+    const first = mock.post.mock.calls[0][1]
+    expect(screen.queryByRole('button', { name: 'شروع انتقال جدید' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'تلاش مجدد با همان درخواست' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('IDEMPOTENCY_KEY_REUSED')
+    expect(screen.getByRole('button', { name: 'تلاش مجدد با همان درخواست' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'شروع انتقال جدید' })).not.toBeInTheDocument()
+
+    const retry = mock.post.mock.calls[1][1]
+    expect(retry.params.header['Idempotency-Key']).toBe(first.params.header['Idempotency-Key'])
+    expect(retry.params.header['X-Correlation-ID']).toBe(first.params.header['X-Correlation-ID'])
+    expect(retry.body).toEqual(first.body)
   })
 
   it('creates a fresh idempotency key only after starting a new form', async () => {

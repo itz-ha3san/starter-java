@@ -211,6 +211,16 @@ export default function App() {
           return
         }
 
+        if (unknownOutcome && problem.status !== 400 && problem.status !== 404) {
+          // Conflicts, rate limits and other client errors during recovery must
+          // not release the original idempotency key: the first request may
+          // still exist, and a new key could create a duplicate transfer.
+          setUnknownOutcome(true)
+          setError(problemMessage(apiError))
+          setMessage(UNKNOWN_OUTCOME_MESSAGE)
+          return
+        }
+
         setUnknownOutcome(false)
         setError(problemMessage(apiError))
         setSubmission(null)
@@ -450,7 +460,7 @@ export default function App() {
                       : 'ایجاد انتقال'}
             </button>
 
-            {(unknownOutcome || completed) && (
+            {completed && (
                 <button
                     className="button button-secondary"
                     onClick={startNewTransfer}
