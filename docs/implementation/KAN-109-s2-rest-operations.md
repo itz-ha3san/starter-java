@@ -1,5 +1,9 @@
 # KAN-109 — S2 REST mutations and inquiry (consumer-side implementation)
 
+> **وضعیت نسخه‌ای:** جزئیات Reverse و scopeهای این گزارش متعلق به طراحی v2 تاریخی است. قرارداد فعال v3.0.0، Reverse را منحصراً به S6 می‌دهد؛ S3 فقط Hold/Capture/Release و read-only Inquiry را مصرف می‌کند. مبنای جاری در [S2-v3-consumer-contract.md](../contracts/S2-v3-consumer-contract.md) است.
+
+
+
 - Date: 2026-12-14
 - Parent: `KAN-104`
 - Status: implementation branch prepared; **not ready for production activation or Done**.

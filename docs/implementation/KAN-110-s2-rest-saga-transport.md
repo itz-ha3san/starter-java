@@ -1,5 +1,9 @@
 # KAN-110 — S2 REST as a whole-Saga transport
 
+> **به‌روزرسانی v3.0.0 (2026-12-19):** انتخاب transport یکپارچه و pin شدن transport در هر transfer همچنان برقرار است. Kafka پیش‌فرض باقی می‌ماند. در شاخه REST، S3 فقط از توکن opaque با scopeهای ledger.holds و ledger.read استفاده می‌کند. Reverse دیگر عملیات S3 نیست؛ S6 آن را با ledger.reverse و approval انسانی انجام می‌دهد. reconciliation فقط‌خواندنی است و تا دریافت HTTPS/credential/پذیرش مشترک غیرفعال می‌ماند. جزئیات: [S2 v3 consumer contract](../contracts/S2-v3-consumer-contract.md).
+
+
+
 ## Decision and default
 
 The transport is selected once, on the first RISK_APPROVED start of a transfer, by S2_TRANSPORT:
