@@ -76,6 +76,41 @@ describe('TransferHistory', () => {
     expect(screen.queryByText(/stack|sql|secret/i)).not.toBeInTheDocument()
   })
 
+  it('clears the previous customer history when the S1 token changes', async () => {
+    const user = userEvent.setup()
+    mock.get
+      .mockResolvedValueOnce({ data: { data: [transfer], next_cursor: 'old-cursor' } })
+      .mockResolvedValueOnce({ data: { data: [{ ...transfer, id: 'new-customer-transfer' }], next_cursor: null } })
+    const { rerender } = render(<TransferHistory customerToken="customer-a-token" />)
+
+    await user.click(screen.getByRole('button', { name: 'اعمال فیلتر و دریافت تاریخچه' }))
+    expect(await screen.findByText(transfer.id)).toBeInTheDocument()
+
+    rerender(<TransferHistory customerToken="customer-b-token" />)
+    await waitFor(() => expect(screen.queryByText(transfer.id)).not.toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: 'نمایش موارد بیشتر' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'اعمال فیلتر و دریافت تاریخچه' }))
+    expect(await screen.findByText('new-customer-transfer')).toBeInTheDocument()
+    expect(mock.get.mock.calls[1][1].headers.Authorization).toBe('Bearer customer-b-token')
+  })
+
+  it('does not render a late history response after the customer token changes', async () => {
+    const user = userEvent.setup()
+    let resolveOldRequest!: (value: unknown) => void
+    mock.get.mockReturnValueOnce(new Promise((resolve) => { resolveOldRequest = resolve }))
+    const { rerender } = render(<TransferHistory customerToken="customer-a-token" />)
+
+    await user.click(screen.getByRole('button', { name: 'اعمال فیلتر و دریافت تاریخچه' }))
+    expect(mock.get).toHaveBeenCalledTimes(1)
+
+    rerender(<TransferHistory customerToken="customer-b-token" />)
+    resolveOldRequest({ data: { data: [transfer], next_cursor: null } })
+
+    await waitFor(() => expect(screen.queryByText(transfer.id)).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'اعمال فیلتر و دریافت تاریخچه' })).toBeEnabled()
+  })
+
   it('rejects an invalid date interval before calling the API', async () => {
     const user = userEvent.setup()
     render(<TransferHistory customerToken="customer-access-token" />)

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
 
 type Transfer = {
@@ -95,6 +95,24 @@ export default function TransferHistory({ customerToken }: { customerToken: stri
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [loaded, setLoaded] = useState(false)
+  const latestRequestId = useRef(0)
+
+  useEffect(() => {
+    // Transfer history is tenant-sensitive: never keep the previous customer's
+    // rows visible after the S1 bearer changes. Invalidate requests in flight
+    // as well so a late response from the prior identity cannot repopulate it.
+    latestRequestId.current += 1
+    setTransfers([])
+    setNextCursor(null)
+    setAppliedFilters(null)
+    setLoaded(false)
+    setError('')
+    setLoading(false)
+
+    return () => {
+      latestRequestId.current += 1
+    }
+  }, [customerToken])
 
   async function loadHistory(nextPage = false) {
     if (!customerToken.trim()) {
@@ -109,6 +127,7 @@ export default function TransferHistory({ customerToken }: { customerToken: stri
       return
     }
 
+    const requestId = ++latestRequestId.current
     setLoading(true)
     setError('')
 
@@ -135,6 +154,8 @@ export default function TransferHistory({ customerToken }: { customerToken: stri
         },
       })
 
+      if (requestId !== latestRequestId.current) return
+
       if (apiError) {
         setError(problemMessage(apiError))
         return
@@ -150,9 +171,13 @@ export default function TransferHistory({ customerToken }: { customerToken: stri
         setLoaded(true)
       }
     } catch {
-      setError('ارتباط با سرویس برقرار نشد. دوباره تلاش کنید.')
+      if (requestId === latestRequestId.current) {
+        setError('ارتباط با سرویس برقرار نشد. دوباره تلاش کنید.')
+      }
     } finally {
-      setLoading(false)
+      if (requestId === latestRequestId.current) {
+        setLoading(false)
+      }
     }
   }
 
