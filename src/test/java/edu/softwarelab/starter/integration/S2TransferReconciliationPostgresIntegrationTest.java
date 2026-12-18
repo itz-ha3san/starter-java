@@ -58,6 +58,25 @@ class S2TransferReconciliationPostgresIntegrationTest extends TestcontainersSupp
     }
 
     @Test
+    void onlySettledTransferCanMoveToReversedWithExpectedVersion() {
+        Transfer t = transfers.findById(transferId).orElseThrow();
+        assertTrue(transfers.updateStatus(transferId, TransferStatus.HOLDING, t.version()));
+        t = transfers.findById(transferId).orElseThrow();
+        assertTrue(transfers.updateStatus(transferId, TransferStatus.EXECUTING, t.version()));
+        t = transfers.findById(transferId).orElseThrow();
+        assertTrue(transfers.updateStatus(transferId, TransferStatus.SETTLED, t.version()));
+
+        Transfer settled = transfers.findById(transferId).orElseThrow();
+        assertTrue(transfers.markReversedFromS2Inquiry(transferId, settled.version()));
+
+        Transfer reversed = transfers.findById(transferId).orElseThrow();
+        assertEquals(TransferStatus.REVERSED, reversed.status());
+        assertTrue(reversed.version() > settled.version());
+        assertFalse(transfers.markReversedFromS2Inquiry(transferId, settled.version()));
+        assertFalse(transfers.markReversedFromS2Inquiry(transferId, reversed.version()));
+    }
+
+    @Test
     void settledTransitionAtomicallyQueuesOneReadOnlyReconciliation() {
         Transfer t = transfers.findById(transferId).orElseThrow();
         assertTrue(transfers.updateStatus(transferId, TransferStatus.HOLDING, t.version()));
@@ -120,7 +139,7 @@ class S2TransferReconciliationPostgresIntegrationTest extends TestcontainersSupp
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         transfers.save(new Transfer(transferId, "001200456789", "001200987654", null,
                 UUID.randomUUID(), UUID.randomUUID(), 2_500_000L, "IRR",
-                TransferStatus.HOLDING, true, "S2 reversal reconciliation integration",
+                TransferStatus.RISK_APPROVED, true, "S2 reversal reconciliation integration",
                 "s2-recon-it-" + transferId, correlationId, "c".repeat(64),
                 "APPROVED", 10, null, now, now, 0L, UUID.randomUUID(), UUID.randomUUID(),
                 null, null, null));
