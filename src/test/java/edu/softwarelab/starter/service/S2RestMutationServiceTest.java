@@ -15,6 +15,8 @@ import edu.softwarelab.starter.integration.s2.S2RestOperationsClient;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.CaptureCommand;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.HoldResponse;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.CaptureResponse;
+import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.JournalEntryResponse;
+import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.Money;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.TransferType;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.ReleaseCommand;
 import org.mockito.ArgumentCaptor;

@@ -1005,11 +1005,12 @@ class TransferPostgresIntegrationTest extends TestcontainersSupport {
         tx.execute(status -> { publisher.publishExecuteInternalTransfer(transfer); return null; });
         tx.execute(status -> { publisher.publishCaptureFunds(transfer); return null; });
         tx.execute(status -> { publisher.publishReleaseFunds(transfer); return null; });
-        tx.execute(status -> { publisher.publishReverseTransfer(transfer); return null; });
         tx.execute(status -> { publisher.publishInquireLedgerOperation(transfer); return null; });
 
-        assertEquals(outboxBefore + 7, count("outbox_messages"));
-        assertEquals(sagaStepsBefore + 6, count("saga_steps"));
+        // S3 publishes only its five supported command types. Reversal is
+        // initiated by S6 under ledger.reverse and never enters the S3 outbox.
+        assertEquals(outboxBefore + 6, count("outbox_messages"));
+        assertEquals(sagaStepsBefore + 5, count("saga_steps"));
 
         UUID secondOperationId = jdbc.queryForObject(
                 "SELECT operation_id FROM saga_steps WHERE transfer_id = ? AND step = 's2-internal-transfer'",
