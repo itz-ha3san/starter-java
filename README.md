@@ -4,8 +4,10 @@
 ارزیابی ریسک (S4)، بلوکه‌سازی وجه (S2)، احراز حساب (S1) و تسویه خارجی (S5) را
 هماهنگ می‌کند و وضعیت نهایی را به فرانت‌اند برمی‌گرداند.
 
-> **توجه:** با تأیید استاد درس، ارتباط بین‌سرویسی به‌جای REST با **Kafka** پیاده‌سازی
-> می‌شود. مستندسازی در ADR-0001. API رو‌به‌فرانت‌اند همچنان REST/OpenAPI است.
+> ارتباط S3 با S1 برای احراز هویت مشتری و بررسی حساب‌ها بر اساس قرارداد REST/OpenAPI است.
+> S4 نیز قرارداد HTTP ارزیابی ریسک و callback مستقل دارد. Kafka transport پیش‌فرض
+> فرمان‌ها و نتایج مالی S2 و ارتباطات عملیاتی S5 است؛ فعال‌سازی REST برای S2 به پذیرش
+> مشترک Provider/Consumer نیاز دارد.
 
 ## معماری
 
@@ -13,10 +15,11 @@
 Frontend (React)
     │  REST (OpenAPI)
     ▼
-S3 Payment (Spring Boot) ──┬── Kafka → S1 (Account)
-    │  PostgreSQL           ├── Kafka → S2 (Ledger)
-    │                       ├── Kafka → S4 (Risk)
-    │                       └── Kafka → S5 (Settlement)
+S3 Payment (Spring Boot) ──┬── REST → S1 (auth/me + transfer-check)
+    │  PostgreSQL           ├── REST → S4 (risk + signed callback)
+    │                       ├── Kafka → S2 (Ledger; default transport)
+    │                       └── Kafka → S5 (external settlement)
+                               (S5 settlement webhook is also supported)
 ```
 
 ## پورت‌ها
@@ -36,28 +39,22 @@ S3 Payment (Spring Boot) ──┬── Kafka → S1 (Account)
 | متغیر | مقدار نمونه | کاربرد و محدودیت |
 |---|---|---|
 | `DB_PORT` | `5432` | فقط پورت منتشرشده روی Host است. سرویس `app` داخل شبکه Compose همیشه به نام سرویس `db` و پورت داخلی `5432` متصل می‌شود؛ تغییر DB_PORT نباید مقدار داخلی `app` را تغییر دهد. |
-| `S3_AUTH_ENABLED` | `false` | فعال‌سازی احراز هویت Owner برای APIهای Owner-scoped؛ در محیط توسعه می‌تواند خاموش بماند. |
-| `S1_OWNER_JWKS_URI` | `http://host.docker.internal:8081/.well-known/jwks.json` | JWKS endpoint ثابت S1؛ S3 فقط کلید عمومی RS256 را دریافت می‌کند. |
-| `S1_OWNER_JWT_ISSUER` | `labbank-s1-acc` | Issuer دقیق مورد انتظار برای Owner JWT. |
-| `S1_OWNER_JWT_AUDIENCE` | `labbank-s3-pay` | Audience اختصاصی S3؛ توکن سرویس‌های دیگر پذیرفته نمی‌شود. |
-| `S1_OWNER_JWKS_CACHE_SECONDS` | `300` | عمر cache کلید عمومی؛ برای kid ناشناخته فقط یک refresh فوری انجام می‌شود. |
-| `S1_OWNER_JWT_CLOCK_SKEW_SECONDS` | `30` | بیشینه اختلاف ساعت قابل قبول. |
-| `S1_RECHECK_ENABLED` | `false` | فعال‌سازی revalidation حساب و سقف فعلی S1 پس از APPROVE انسانی؛ تا استقرار endpointهای S1 خاموش بماند. |
-| `S1_RECHECK_CLIENT_ID` | `s3-payment-service` | هویت سرویس S3 برای OAuth2 Client Credentials؛ مستقل از کاربران و JWTهای Owner/S4. |
-| `S1_RECHECK_CLIENT_SECRET` | خالی در نمونه | Secret اختصاصی حداقل ۳۲ بایت، فقط Secret Manager/Environment؛ هرگز در Git یا log قرار نگیرد. |
-| `S1_RECHECK_CONNECT_TIMEOUT_MS` | `500` | مهلت اتصال به S1 برای revalidation. |
-| `S1_RECHECK_READ_TIMEOUT_MS` | `2000` | مهلت پاسخ S1 برای revalidation. |
+| `S1_BASE_URL` | `https://s1.example.internal` | نشانی نمونه Provider؛ پیش از اجرای واقعی با endpoint HTTPS قابل‌دسترسی S1 جایگزین شود. |
+| `S1_ALLOW_INSECURE_HTTP` | `false` | حالت امن پیش‌فرض؛ در production باید false باقی بماند. |
+| `S1_CONNECT_TIMEOUT_MS` | `500` | Timeout اتصال S3 به S1. |
+| `S1_READ_TIMEOUT_MS` | `2000` | Timeout دریافت پاسخ S1. |
 | `S4_CALLBACK_JWKS_URI` | `http://host.docker.internal:8084/.well-known/jwks-s3-callback.json` | JWKS اختصاصی امضای callbackهای S4؛ در محیط غیرمحلی HTTPS اجباری است. |
 | `S4_CALLBACK_JWT_ISSUER` | `labbank-s4-rsk` | Issuer اختصاصی callback S4. |
 | `S4_CALLBACK_JWT_AUDIENCE` | `labbank-s3-pay-callback` | Audience مخصوص endpoint تصمیم انسانی S3. |
 | `S4_CALLBACK_JWT_SUBJECT` | `s4-review-service` | هویت سرویس صادرکننده callback. |
 | `S4_CALLBACK_JWKS_CACHE_SECONDS` | `300` | مدت cache کلیدهای عمومی S4. |
 | `S4_CALLBACK_JWT_CLOCK_SKEW_SECONDS` | `30` | حداکثر اختلاف ساعت callback.
-| `S4_REVIEW_SHARED_SECRET` | `xx` | Placeholder امنیت پیام بررسی انسانی؛ HMAC و قالب header هنوز نیازمند تأیید S4 است. |
-| `S3_REVIEW_TIMEOUT_HOURS` | `xx` | مهلت بررسی انسانی؛ مقدار نهایی باید با سیاست S3/S4 مشخص شود. |
-| `S3_RISK_ASSESSMENT_TIMEOUT_SECONDS` | `xx` | مهلت پاسخ ارزیابی ریسک؛ مقدار نهایی در مسیر Recovery تعیین می‌شود. |
+| `S3_REVIEW_TIMEOUT_HOURS` | `24` | مهلت بررسی انسانی؛ پس از انقضا، انتقال fail-closed می‌شود. |
+| `S3_REVIEW_TIMEOUT_BATCH_SIZE` | `50` | حداکثر تعداد انتقال‌های بررسی‌شده در هر sweep. |
+| `S3_RISK_ASSESSMENT_TIMEOUT_SECONDS` | `10` | مهلت پاسخ ارزیابی ریسک S4. |
+| `S2_TRANSPORT` | `KAFKA` | انتخاب transport مالی S2؛ REST تا پذیرش مشترک غیرفعال می‌ماند. |
 
-تصمیم امنیتی S1 ↔ S3 در [docs/contracts/S1-owner-jwt.md](docs/contracts/S1-owner-jwt.md) ثبت شده است: Owner JWT کوتاه‌عمر با RS256 و JWKS، و Customer Access Token مستقل برای S1 transfer-check. در `POST /transfers`، `Authorization` فقط Owner JWT است و `X-S1-Customer-Token` توکن خام مشتری را حمل می‌کند؛ S3 پیش از ایجاد انتقال، `source.owner_id` بازگشتی S1 را با Owner JWT تطبیق می‌دهد. تا زمان استقرار JWKS و endpoint صدور Owner JWT در S1، `S3_AUTH_ENABLED` باید `false` بماند. احراز هویت callback مربوط به S4 مستقل است: S4 کلید خصوصی RS256 را نگه می‌دارد و JWKS اختصاصی `/.well-known/jwks-s3-callback.json` را منتشر می‌کند؛ S3 فقط `iss=labbank-s4-rsk`، `aud=labbank-s3-pay-callback`، `sub=s4-review-service` و `token_use=s4_review_callback` را می‌پذیرد. توکن outbound سرویس S3→S4 و S1 Owner JWT در callback پذیرفته نمی‌شوند؛ `S4_CALLBACK_JWT_SECRET` حذف شده است.
+در قرارداد فعال S1↔S3، فقط Customer Access Token صادرشده توسط S1 استفاده می‌شود. کلاینت همان توکن را با `Authorization: Bearer` به S3 می‌فرستد؛ S3 آن را برای `GET /api/v1/auth/me` به S1 forward می‌کند و UUID canonical کاربر را می‌گیرد. در ساخت انتقال، همان توکن بدون decode/verify یا ذخیره‌سازی به `POST /api/v1/accounts/transfer-check` forward می‌شود؛ پیش از ثبت Transfer و Outbox، مقدار `source.owner_id` باید با شناسه کاربر بازگشتی از `/auth/me` برابر باشد. توکن Customer Access در S3 ذخیره یا log نمی‌شود. شرح اجرایی در [docs/contracts/S1-transfer-check-alignment.md](docs/contracts/S1-transfer-check-alignment.md) است؛ سند قدیمی Owner JWT صرفاً سابقه طراحی superseded است. احراز هویت callback مربوط به S4 مستقل می‌ماند: S4 کلید خصوصی RS256 را نگه می‌دارد و JWKS اختصاصی callback را منتشر می‌کند؛ S3 فقط issuer، audience، subject و token-use قراردادی callback S4 را می‌پذیرد.
 
 ## شروع سریع
 
@@ -67,6 +64,8 @@ S3 Payment (Spring Boot) ──┬── Kafka → S1 (Account)
 cp env.example .env
 docker compose up -d --build
 ```
+
+برای اجرای واقعی flow انتقال، مقدار `S1_BASE_URL` در فایل `.env` باید به endpoint قابل‌دسترسی Provider S1 اشاره کند. در production فقط HTTPS و `S1_ALLOW_INSECURE_HTTP=false` مجاز است. اگر S1 محلی روی Host و فقط با HTTP اجرا می‌شود، برای محیط توسعه Compose به‌صورت صریح از `S1_BASE_URL=http://host.docker.internal:8081` همراه `S1_ALLOW_INSECURE_HTTP=true` استفاده کنید؛ این تنظیم هرگز نباید به production منتقل شود.
 
 > **نکته‌ی شبکه (ایران):** اگر هنگام `docker compose up --build` خطای
 > `Remote host terminated the handshake` یا `SSL peer shut down incorrectly`
@@ -95,19 +94,19 @@ curl http://localhost:8083/health
 # آمادگی (DB + Kafka)
 curl http://localhost:8083/ready
 
-# ابتدا با Customer Access Token از S1 یک Owner JWT کوتاه‌عمر بگیرید.
-# S1_CUSTOMER_TOKEN باید از login واقعی S1 آمده باشد.
-export S1_OWNER_JWT="$(curl -fsS -X POST http://localhost:8081/api/v1/auth/s3-owner-token \
-  -H "Authorization: Bearer $S1_CUSTOMER_TOKEN" | jq -r '.access_token')"
+# Customer Access Token را از Login واقعی S1 بگیرید.
+# مقادیر S1_NATIONAL_CODE و S1_PASSWORD را فقط در محیط امن وارد کنید.
+export S1_CUSTOMER_TOKEN="$(curl -fsS -X POST http://localhost:8081/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d "{\\"national_code\\":\\"$S1_NATIONAL_CODE\\",\\"password\\":\\"$S1_PASSWORD\\"}" | jq -r '.access_token')"
 
-# ساخت انتقال: Authorization برای S3 Owner JWT است؛ هدر X-S1-Customer-Token خام است.
+# ساخت انتقال: همان Customer Access Token تنها credential ورودی S3 است.
 curl -X POST http://localhost:8083/api/v1/transfers \
-  -H "Authorization: Bearer $S1_OWNER_JWT" \
-  -H "X-S1-Customer-Token: $S1_CUSTOMER_TOKEN" \
+  -H "Authorization: Bearer $S1_CUSTOMER_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: my-key-001" \
   -H "X-Correlation-ID: $(uuidgen)" \
-  -d '{"source_account_number":"001200456789","dest_account_number":"001200987654","source_sheba":"IR120990000000000000000001","destination_sheba":"IR330990000000000000000002","amount":2500000,"currency":"IRR"}'
+  -d '{"source_account_number":"001200456789","dest_account_number":"001200987654","source_sheba":"IR120990000000000000000001","destination_sheba":"IR330990000000000000002","amount":2500000,"currency":"IRR"}'
 
 # Swagger UI
 open http://localhost:8088
@@ -346,4 +345,4 @@ the listener invocation returns, allowing the listener's database transaction
 to commit before the Kafka offset is committed.
 
 
-پس از APPROVE واقعی S4، S3 قبل از هر فرمان مالی با سرویس مستقل S1 وضعیت فعلی مالک، source/destination و سقف را revalidate می‌کند؛ `eligible=false` انتقال را رد می‌کند و timeout/UNKNOWN هیچ مجوز ادامه مالی نمی‌دهد. قرارداد در [docs/contracts/S1-post-review-transfer-recheck.md](docs/contracts/S1-post-review-transfer-recheck.md) ثبت شده است. `S1_RECHECK_ENABLED` تا استقرار endpointها و credential سمت S1 خاموش می‌ماند؛ با `S3_AUTH_ENABLED=true` نمی‌توان revalidation را خاموش گذاشت.
+پس از callback معتبر APPROVE از S4، S3 از نتیجه Transfer Check موفق اولیه استفاده می‌کند. قرارداد فعلی S1 endpoint احراز هویت service-to-service یا post-review recheck ندارد و callback نیز Customer Access Token را حمل نمی‌کند؛ S3 هم توکن مشتری/Refresh Token را نگهداری نمی‌کند. بنابراین S3 ادعای revalidation جدید پس از بررسی انسانی ندارد و این محدودیت را در رویداد ممیزی با `NOT_AVAILABLE_IN_AGREED_PROVIDER_CONTRACT` ثبت می‌کند. هرگونه revalidation آتی نیازمند قرارداد جدید و تأیید دو تیم است؛ جزئیات در [docs/contracts/S1-post-review-transfer-recheck.md](docs/contracts/S1-post-review-transfer-recheck.md) به‌عنوان قابلیت پشتیبانی‌نشده ثبت شده است.

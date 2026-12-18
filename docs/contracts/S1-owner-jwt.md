@@ -1,3 +1,12 @@
+> **SUPERSEDED — 2026-12-17.** Do not implement the Owner JWT/JWKS or
+> `/auth/s3-owner-token` design below. S1 confirmed that these endpoints are
+> outside the agreed project contract. The active design is documented in
+> [S1 Customer Token Contract 1.1.0](S1-customer-token-contract-1.1.0.md):
+> S3 sends the S1-issued Customer Access Token as its sole inbound Bearer
+> credential, validates it with S1 `GET /api/v1/auth/me`, and forwards it to
+> `POST /api/v1/accounts/transfer-check`. This file remains for decision
+> history only.
+>
 # S1 → S3 Owner JWT and Customer Token Contract
 
 Status: **S3 architectural decision, 2026-12-07.** This document is the consumer-side contract S3 requires from S1. It supersedes the earlier HS256/shared-secret proposal.

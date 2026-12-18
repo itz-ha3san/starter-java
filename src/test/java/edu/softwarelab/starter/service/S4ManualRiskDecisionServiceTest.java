@@ -311,55 +311,48 @@ class S4ManualRiskDecisionServiceTest {
         verifyNoInteractions(repository, recheckService);
     }
 
-    @Test
-    void approvedHumanDecisionIsRejectedWhenS1RevalidationReportsAnInactiveOrOverLimitAccount() {
+        @Test
+    void approvedHumanDecisionUsesTheInitialS1CheckWhenProviderHasNoRevalidationEndpoint() {
         UUID ownerId = UUID.fromString("0192f5a0-9999-7aaa-8bbb-0123456789ab");
         Transfer transfer = waitingTransferWithOwner(
                 TransferStatus.RISK_MANUAL_REVIEW, INITIAL_DECISION_ID,
                 OffsetDateTime.now(ZoneOffset.UTC).plusHours(2), ownerId);
         when(repository.findById(TRANSFER_ID)).thenReturn(Optional.of(transfer));
         when(repository.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
-        when(recheckService.revalidate(transfer, CORRELATION_ID))
-                .thenReturn(S1TransferRecheckService.RevalidationResult.denied(
-                        "TRANSFER_LIMIT_EXCEEDED", OffsetDateTime.now(ZoneOffset.UTC)));
-        when(repository.updateStatus(TRANSFER_ID, TransferStatus.RISK_REJECTED, 4L)).thenReturn(true);
+        when(repository.updateStatus(TRANSFER_ID, TransferStatus.RISK_APPROVED, 4L)).thenReturn(true);
 
         var outcome = service.receive(
                 TRANSFER_ID, DELIVERY_ID, request(INITIAL_DECISION_ID, "APPROVE"), CORRELATION_ID);
 
         assertEquals(S4ManualRiskDecisionService.Outcome.APPLIED, outcome);
-        verify(repository).updateStatus(TRANSFER_ID, TransferStatus.RISK_REJECTED, 4L);
-        verify(repository, never()).updateStatus(TRANSFER_ID, TransferStatus.RISK_APPROVED, 4L);
+        verify(repository).updateStatus(TRANSFER_ID, TransferStatus.RISK_APPROVED, 4L);
         verify(repository).saveEvent(argThat(event ->
-                event.eventType().name().equals("S1_TRANSFER_REVALIDATION_REJECTED")
-                        && event.payload().contains("TRANSFER_LIMIT_EXCEEDED")
-                        && event.payload().contains("\"financial_action\":\"NONE\"")));
-        verify(repository).saveReviewDecision(argThat(record ->
-                record.applicationStatus().equals("APPLIED")));
+                event.eventType().name().equals("RISK_REVIEW_DECISION_RECEIVED")
+                        && event.payload().contains("NOT_AVAILABLE_IN_AGREED_PROVIDER_CONTRACT")
+                        && event.payload().contains("financial_action")));
+        verifyNoInteractions(recheckService);
     }
 
     @Test
-    void S1RevalidationOutageDoesNotRecordOrApplyTheS4Decision() {
+    void approvedCallbackDoesNotCallUnsupportedS1RevalidationEndpoint() {
         UUID ownerId = UUID.fromString("0192f5a0-9999-7aaa-8bbb-0123456789ab");
         Transfer transfer = waitingTransferWithOwner(
                 TransferStatus.RISK_MANUAL_REVIEW, INITIAL_DECISION_ID,
                 OffsetDateTime.now(ZoneOffset.UTC).plusHours(2), ownerId);
         when(repository.findById(TRANSFER_ID)).thenReturn(Optional.of(transfer));
-        when(recheckService.revalidate(transfer, CORRELATION_ID))
-                .thenThrow(new edu.softwarelab.starter.integration.s1.S1TransferRecheckClient.ServiceUnavailableException(
-                        "S1 temporarily unavailable"));
+        when(repository.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
+        when(repository.updateStatus(TRANSFER_ID, TransferStatus.RISK_APPROVED, 4L)).thenReturn(true);
 
-        assertThrows(edu.softwarelab.starter.integration.s1.S1TransferRecheckClient.ServiceUnavailableException.class,
-                () -> service.receive(
-                        TRANSFER_ID, DELIVERY_ID, request(INITIAL_DECISION_ID, "APPROVE"), CORRELATION_ID));
+        var outcome = service.receive(
+                TRANSFER_ID, DELIVERY_ID, request(INITIAL_DECISION_ID, "APPROVE"), CORRELATION_ID);
 
-        verify(repository, never()).findByIdForUpdate(any());
-        verify(repository, never()).saveReviewDecision(any());
-        verify(repository, never()).updateStatus(any(), any(), anyLong());
+        assertEquals(S4ManualRiskDecisionService.Outcome.APPLIED, outcome);
+        verify(repository).updateStatus(TRANSFER_ID, TransferStatus.RISK_APPROVED, 4L);
+        verifyNoInteractions(recheckService);
     }
 
     @Test
-    void transferVersionChangeDuringRemoteRecheckIsRetriedWithoutApplyingDecision() {
+    void transferVersionChangeWhileCallbackIsBeingProcessedIsRetriedWithoutApplyingDecision() {
         UUID ownerId = UUID.fromString("0192f5a0-9999-7aaa-8bbb-0123456789ab");
         Transfer snapshot = waitingTransferWithOwner(
                 TransferStatus.RISK_MANUAL_REVIEW, INITIAL_DECISION_ID,
@@ -370,9 +363,6 @@ class S4ManualRiskDecisionServiceTest {
         concurrentlyChanged = withVersion(concurrentlyChanged, 5L);
         when(repository.findById(TRANSFER_ID)).thenReturn(Optional.of(snapshot));
         when(repository.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(concurrentlyChanged));
-        when(recheckService.revalidate(snapshot, CORRELATION_ID))
-                .thenReturn(S1TransferRecheckService.RevalidationResult.approved(
-                        OffsetDateTime.now(ZoneOffset.UTC)));
 
         var outcome = service.receive(
                 TRANSFER_ID, DELIVERY_ID, request(INITIAL_DECISION_ID, "APPROVE"), CORRELATION_ID);
@@ -382,22 +372,22 @@ class S4ManualRiskDecisionServiceTest {
         verify(repository, never()).updateStatus(any(), any(), anyLong());
     }
 
-    @Test
-    void missingProductionRevalidationConfigurationFailsClosed() {
+        @Test
+    void missingS1RevalidationEndpointDoesNotBlockAgreedCallbackFlow() {
         UUID ownerId = UUID.fromString("0192f5a0-9999-7aaa-8bbb-0123456789ab");
         Transfer transfer = waitingTransferWithOwner(
                 TransferStatus.RISK_MANUAL_REVIEW, INITIAL_DECISION_ID,
                 OffsetDateTime.now(ZoneOffset.UTC).plusHours(2), ownerId);
         when(repository.findById(TRANSFER_ID)).thenReturn(Optional.of(transfer));
-        when(recheckService.revalidate(transfer, CORRELATION_ID))
-                .thenThrow(new S1TransferRecheckService.ConfigurationException());
+        when(repository.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
+        when(repository.updateStatus(TRANSFER_ID, TransferStatus.RISK_APPROVED, 4L)).thenReturn(true);
 
-        assertThrows(S1TransferRecheckService.ConfigurationException.class,
-                () -> service.receive(
-                        TRANSFER_ID, DELIVERY_ID, request(INITIAL_DECISION_ID, "APPROVE"), CORRELATION_ID));
+        var outcome = service.receive(
+                TRANSFER_ID, DELIVERY_ID, request(INITIAL_DECISION_ID, "APPROVE"), CORRELATION_ID);
 
-        verify(repository, never()).findByIdForUpdate(any());
-        verify(repository, never()).saveReviewDecision(any());
+        assertEquals(S4ManualRiskDecisionService.Outcome.APPLIED, outcome);
+        verify(repository).updateStatus(TRANSFER_ID, TransferStatus.RISK_APPROVED, 4L);
+        verifyNoInteractions(recheckService);
     }
 
     private static Transfer waitingTransferWithOwner(TransferStatus status, UUID riskDecisionId,

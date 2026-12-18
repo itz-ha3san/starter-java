@@ -1,3 +1,13 @@
+> **NOT IMPLEMENTED — 2026-12-17 provider agreement.** S1 confirmed that
+> `POST /api/v1/auth/service-token` and
+> `POST /api/v1/accounts/transfer-recheck` are not part of the project
+> contract and will not be implemented. S4's asynchronous callback does not
+> carry a customer credential, and S3 never stores customer tokens; therefore
+> S3 cannot safely obtain a new customer token or call transfer-check when the
+> callback arrives. The agreed flow relies on the successful S1 Transfer Check
+> performed before creating the transfer. No post-review revalidation is
+> claimed. This proposal is retained only for traceability.
+>
 # S1 → S3 Post-Review Transfer Revalidation Contract
 
 Status: **S3 consumer decision, 2026-12-07**. The S1 team must implement this provider contract before S3 enables `S1_RECHECK_ENABLED`.

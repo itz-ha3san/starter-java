@@ -36,8 +36,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * PostgreSQL-backed E2E coverage for S4 manual-review decisions and expiry.
  *
  * The S4 initial assessment and callback services are exercised against the
- * real migrated schema. S1's post-review revalidation boundary is stubbed at
- * its service interface; Kafka neighbor transport is covered separately.
+ * real migrated schema. The agreed S1 provider API has no customerless
+ * post-review revalidation operation, so callbacks must not invoke that
+ * unsupported integration; the audit event records this boundary.
  */
 @Testcontainers
 class SagaManualReviewE2ETest extends TestcontainersSupport {
@@ -99,14 +100,10 @@ class SagaManualReviewE2ETest extends TestcontainersSupport {
     }
 
     @Test
-    void approvedManualReviewIsAppliedOnlyAfterPositiveS1Revalidation() {
+    void approvedManualReviewIsAppliedWithoutUnsupportedPostReviewS1Revalidation() throws Exception {
         Transfer transfer = createTransferUnderRiskAssessment();
         UUID decisionId = UUID.randomUUID();
         createManualReview(transfer.id(), decisionId);
-
-        OffsetDateTime checkedAt = OffsetDateTime.now(ZoneOffset.UTC);
-        when(s1Recheck.revalidate(any(Transfer.class), anyString()))
-                .thenReturn(S1TransferRecheckService.RevalidationResult.approved(checkedAt));
 
         S4ManualRiskDecisionRequest callback = callback(
                 transfer.id(), decisionId, "APPROVE");
@@ -121,7 +118,14 @@ class SagaManualReviewE2ETest extends TestcontainersSupport {
                 transfer.id()));
         assertEquals(1, count("SELECT COUNT(*) FROM transfer_events WHERE transfer_id = ? AND event_type = 'RISK_REVIEW_DECISION_RECEIVED'",
                 transfer.id()));
-        verify(s1Recheck, times(1)).revalidate(any(Transfer.class), anyString());
+        verifyNoInteractions(s1Recheck);
+        String auditPayload = jdbc.queryForObject(
+                "SELECT payload::text FROM transfer_events "
+                        + "WHERE transfer_id = ? AND event_type = 'RISK_REVIEW_DECISION_RECEIVED'",
+                String.class, transfer.id());
+        assertNotNull(auditPayload);
+        assertTrue(auditPayload.contains("NOT_AVAILABLE_IN_AGREED_PROVIDER_CONTRACT"));
+        assertEquals("NONE", mapper.readTree(auditPayload).path("financial_action").asText());
     }
 
     @Test
@@ -153,10 +157,6 @@ class SagaManualReviewE2ETest extends TestcontainersSupport {
         UUID deliveryId = UUID.randomUUID();
         createManualReview(transfer.id(), decisionId);
 
-        when(s1Recheck.revalidate(any(Transfer.class), anyString()))
-                .thenReturn(S1TransferRecheckService.RevalidationResult.approved(
-                        OffsetDateTime.now(ZoneOffset.UTC)));
-
         S4ManualRiskDecisionRequest callback = callback(
                 transfer.id(), decisionId, "APPROVE");
 
@@ -173,7 +173,7 @@ class SagaManualReviewE2ETest extends TestcontainersSupport {
         assertEquals(1, count("SELECT COUNT(*) FROM review_decisions WHERE delivery_id = ?", deliveryId));
         assertEquals(1, count("SELECT COUNT(*) FROM transfer_events WHERE transfer_id = ? AND event_type = 'RISK_REVIEW_DECISION_RECEIVED'",
                 transfer.id()));
-        verify(s1Recheck, times(1)).revalidate(any(Transfer.class), anyString());
+        verifyNoInteractions(s1Recheck);
     }
 
     @Test

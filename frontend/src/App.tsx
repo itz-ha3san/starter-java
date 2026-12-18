@@ -13,6 +13,7 @@ type Transfer = {
   status: string
   is_internal: boolean
   description?: string | null
+  idempotency_key?: string | null
   created_at: string
   updated_at: string
 }
@@ -21,6 +22,75 @@ type TransferSubmission = {
   idempotencyKey: string
   correlationId: string
   body: Record<string, unknown>
+}
+
+const PENDING_TRANSFER_STORAGE_KEY = 's3.pending-transfer.v1'
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * Keep only the idempotency identity and exact request body for this browser
+ * tab so a reload cannot silently discard an ambiguous payment attempt.
+ * The S1 access token is deliberately never written to browser storage.
+ */
+function restorePendingSubmission(): TransferSubmission | null {
+  try {
+    const serialized = window.sessionStorage.getItem(PENDING_TRANSFER_STORAGE_KEY)
+    if (!serialized) return null
+
+    const parsed = JSON.parse(serialized) as {
+      version?: number
+      submission?: Partial<TransferSubmission>
+    }
+    const candidate = parsed.submission
+
+    if (parsed.version !== 1
+        || !candidate
+        || typeof candidate.idempotencyKey !== 'string'
+        || !UUID_PATTERN.test(candidate.idempotencyKey)
+        || typeof candidate.correlationId !== 'string'
+        || !UUID_PATTERN.test(candidate.correlationId)
+        || !candidate.body
+        || typeof candidate.body !== 'object'
+        || Array.isArray(candidate.body)) {
+      window.sessionStorage.removeItem(PENDING_TRANSFER_STORAGE_KEY)
+      return null
+    }
+
+    return {
+      idempotencyKey: candidate.idempotencyKey,
+      correlationId: candidate.correlationId,
+      body: candidate.body as Record<string, unknown>,
+    }
+  } catch {
+    // Storage can be disabled or the saved value can be malformed. In that
+    // case do not invent a replacement key for a request we cannot recover.
+    try {
+      window.sessionStorage.removeItem(PENDING_TRANSFER_STORAGE_KEY)
+    } catch {
+      // Ignore storage access failures; callers fail closed before sending.
+    }
+    return null
+  }
+}
+
+function persistPendingSubmission(submission: TransferSubmission): boolean {
+  try {
+    window.sessionStorage.setItem(PENDING_TRANSFER_STORAGE_KEY, JSON.stringify({
+      version: 1,
+      submission,
+    }))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function clearPendingSubmission() {
+  try {
+    window.sessionStorage.removeItem(PENDING_TRANSFER_STORAGE_KEY)
+  } catch {
+    // Best-effort cleanup; no credentials are stored in this record.
+  }
 }
 
 const UNKNOWN_OUTCOME_MESSAGE =
@@ -63,14 +133,15 @@ function problemMessage(error: unknown) {
 }
 
 export default function App() {
+  const [restoredSubmission] = useState(() => restorePendingSubmission())
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
-  const [unknownOutcome, setUnknownOutcome] = useState(false)
+  const [message, setMessage] = useState(() =>
+    restoredSubmission ? UNKNOWN_OUTCOME_MESSAGE : '')
+  const [unknownOutcome, setUnknownOutcome] = useState(() => restoredSubmission !== null)
   const [completed, setCompleted] = useState(false)
 
   const [customerToken, setCustomerToken] = useState('')
-  const [ownerToken, setOwnerToken] = useState('')
 
   const [sourceAccount, setSourceAccount] = useState('001200456789')
   const [sourceSheba, setSourceSheba] = useState('IR120990000000000000000001')
@@ -81,9 +152,11 @@ export default function App() {
   const [description, setDescription] = useState('')
   const [isExternal, setIsExternal] = useState(false)
 
-  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID())
-  const [correlationId, setCorrelationId] = useState(() => crypto.randomUUID())
-  const [submission, setSubmission] = useState<TransferSubmission | null>(null)
+  const [idempotencyKey, setIdempotencyKey] = useState(() =>
+    restoredSubmission?.idempotencyKey ?? crypto.randomUUID())
+  const [correlationId, setCorrelationId] = useState(() =>
+    restoredSubmission?.correlationId ?? crypto.randomUUID())
+  const [submission, setSubmission] = useState<TransferSubmission | null>(restoredSubmission)
 
   const [transfer, setTransfer] = useState<Transfer | null>(null)
   const [queryId, setQueryId] = useState('')
@@ -153,6 +226,12 @@ export default function App() {
     setError('')
     setMessage('')
 
+    if (!customerToken.trim()) {
+      setError('برای ایجاد یا بازیابی انتقال، توکن معتبر مشتری S1 الزامی است.')
+      setLoading(false)
+      return
+    }
+
     let currentSubmission: TransferSubmission
 
     try {
@@ -167,22 +246,18 @@ export default function App() {
       return
     }
 
+    // Persist the exact body and idempotency identity before the request can
+    // reach S3. If browser storage is unavailable, fail closed rather than
+    // sending a payment whose retry identity would be lost on a reload.
+    if (!persistPendingSubmission(currentSubmission)) {
+      setError('مرورگر امکان نگهداری موقت شناسه درخواست را نمی‌دهد؛ برای جلوگیری از انتقال تکراری، درخواست ارسال نشد.')
+      setLoading(false)
+      return
+    }
+
     try {
       if (!submission) {
         setSubmission(currentSubmission)
-      }
-
-      const headers: Record<string, string> = {
-        'Idempotency-Key': currentSubmission.idempotencyKey,
-        'X-Correlation-ID': currentSubmission.correlationId,
-      }
-
-      if (ownerToken.trim()) {
-        headers.Authorization = `Bearer ${ownerToken.trim()}`
-        headers['X-S1-Customer-Token'] = customerToken.trim()
-      } else {
-        // Local development mode: legacy Customer Bearer token.
-        headers.Authorization = `Bearer ${customerToken.trim()}`
       }
 
       const { data, error: apiError } = await api.POST('/transfers', {
@@ -193,10 +268,7 @@ export default function App() {
           },
         },
         headers: {
-          Authorization: headers.Authorization,
-          ...(headers['X-S1-Customer-Token']
-              ? { 'X-S1-Customer-Token': headers['X-S1-Customer-Token'] }
-              : {}),
+          Authorization: `Bearer ${customerToken.trim()}`,
         },
         body: currentSubmission.body as never,
       })
@@ -204,24 +276,53 @@ export default function App() {
       if (apiError) {
         const problem = apiError as { status?: number }
 
-        if (problem.status === 503 || problem.status === 504) {
+        if (typeof problem.status === 'number' && problem.status >= 500) {
+          // A server-side failure can occur after the transfer was committed.
+          // Preserve the original idempotency key and payload for every 5xx.
           setUnknownOutcome(true)
           setMessage(UNKNOWN_OUTCOME_MESSAGE)
           return
         }
 
+        if (unknownOutcome && (problem.status === 401 || problem.status === 403)) {
+          // The original request may already exist. Let the customer replace
+          // an expired/revoked token and replay the identical request so S3
+          // can return the idempotent result without creating a second transfer.
+          setUnknownOutcome(true)
+          setError('توکن مشتری S1 منقضی یا نامعتبر شده است. توکن تازه همان حساب را وارد کنید و همان درخواست را دوباره بفرستید.')
+          setMessage(UNKNOWN_OUTCOME_MESSAGE)
+          return
+        }
+
+        if (unknownOutcome && problem.status !== 400 && problem.status !== 404) {
+          // Conflicts, rate limits and other client errors during recovery must
+          // not release the original idempotency key: the first request may
+          // still exist, and a new key could create a duplicate transfer.
+          setUnknownOutcome(true)
+          setError(problemMessage(apiError))
+          setMessage(UNKNOWN_OUTCOME_MESSAGE)
+          return
+        }
+
+        clearPendingSubmission()
         setUnknownOutcome(false)
         setError(problemMessage(apiError))
         setSubmission(null)
         setIdempotencyKey(crypto.randomUUID())
         setCorrelationId(crypto.randomUUID())
       } else if (data) {
+        clearPendingSubmission()
         const created = data as unknown as Transfer
         setTransfer(created)
         setQueryId(created.id)
         setUnknownOutcome(false)
         setCompleted(true)
         setMessage(`انتقال با موفقیت ثبت شد. وضعیت فعلی: ${displayStatus(created.status)}.`)
+      } else {
+        // The create contract requires a transfer representation. An empty
+        // successful response is not enough evidence to release its key.
+        setUnknownOutcome(true)
+        setMessage(UNKNOWN_OUTCOME_MESSAGE)
       }
     } catch {
       setUnknownOutcome(true)
@@ -233,6 +334,7 @@ export default function App() {
   }
 
   function startNewTransfer() {
+    clearPendingSubmission()
     setLoading(false)
     setError('')
     setMessage('')
@@ -256,21 +358,41 @@ export default function App() {
     setMessage('')
 
     try {
+      if (!customerToken.trim()) {
+        setError('برای مشاهده انتقال، توکن معتبر مشتری S1 الزامی است.')
+        return
+      }
+
       const { data, error: apiError } = await api.GET('/transfers/{id}', {
         params: {
           path: { id: queryId.trim() },
         },
-        ...(ownerToken.trim()
-            ? { headers: { Authorization: `Bearer ${ownerToken.trim()}` } }
-            : {}),
+        headers: { Authorization: `Bearer ${customerToken.trim()}` },
       })
 
       if (apiError) {
         setError(problemMessage(apiError))
       } else if (data) {
         const current = data as unknown as Transfer
+        if (unknownOutcome && submission) {
+          // A lookup only resolves the ambiguous create when the returned
+          // transfer carries the same idempotency key. A different transfer
+          // must never release the original request's duplicate-payment guard.
+          if (current.idempotency_key !== submission.idempotencyKey) {
+            setError('این شناسه انتقال با درخواست نامشخص فعلی مطابقت ندارد.')
+            setMessage(UNKNOWN_OUTCOME_MESSAGE)
+            return
+          }
+          clearPendingSubmission()
+          setSubmission(null)
+          setIdempotencyKey(crypto.randomUUID())
+          setCorrelationId(crypto.randomUUID())
+          setUnknownOutcome(false)
+          setCompleted(true)
+        } else {
+          setUnknownOutcome(false)
+        }
         setTransfer(current)
-        setUnknownOutcome(false)
         setMessage(`آخرین وضعیت انتقال: ${displayStatus(current.status)}.`)
       }
     } catch {
@@ -301,8 +423,8 @@ export default function App() {
               <p className="eyebrow">AUTHENTICATION</p>
               <h2>اطلاعات احراز هویت</h2>
             </div>
-            <span className={ownerToken.trim() ? 'auth-badge ready' : 'auth-badge local'}>
-            {ownerToken.trim() ? 'Owner JWT وارد شده' : 'حالت توسعه محلی'}
+            <span className={customerToken.trim() ? 'auth-badge ready' : 'auth-badge local'}>
+            {customerToken.trim() ? 'توکن مشتری وارد شده' : 'نیازمند احراز هویت'}
           </span>
           </div>
 
@@ -313,30 +435,21 @@ export default function App() {
                   type="password"
                   autoComplete="off"
                   value={customerToken}
-                  disabled={formLocked || loading}
+                  disabled={completed || loading}
                   onChange={(e) => setCustomerToken(e.target.value)}
                   placeholder="توکن معتبر مشتری را وارد کنید"
               />
-              <small>برای ایجاد انتقال الزامی است.</small>
-            </label>
-
-            <label className="field field-full">
-              <span>توکن S3 Owner JWT</span>
-              <input
-                  type="password"
-                  autoComplete="off"
-                  value={ownerToken}
-                  onChange={(e) => setOwnerToken(e.target.value)}
-                  placeholder="در حالت محلی خالی بگذارید"
-              />
               <small>
-                برای احراز هویت Production و دریافت تاریخچه انتقال‌ها لازم است.
+                {unknownOutcome
+                  ? 'درخواست و کلید آن تا مشخص‌شدن نتیجه فقط در همین زبانه نگهداری می‌شوند؛ توکن ذخیره نمی‌شود. در صورت انقضا، توکن تازه همان حساب را وارد کنید.'
+                  : 'برای ایجاد انتقال الزامی است.'}
               </small>
             </label>
+
           </div>
         </section>
 
-        <TransferHistory ownerToken={ownerToken} />
+        <TransferHistory customerToken={customerToken} />
 
         <section className="panel">
           <div className="section-heading">
@@ -455,7 +568,7 @@ export default function App() {
                       : 'ایجاد انتقال'}
             </button>
 
-            {(unknownOutcome || completed) && (
+            {completed && (
                 <button
                     className="button button-secondary"
                     onClick={startNewTransfer}

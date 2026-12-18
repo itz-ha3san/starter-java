@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
 
 type Transfer = {
@@ -82,7 +82,7 @@ function problemMessage(error: unknown) {
   ].filter(Boolean).join(' — ') || 'دریافت تاریخچه ناموفق بود.'
 }
 
-export default function TransferHistory({ ownerToken }: { ownerToken: string }) {
+export default function TransferHistory({ customerToken }: { customerToken: string }) {
   const [filters, setFilters] = useState<HistoryFilters>({
     status: '',
     from: '',
@@ -95,10 +95,28 @@ export default function TransferHistory({ ownerToken }: { ownerToken: string }) 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [loaded, setLoaded] = useState(false)
+  const latestRequestId = useRef(0)
+
+  useEffect(() => {
+    // Transfer history is tenant-sensitive: never keep the previous customer's
+    // rows visible after the S1 bearer changes. Invalidate requests in flight
+    // as well so a late response from the prior identity cannot repopulate it.
+    latestRequestId.current += 1
+    setTransfers([])
+    setNextCursor(null)
+    setAppliedFilters(null)
+    setLoaded(false)
+    setError('')
+    setLoading(false)
+
+    return () => {
+      latestRequestId.current += 1
+    }
+  }, [customerToken])
 
   async function loadHistory(nextPage = false) {
-    if (!ownerToken.trim()) {
-      setError('برای مشاهده تاریخچه، توکن S3 Owner JWT را وارد کنید.')
+    if (!customerToken.trim()) {
+      setError('برای مشاهده تاریخچه، توکن معتبر مشتری S1 را وارد کنید.')
       return
     }
 
@@ -109,6 +127,7 @@ export default function TransferHistory({ ownerToken }: { ownerToken: string }) 
       return
     }
 
+    const requestId = ++latestRequestId.current
     setLoading(true)
     setError('')
 
@@ -131,9 +150,11 @@ export default function TransferHistory({ ownerToken }: { ownerToken: string }) 
           },
         },
         headers: {
-          Authorization: `Bearer ${ownerToken.trim()}`,
+          Authorization: `Bearer ${customerToken.trim()}`,
         },
       })
+
+      if (requestId !== latestRequestId.current) return
 
       if (apiError) {
         setError(problemMessage(apiError))
@@ -150,9 +171,13 @@ export default function TransferHistory({ ownerToken }: { ownerToken: string }) 
         setLoaded(true)
       }
     } catch {
-      setError('ارتباط با سرویس برقرار نشد. دوباره تلاش کنید.')
+      if (requestId === latestRequestId.current) {
+        setError('ارتباط با سرویس برقرار نشد. دوباره تلاش کنید.')
+      }
     } finally {
-      setLoading(false)
+      if (requestId === latestRequestId.current) {
+        setLoading(false)
+      }
     }
   }
 
@@ -170,15 +195,15 @@ export default function TransferHistory({ ownerToken }: { ownerToken: string }) 
             <p className="eyebrow">TRANSACTION RECORDS</p>
             <h2 id="transfer-history-title">تاریخچه انتقال‌ها</h2>
             <p className="section-description">
-              مشاهده انتقال‌های متعلق به مالک احراز هویت‌شده
+              مشاهده انتقال‌های متعلق به مشتری احراز هویت‌شده در S1
             </p>
           </div>
           <span className="step-badge">03</span>
         </div>
 
-        {!ownerToken.trim() && (
+        {!customerToken.trim() && (
             <div className="notice notice-info">
-              برای دریافت تاریخچه باید S3 Owner JWT داشته باشید. توکن مشتری S1 به‌تنهایی برای این endpoint کافی نیست.
+              برای دریافت تاریخچه، توکن معتبر مشتری S1 لازم است. هویت مالک توسط خود S1 اعتبارسنجی می‌شود.
             </div>
         )}
 
@@ -222,7 +247,7 @@ export default function TransferHistory({ ownerToken }: { ownerToken: string }) 
               type="button"
               className="button button-primary"
               onClick={() => loadHistory(false)}
-              disabled={loading || !ownerToken.trim()}
+              disabled={loading || !customerToken.trim()}
           >
             {loading ? 'در حال دریافت...' : 'اعمال فیلتر و دریافت تاریخچه'}
           </button>

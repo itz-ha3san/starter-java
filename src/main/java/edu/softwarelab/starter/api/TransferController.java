@@ -35,7 +35,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import edu.softwarelab.starter.domain.Transfer;
-import edu.softwarelab.starter.security.OwnerResolver;
+import edu.softwarelab.starter.security.S1CustomerIdentityResolver;
 import edu.softwarelab.starter.service.TransferHistoryFilter;
 import edu.softwarelab.starter.service.TransferHistoryPage;
 import edu.softwarelab.starter.service.TransferService;
@@ -60,11 +60,11 @@ public class TransferController {
     private static final Logger log = LoggerFactory.getLogger(TransferController.class);
 
     private final TransferService transferService;
-    private final OwnerResolver ownerResolver;
+    private final S1CustomerIdentityResolver identityResolver;
 
-    public TransferController(TransferService transferService, OwnerResolver ownerResolver) {
+    public TransferController(TransferService transferService, S1CustomerIdentityResolver identityResolver) {
         this.transferService = transferService;
-        this.ownerResolver = ownerResolver;
+        this.identityResolver = identityResolver;
     }
 
     /* -----------------------------------------------------------------
@@ -226,26 +226,17 @@ public class TransferController {
     public ResponseEntity<TransferDto> createTransfer(
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @RequestHeader(value = "X-Correlation-ID", required = false) String correlationIdHeader,
-            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String ownerAuthorization,
-            @RequestHeader(value = "X-S1-Customer-Token", required = false) String customerTokenHeader,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @Valid @RequestBody CreateTransferRequestDto body
     ) {
-        UUID ownerId;
-        String customerToken;
-        if (ownerResolver.isEnabled()) {
-            // Authorization authenticates the caller to S3; it is never forwarded to S1.
-            ownerId = requireOwnerId(ownerAuthorization);
-            customerToken = requireRawCustomerToken(customerTokenHeader);
-        } else {
-            // Backward-compatible local profile only. Production profile requires
-            // both independent credentials and a successful S1 owner binding.
-            ownerId = null;
-            customerToken = customerTokenHeader == null || customerTokenHeader.isBlank()
-                    ? extractLegacyCustomerBearer(ownerAuthorization)
-                    : requireRawCustomerToken(customerTokenHeader);
-        }
-
         UUID correlationId = parseCorrelationId(correlationIdHeader);
+        // S1 is the only authority for its HS256 customer token. Resolve the
+        // canonical user id via /auth/me and forward the same token only to
+        // the read-only transfer-check operation.
+        S1CustomerIdentityResolver.AuthenticatedCustomer customer =
+                identityResolver.authenticate(authorization, correlationId.toString());
+        UUID ownerId = customer.userId();
+        String customerToken = customer.accessToken();
         log.info("POST /transfers idempotencyKey={} correlationId={} amount={}",
                 idempotencyKey, correlationId, body.amount());
 
@@ -275,7 +266,7 @@ public class TransferController {
             @RequestParam(value = "cursor", required = false) String cursor,
             @RequestParam(value = "limit", required = false) Integer limit
     ) {
-        UUID ownerId = requireOwnerId(authorization);
+        UUID ownerId = identityResolver.authenticate(authorization, null).userId();
         TransferHistoryFilter filter = TransferHistoryFilter.fromQueryParameters(from, to, statuses);
         TransferHistoryPage<Transfer> page =
                 transferService.getTransferHistory(ownerId, filter, cursor, limit);
@@ -287,9 +278,8 @@ public class TransferController {
             @PathVariable UUID id,
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization
     ) {
-        Transfer transfer = ownerResolver.isEnabled()
-                ? transferService.getTransfer(id, requireOwnerId(authorization))
-                : transferService.getTransfer(id);
+        UUID ownerId = identityResolver.authenticate(authorization, null).userId();
+        Transfer transfer = transferService.getTransfer(id, ownerId);
         return ResponseEntity.ok(TransferDto.from(transfer));
     }
 
@@ -300,46 +290,12 @@ public class TransferController {
             @RequestParam(value = "cursor", required = false) String cursor,
             @RequestParam(value = "limit", required = false) Integer limit
     ) {
-        TransferService.EventPage page = ownerResolver.isEnabled()
-                ? transferService.getTransferEvents(id, cursor, limit, requireOwnerId(authorization))
-                : transferService.getTransferEvents(id, cursor, limit);
+        UUID ownerId = identityResolver.authenticate(authorization, null).userId();
+        TransferService.EventPage page = transferService.getTransferEvents(id, cursor, limit, ownerId);
         return ResponseEntity.ok(EventPageDto.from(page));
     }
 
-    private UUID requireOwnerId(String authorization) {
-        return ownerResolver.resolveOwnerId(authorization)
-                .orElseThrow(OwnerResolver.AuthenticationException::new);
-    }
-
-    private static String requireRawCustomerToken(String token) {
-        if (token == null || token.isBlank() || token.length() > 8192
-                || token.chars().anyMatch(Character::isWhitespace)
-                || token.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            throw new CustomerAuthenticationRequiredException();
-        }
-        return token;
-    }
-
-    /** Legacy local-only Authorization handling when Owner auth is disabled. */
-    private static String extractLegacyCustomerBearer(String authorization) {
-        if (authorization == null || !authorization.regionMatches(true, 0,
-                "Bearer ", 0, "Bearer ".length())) {
-            throw new CustomerAuthenticationRequiredException();
-        }
-        String token = authorization.substring("Bearer ".length()).trim();
-        if (token.isBlank() || token.length() > 8192
-                || token.chars().anyMatch(Character::isWhitespace)) {
-            throw new CustomerAuthenticationRequiredException();
-        }
-        return token;
-    }
-
     /* ----------------------------------------------------------------- */
-
-    /** Raised when a transfer creation request omits the S1-issued customer token. */
-    public static final class CustomerAuthenticationRequiredException extends RuntimeException {
-        private static final long serialVersionUID = 1L;
-    }
 
     private static UUID parseCorrelationId(String header) {
         if (header == null || header.isBlank()) {
