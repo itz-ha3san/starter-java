@@ -1,5 +1,9 @@
 asyncapi: 3.0.0
 info:
+  description: >-
+    PROPOSED S3-perspective Kafka transport contract. It is not the authoritative
+    S2 REST v3.0.0 contract. Under the supplied v3 handoff, S6 alone calls Reverse
+    with ledger.reverse after human approval; S3 does not publish a Reverse command.
   title: LabBank S3 ↔ S2 — typed ledger replies — PROPOSED
   version: 0.4.0
   description: 'S3 perspective. Breaking proposed wire v3: five S3-originated typed replies, explicit AsyncAPI request/reply mapping,
@@ -1434,7 +1438,7 @@ x-contract-rules:
   http-key: External HTTP Idempotency-Key remains as required by GEN-07; S3 persists its mapping to transaction_id
     and per-step operation_id values. Do not use the same external key as every internal step key. Repeated HTTP
     key + changed body returns IDEMPOTENCY_KEY_REUSED.
-  empty-data: 'Capture/Release/Reverse/Inquiry require data: {} because transaction_id already exists in the envelope,
+  empty-data: 'Capture/Release/Inquiry require data: {} because transaction_id already exists in the envelope,
     exactly covering their api.txt request. No duplicate data.transaction_id, amount, account IDs, hold ID or ledger
     ID is required. This assumes a unique canonical S2 target per transfer; if S2 permits multiple holds/postings
     per transfer, a new agreed target identifier contract is required.'
@@ -1451,7 +1455,7 @@ x-contract-rules:
     must inquire. Timeout is not rejection.'
   financial-state: 'S2 alone validates preconditions atomically: Hold changes available, not book balance; internal
     transfer writes balanced immutable debit/credit entries; Capture posts an active hold exactly once; Release
-    frees an active hold without money movement; Reverse creates balanced compensating entries referencing original
+    frees an active hold without money movement; S6 may create a balanced full compensating journal only after human approval; S3 never issues Reverse
     postings, never edits/deletes originals. No double spend. Capture vs Release race and repeating a financial
     step under another operation_id must also be guarded by transfer/hold/journal state and uniqueness, not just
     dedup.'
