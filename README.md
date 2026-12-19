@@ -54,13 +54,11 @@ S3 Payment (Spring Boot) ──┬── REST → S1 (auth/me + transfer-check)
 | `S3_RISK_ASSESSMENT_TIMEOUT_SECONDS` | `10` | مهلت پاسخ ارزیابی ریسک S4. |
 | `S2_TRANSPORT` | `KAFKA` | transport یکپارچه Saga؛ Kafka پیش‌فرض می‌ماند تا پذیرش مشترک REST انجام شود. |
 | `S2_REST_SERVICE_TOKEN` | خالی | توکن opaque سرویس S3؛ فقط secret store؛ scopeهای لازم ledger.holds و ledger.read؛ هرگز ledger.reverse ندهید. |
-| `S2_TRANSFER_RECONCILIATION_ENABLED` | `false` | Inquiry فقط‌خواندنی برای کشف REVERSED؛ تا پذیرش HTTPS/credential/S6 غیرفعال بماند. |
 
 ### قرارداد S2/S3 نسخه 3.0.0 و مرز Reverse با S6
 
 S2 برای S3 یک service token تصادفی و opaque صادر می‌کند؛ JWT/OAuth نیست. توکن فقط در secret store نگهداری و روی HTTPS به S2 ارسال می‌شود. S3 برای Hold/Capture/Release به ledger.holds و برای Inquiry به ledger.read نیاز دارد؛ scope مربوط به ledger.reverse فقط برای هویت S6 است.
 
-S3 مستقیماً Reverse اجرا یا پیام Kafka مربوط به Reverse تولید نمی‌کند. اگر سند مالی Capture شده نیازمند برگشت باشد، S6 با تأیید انسانی و هویت مستقل خود Reverse را انجام می‌دهد. S3 فقط با GET /api/v1/transfers/{transferId}/operations وضعیت را مشاهده می‌کند؛ REVERSED تنها پس از commit واقعی S2 در snapshot ظاهر می‌شود. reconciliation محلی opt-in است و پیش‌فرض آن S2_TRANSFER_RECONCILIATION_ENABLED=false می‌ماند.
 
 فایل کامل machine-readable OpenAPI v3.0.0 هنوز از Provider دریافت نشده؛ تا زمان دریافت، S3 فقط transfer_id و state مستندشده را parse می‌کند. جزئیات و شروط deployment در [قرارداد مصرف‌کننده S2 v3](docs/contracts/S2-v3-consumer-contract.md) ثبت شده‌اند. موفقیت تست محلی به معنی پذیرش S2/S6 یا آمادگی Production نیست.
 

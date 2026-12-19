@@ -46,26 +46,21 @@ When compensation is required after a journal has posted, the case and human app
 
 S2 returns a ledger.EntryPosted outbox event for a committed REVERSAL with reference_id and reverses_entry_id. Delivery is at least once; consumers deduplicate by event_id; order and delay are not guaranteed. The supplied handoff points to S2's events/ledger.md for the event envelope and S4 consumer responsibilities. S3 does not invent an additional reversal callback or treat a Kafka acknowledgement as reversal confirmation.
 
-## Inquiry and reconciliation
+## Inquiry and targeted recovery
 
-S3 may use GET /api/v1/transfers/{transferId}/operations with ledger.read to observe a committed transfer state. The supplied state vocabulary is:
+S3 may use `GET /api/v1/transfers/{transferId}/operations` with `ledger.read` when it already knows the transfer and original operation identity and must investigate an unknown outcome. The response is a point-in-time snapshot, not a future-state guarantee.
 
-- ACTIVE: Hold exists and is not past its deadline.
-- RELEASED: reservation released without Capture.
-- EXPIRED: deadline passed; persisted Hold may still be ACTIVE until the expiry worker runs.
-- CAPTURED: Capture journal committed; Hold remains CAPTURED.
-- REVERSED: full reversal committed; Hold remains CAPTURED and the snapshot includes original Capture plus linked reversal.
+The handoff state vocabulary is:
 
-The handoff describes transfer_id, state and observed_at, but does not include the full v3 response schema or exact nested journal field definitions. S3 therefore parses only the transfer identity/state needed for reconciliation and does not infer journal IDs, reversal amount or nested shapes from the old v1 OpenAPI.
+- `ACTIVE`: Hold exists and is not past its deadline.
+- `RELEASED`: reservation released without Capture.
+- `EXPIRED`: deadline passed; persisted Hold may still be ACTIVE until the expiry worker runs.
+- `CAPTURED`: Capture journal committed; Hold remains CAPTURED.
+- `REVERSED`: full reversal committed; Hold remains CAPTURED and the snapshot includes original Capture plus linked reversal.
 
-The opt-in S3 reconciliation worker:
-- queues transfers entering local SETTLED state through a PostgreSQL trigger in the same commit;
-- claims bounded batches with FOR UPDATE SKIP LOCKED and expiring leases, safe across multiple S3 instances;
-- observes S2 snapshots using read-only ledger.read;
-- changes local SETTLED -> REVERSED only after a same-transfer REVERSED snapshot, using a version-checked update and an audit event;
-- performs no Capture, Release or Reverse action; unknown state, 404, timeout, 5xx, mismatch and auth/scope failures are rescheduled with bounded backoff.
+The Markdown handoff describes `transfer_id`, `state` and `observed_at`, but does not include the full v3 response schema or exact nested journal field definitions. S3 therefore parses only the transfer identity/state needed for targeted recovery and does not infer journal IDs, reversal amount or nested shapes from the archived v1 OpenAPI.
 
-S2_TRANSFER_RECONCILIATION_ENABLED defaults to false. It must remain off until S2's real HTTPS endpoint, S3 token with ledger.read (and ledger.holds for REST Saga), operational polling capacity and S3/S6 joint acceptance have been confirmed. The initial cadence and batch limits are configuration defaults, not a provider SLA; production polling throughput/retention require load testing and a business-defined reversal observation window.
+No permanent polling of all local `SETTLED` transfers is implemented. The supplied contract does not define a maximum reversal-observation window, polling SLA, or S6-to-S3 event/callback. A perpetual poller/backfill would invent policy and cause unbounded database and provider load. S3 therefore does not automatically mutate local transfer status based on an assumed schedule. An automated notification/reconciliation workflow requires an explicitly accepted S6 event/callback or a time-bounded polling policy with a documented capacity and retention SLA.
 
 ## Unknown outcomes and recovery
 
