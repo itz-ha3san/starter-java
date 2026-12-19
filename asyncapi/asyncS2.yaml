@@ -1,10 +1,5 @@
 asyncapi: 3.0.0
 info:
-  description: >-
-    PROPOSED S3-perspective Kafka transport contract. It is not the authoritative
-    S2 REST v3.0.0 contract. Under the supplied v3 handoff, S6 alone calls Reverse
-    with ledger.reverse after human approval; S3 does not publish a Reverse command.
-  title: LabBank S3 ↔ S2 — typed ledger replies — PROPOSED
   version: 0.4.0
   description: 'S3 perspective. Breaking proposed wire v3: five S3-originated typed replies, explicit AsyncAPI request/reply mapping,
     and operation_id idempotency. Baseline checked against local api.txt. Provider Kafka support, successful response

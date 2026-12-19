@@ -13,15 +13,15 @@ class S2RestTransportConfigurationValidatorTest {
     @Test
     void kafkaDefaultDoesNotRequireAnInactiveRestCredential() {
         assertDoesNotThrow(() ->
-                new S2RestTransportConfigurationValidator("KAFKA", "", false));
+                new S2RestTransportConfigurationValidator("KAFKA", ""));
         assertDoesNotThrow(() ->
-                new S2RestTransportConfigurationValidator(null, null, false));
+                new S2RestTransportConfigurationValidator(null, null));
     }
 
     @Test
     void restSelectionFailsFastWhenServiceTokenIsMissing() {
         IllegalStateException error = assertThrows(IllegalStateException.class,
-                () -> new S2RestTransportConfigurationValidator("REST", null, false));
+                () -> new S2RestTransportConfigurationValidator("REST", null));
 
         assertTrue(error.getMessage().contains("S2_REST_SERVICE_TOKEN"));
     }
@@ -29,37 +29,24 @@ class S2RestTransportConfigurationValidatorTest {
     @Test
     void restSelectionFailsFastWhenServiceTokenIsBlank() {
         assertThrows(IllegalStateException.class,
-                () -> new S2RestTransportConfigurationValidator("REST", "   ", false));
+                () -> new S2RestTransportConfigurationValidator("REST", "   "));
     }
 
     @Test
     void restSelectionRejectsAccidentallyPaddedServiceToken() {
         assertThrows(IllegalStateException.class,
-                () -> new S2RestTransportConfigurationValidator("REST", " service-token ", false));
+                () -> new S2RestTransportConfigurationValidator("REST", " service-token "));
     }
 
     @Test
     void restSelectionAcceptsAConfiguredServiceToken() {
         assertDoesNotThrow(() ->
-                new S2RestTransportConfigurationValidator("REST", "opaque-test-service-token", false));
-    }
-
-    @Test
-    void readOnlyReconciliationRequiresTheOpaqueTokenEvenWhenKafkaRemainsTheSagaTransport() {
-        IllegalStateException error = assertThrows(IllegalStateException.class,
-                () -> new S2RestTransportConfigurationValidator("KAFKA", "", true));
-        assertTrue(error.getMessage().contains("S2_REST_SERVICE_TOKEN"));
-    }
-
-    @Test
-    void readOnlyReconciliationCanUseTheConfiguredS2ServiceTokenWithKafkaTransport() {
-        assertDoesNotThrow(() ->
-                new S2RestTransportConfigurationValidator("KAFKA", "opaque-test-service-token", true));
+                new S2RestTransportConfigurationValidator("REST", "opaque-test-service-token"));
     }
 
     @Test
     void unsupportedTransportDoesNotSilentlyFallBackToKafka() {
         assertThrows(IllegalArgumentException.class,
-                () -> new S2RestTransportConfigurationValidator("HTTP", "opaque-test-service-token", false));
+                () -> new S2RestTransportConfigurationValidator("HTTP", "opaque-test-service-token"));
     }
 }

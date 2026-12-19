@@ -16,22 +16,17 @@ public class S2RestTransportConfigurationValidator {
 
     public S2RestTransportConfigurationValidator(
             @Value("${s2.transport:KAFKA}") String configuredTransport,
-            @Value("${s2.rest.service-token:}") String serviceToken,
-            @Value("${s2.transfer-reconciliation.enabled:false}") boolean reconciliationEnabled) {
-        validate(configuredTransport, serviceToken, reconciliationEnabled);
+            @Value("${s2.rest.service-token:}") String serviceToken) {
+        validate(configuredTransport, serviceToken);
     }
 
     static void validate(String configuredTransport, String serviceToken) {
-        validate(configuredTransport, serviceToken, false);
-    }
-
-    static void validate(String configuredTransport, String serviceToken, boolean reconciliationEnabled) {
-        if (S2Transport.parse(configuredTransport) != S2Transport.REST && !reconciliationEnabled) {
+        if (S2Transport.parse(configuredTransport) != S2Transport.REST) {
             return;
         }
         if (serviceToken == null || serviceToken.isBlank()) {
             throw new IllegalStateException(
-                    "S2 REST operations or transfer reconciliation require S2_REST_SERVICE_TOKEN; refusing to start without provider authentication");
+                    "S2_TRANSPORT=REST requires S2_REST_SERVICE_TOKEN; refusing to start without provider authentication");
         }
         if (!serviceToken.equals(serviceToken.trim())) {
             throw new IllegalStateException(
