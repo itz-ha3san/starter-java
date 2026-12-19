@@ -197,7 +197,7 @@ public class S2RestOperationsClient {
 
     /**
      * Reads the primary-database transfer snapshot. Its JSON remains raw until
-     * S2 supplies the v2 machine-readable OpenAPI for the complete snapshot schema.
+     * The provider's v3 machine-readable OpenAPI for the complete snapshot schema is still pending; until it is supplied, this adapter intentionally parses only transfer identity and state.
      */
     public JsonNode inquireTransfer(UUID transferId, UUID correlationId) {
         if (transferId == null || correlationId == null) {
