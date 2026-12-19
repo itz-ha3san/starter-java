@@ -10,7 +10,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Durable, immutable request identity and result for post-Hold S2 REST mutations. */
+/** Durable, immutable request identity and result for S3-owned S2 REST Capture/Release mutations. */
 @Repository
 public class S2RestOperationRepository {
     private static final String SELECT_BY_TRANSFER_AND_OPERATION = """
@@ -34,7 +34,7 @@ public class S2RestOperationRepository {
         Objects.requireNonNull(transferId, "transferId is required");
         Objects.requireNonNull(correlationId, "correlationId is required");
         Objects.requireNonNull(resourceId, "resourceId is required");
-        if (operation == null || !List.of("CAPTURE", "RELEASE", "REVERSE").contains(operation)) {
+        if (operation == null || !List.of("CAPTURE", "RELEASE").contains(operation)) {
             throw new IllegalArgumentException("Unsupported S2 REST mutation operation");
         }
         if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 128) {

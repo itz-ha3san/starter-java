@@ -77,7 +77,6 @@ services:
         $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.transfer.internal.v3 --partitions 3 --replication-factor 1
         $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.funds.capture.v3 --partitions 3 --replication-factor 1
         $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.funds.release.v3 --partitions 3 --replication-factor 1
-        $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.transfer.reverse.v3 --partitions 3 --replication-factor 1
         $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.operation.inquire.v3 --partitions 3 --replication-factor 1
         $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s2.s3.event.operation-result.v3 --partitions 3 --replication-factor 1
 

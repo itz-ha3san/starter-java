@@ -52,7 +52,15 @@ S3 Payment (Spring Boot) ──┬── REST → S1 (auth/me + transfer-check)
 | `S3_REVIEW_TIMEOUT_HOURS` | `24` | مهلت بررسی انسانی؛ پس از انقضا، انتقال fail-closed می‌شود. |
 | `S3_REVIEW_TIMEOUT_BATCH_SIZE` | `50` | حداکثر تعداد انتقال‌های بررسی‌شده در هر sweep. |
 | `S3_RISK_ASSESSMENT_TIMEOUT_SECONDS` | `10` | مهلت پاسخ ارزیابی ریسک S4. |
-| `S2_TRANSPORT` | `KAFKA` | انتخاب transport مالی S2؛ REST تا پذیرش مشترک غیرفعال می‌ماند. |
+| `S2_TRANSPORT` | `KAFKA` | transport یکپارچه Saga؛ Kafka پیش‌فرض می‌ماند تا پذیرش مشترک REST انجام شود. |
+| `S2_REST_SERVICE_TOKEN` | خالی | توکن opaque سرویس S3؛ فقط secret store؛ scopeهای لازم ledger.holds و ledger.read؛ هرگز ledger.reverse ندهید. |
+
+### قرارداد S2/S3 نسخه 3.0.0 و مرز Reverse با S6
+
+S2 برای S3 یک service token تصادفی و opaque صادر می‌کند؛ JWT/OAuth نیست. توکن فقط در secret store نگهداری و روی HTTPS به S2 ارسال می‌شود. S3 برای Hold/Capture/Release به ledger.holds و برای Inquiry به ledger.read نیاز دارد؛ scope مربوط به ledger.reverse فقط برای هویت S6 است.
+
+
+فایل کامل machine-readable OpenAPI v3.0.0 هنوز از Provider دریافت نشده؛ تا زمان دریافت، S3 فقط transfer_id و state مستندشده را parse می‌کند. جزئیات و شروط deployment در [قرارداد مصرف‌کننده S2 v3](docs/contracts/S2-v3-consumer-contract.md) ثبت شده‌اند. موفقیت تست محلی به معنی پذیرش S2/S6 یا آمادگی Production نیست.
 
 در قرارداد فعال S1↔S3، فقط Customer Access Token صادرشده توسط S1 استفاده می‌شود. کلاینت همان توکن را با `Authorization: Bearer` به S3 می‌فرستد؛ S3 آن را برای `GET /api/v1/auth/me` به S1 forward می‌کند و UUID canonical کاربر را می‌گیرد. در ساخت انتقال، همان توکن بدون decode/verify یا ذخیره‌سازی به `POST /api/v1/accounts/transfer-check` forward می‌شود؛ پیش از ثبت Transfer و Outbox، مقدار `source.owner_id` باید با شناسه کاربر بازگشتی از `/auth/me` برابر باشد. توکن Customer Access در S3 ذخیره یا log نمی‌شود. شرح اجرایی در [docs/contracts/S1-transfer-check-alignment.md](docs/contracts/S1-transfer-check-alignment.md) است؛ سند قدیمی Owner JWT صرفاً سابقه طراحی superseded است. احراز هویت callback مربوط به S4 مستقل می‌ماند: S4 کلید خصوصی RS256 را نگه می‌دارد و JWKS اختصاصی callback را منتشر می‌کند؛ S3 فقط issuer، audience، subject و token-use قراردادی callback S4 را می‌پذیرد.
 

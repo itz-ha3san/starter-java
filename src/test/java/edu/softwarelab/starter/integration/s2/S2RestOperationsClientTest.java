@@ -17,7 +17,6 @@ class S2RestOperationsClientTest {
     private static final UUID CORRELATION_ID = UUID.fromString("0192a7e5-3b0d-7c55-9a51-0c7e2b1d8f40");
     private static final UUID HOLD_ID = UUID.fromString("0192a7e5-9c40-7a12-8d33-5b6f1e2a4c77");
     private static final UUID ENTRY_ID = UUID.fromString("0192a7e6-9c40-7a12-8d33-5b6f1e2a4c77");
-    private static final UUID REVERSAL_ID = UUID.fromString("0192a7e7-9c40-7a12-8d33-5b6f1e2a4c77");
 
     private WireMockServer s2Stub;
     private S2RestOperationsClient client;
@@ -152,33 +151,6 @@ class S2RestOperationsClientTest {
     }
 
     @Test
-    void reverseInsufficientFundsIsNoEffectButCanBeRetriedWithTheSameIdentity() {
-        s2Stub.stubFor(post(urlEqualTo("/api/v1/journal-entries/" + ENTRY_ID + "/reverse"))
-                .willReturn(aResponse().withStatus(422)
-                        .withHeader("Content-Type", "application/problem+json")
-                        .withBody("{\"status\":422,\"code\":\"INSUFFICIENT_FUNDS\"}")));
-        var command = client.prepareReverse(TRANSFER_ID, ENTRY_ID, "Settlement rejected", null);
-
-        var error = assertThrows(S2RestOperationsClient.S2RestRetryableMutationException.class,
-                () -> client.reverse(command, CORRELATION_ID));
-        assertEquals("INSUFFICIENT_FUNDS", error.code());
-        assertEquals(422, error.httpStatus());
-        s2Stub.verify(1, postRequestedFor(urlEqualTo("/api/v1/journal-entries/" + ENTRY_ID + "/reverse"))
-                .withHeader("Idempotency-Key", equalTo(command.idempotencyKey())));
-    }
-
-    @Test
-    void reverseResponseMustReferenceTheSameTransferAndOriginalEntry() {
-        UUID otherTransferId = UUID.randomUUID();
-        s2Stub.stubFor(post(urlEqualTo("/api/v1/journal-entries/" + ENTRY_ID + "/reverse"))
-                .willReturn(okJson(reverseResponse().replace(TRANSFER_ID.toString(), otherTransferId.toString()))));
-        var command = client.prepareReverse(TRANSFER_ID, ENTRY_ID, "Settlement rejected", null);
-
-        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
-                () -> client.reverse(command, CORRELATION_ID));
-    }
-
-    @Test
     void serviceCredentialIsNeverSentWhenMissing() {
         S2RestOperationsClient unauthenticated = new S2RestOperationsClient(
                 s2Stub.baseUrl(), 500, 1_000, 1, "");
@@ -197,21 +169,6 @@ class S2RestOperationsClientTest {
     }
 
     @Test
-    void reverseSendsCaseIdAndChecksThatTheReturnedEntryReversesTheRequestedEntry() {
-        s2Stub.stubFor(post(urlEqualTo("/api/v1/journal-entries/" + ENTRY_ID + "/reverse"))
-                .willReturn(okJson(reverseResponse())));
-        var command = client.prepareReverse(TRANSFER_ID, ENTRY_ID, "Settlement rejected", "case-128");
-
-        var response = client.reverse(command, CORRELATION_ID);
-
-        assertEquals(REVERSAL_ID, response.entryId());
-        assertEquals(ENTRY_ID, response.reversesEntryId());
-        s2Stub.verify(postRequestedFor(urlEqualTo("/api/v1/journal-entries/" + ENTRY_ID + "/reverse"))
-                .withHeader("Idempotency-Key", equalTo(TRANSFER_ID + ":reverse"))
-                .withRequestBody(equalToJson("{\"reason\":\"Settlement rejected\",\"case_id\":\"case-128\"}")));
-    }
-
-    @Test
     void transferInquiryReturnsTheProviderSnapshotWithoutDependingOnRabbitMq() {
         s2Stub.stubFor(get(urlEqualTo("/api/v1/transfers/" + TRANSFER_ID + "/operations"))
                 .willReturn(okJson("""
@@ -224,6 +181,34 @@ class S2RestOperationsClientTest {
         s2Stub.verify(getRequestedFor(urlEqualTo("/api/v1/transfers/" + TRANSFER_ID + "/operations"))
                 .withHeader("Authorization", equalTo("Bearer test-token"))
                 .withHeader("X-Correlation-ID", equalTo(CORRELATION_ID.toString())));
+    }
+
+    @Test
+    void parsesS6CommittedReversalFromTheReadOnlyTransferSnapshot() {
+        s2Stub.stubFor(get(urlEqualTo("/api/v1/transfers/" + TRANSFER_ID + "/operations"))
+                .willReturn(okJson("""
+                        {"transfer_id":"%s","state":"REVERSED","observed_at":"2026-12-18T12:00:00Z"}
+                        """.formatted(TRANSFER_ID))));
+
+        var snapshot = client.inquireTransferState(TRANSFER_ID, CORRELATION_ID);
+
+        assertEquals(TRANSFER_ID, snapshot.transferId());
+        assertEquals(S2RestOperationsClient.TransferLedgerState.REVERSED, snapshot.state());
+        assertEquals("2026-12-18T12:00:00Z", snapshot.observedAt());
+        s2Stub.verify(getRequestedFor(urlEqualTo("/api/v1/transfers/" + TRANSFER_ID + "/operations"))
+                .withHeader("Authorization", equalTo("Bearer test-token"))
+                .withHeader("X-Correlation-ID", equalTo(CORRELATION_ID.toString())));
+    }
+
+    @Test
+    void unknownTransferInquiryStateRemainsOutcomeUnknown() {
+        s2Stub.stubFor(get(urlEqualTo("/api/v1/transfers/" + TRANSFER_ID + "/operations"))
+                .willReturn(okJson("""
+                        {"transfer_id":"%s","state":"REVERSAL_PENDING"}
+                        """.formatted(TRANSFER_ID))));
+
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.inquireTransferState(TRANSFER_ID, CORRELATION_ID));
     }
 
     @Test
@@ -328,14 +313,4 @@ class S2RestOperationsClientTest {
                 ENTRY_ID, entryType, TRANSFER_ID, CORRELATION_ID);
     }
 
-    private static String reverseResponse() {
-        return """
-                {
-                  "entry_id":"%s","entry_number":124,"entry_type":"REVERSAL","reference_type":"TRANSFER",
-                  "reference_id":"%s","description":"reversal","total":{"amount":2500000,"currency":"IRR"},
-                  "posted_at":"2026-12-12T12:02:00Z","business_date":"2026-12-12",
-                  "reverses_entry_id":"%s","is_reversed":false,"correlation_id":"%s","lines":[]
-                }
-                """.formatted(REVERSAL_ID, TRANSFER_ID, ENTRY_ID, CORRELATION_ID);
-    }
 }

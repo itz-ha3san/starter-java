@@ -2,9 +2,10 @@ asyncapi: 3.0.0
 info:
   title: LabBank S3 ↔ S2 — typed ledger replies — PROPOSED
   version: 0.4.0
-  description: 'S3 perspective. Breaking proposed wire v3: six typed replies, explicit AsyncAPI request/reply mapping,
+  description: 'S3 perspective. Breaking proposed wire v3: five S3-originated typed replies, explicit AsyncAPI request/reply mapping,
     and operation_id idempotency. Baseline checked against local api.txt. Provider Kafka support, successful response
-    fields, inquiry state model, deployment and security require S2/technical approval. This is a contract proposal,
+    fields, deployment and security require S2/technical approval. S2 REST v3.0.0 defines transfer Inquiry;
+    S6 alone calls REST Reverse. S3 does not publish a Reverse command or consume a dedicated Reverse result. This is a contract proposal,
     not a claim of implemented S2 behavior.'
 defaultContentType: application/json
 servers:
@@ -41,13 +42,6 @@ channels:
         $ref: '#/components/messages/ReleaseFunds'
     description: S3 produces, S2 consumes. UTF-8 Kafka record key = payload.transaction_id; receiver checks equality.
       Same key orders within a partition of THIS topic only, not across command topics.
-  sendReverseTransfer:
-    address: lab.s3.s2.command.transfer.reverse.v3
-    messages:
-      ReverseTransfer:
-        $ref: '#/components/messages/ReverseTransfer'
-    description: S3 produces, S2 consumes. UTF-8 Kafka record key = payload.transaction_id; receiver checks equality.
-      Same key orders within a partition of THIS topic only, not across command topics.
   sendInquireLedgerOperation:
     address: lab.s3.s2.command.operation.inquire.v3
     messages:
@@ -66,11 +60,9 @@ channels:
         $ref: '#/components/messages/CaptureFundsResult'
       ReleaseFundsResult:
         $ref: '#/components/messages/ReleaseFundsResult'
-      ReverseTransferResult:
-        $ref: '#/components/messages/ReverseTransferResult'
       InquireLedgerOperationResult:
         $ref: '#/components/messages/InquireLedgerOperationResult'
-    description: S2 produces, S3 consumes. Exactly one of six message schemas applies, selected by message_type
+    description: S2 produces, S3 consumes. Exactly one of five message schemas applies, selected by message_type
       const; see each send operation.reply.messages. UTF-8 key=transaction_id. Duplicate result delivery is possible;
       S3 deduplicates message_id and applies state transitions idempotently. Replies may be delayed or absent after
       transport failure.
@@ -131,20 +123,6 @@ operations:
     summary: ReleaseFunds → ReleaseFundsResult
     description: Fixed asynchronous reply channel; no dynamic reply-to topic. S2 must publish the matching typed
       result; Kafka acknowledgement is not this result.
-  sendReverseTransfer:
-    action: send
-    channel:
-      $ref: '#/channels/sendReverseTransfer'
-    messages:
-    - $ref: '#/channels/sendReverseTransfer/messages/ReverseTransfer'
-    reply:
-      channel:
-        $ref: '#/channels/receiveS2Result'
-      messages:
-      - $ref: '#/channels/receiveS2Result/messages/ReverseTransferResult'
-    summary: ReverseTransfer → ReverseTransferResult
-    description: Fixed asynchronous reply channel; no dynamic reply-to topic. S2 must publish the matching typed
-      result; Kafka acknowledgement is not this result.
   sendInquireLedgerOperation:
     action: send
     channel:
@@ -168,7 +146,6 @@ operations:
     - $ref: '#/channels/receiveS2Result/messages/ExecuteInternalTransferResult'
     - $ref: '#/channels/receiveS2Result/messages/CaptureFundsResult'
     - $ref: '#/channels/receiveS2Result/messages/ReleaseFundsResult'
-    - $ref: '#/channels/receiveS2Result/messages/ReverseTransferResult'
     - $ref: '#/channels/receiveS2Result/messages/InquireLedgerOperationResult'
 components:
   messages:
@@ -342,47 +319,6 @@ components:
           data:
             status: RELEASED
           causation_id: 592187fc-49c7-43e2-82af-7367121e2092
-          outcome: APPLIED
-    ReverseTransfer:
-      name: ReverseTransfer
-      contentType: application/json
-      correlationId:
-        location: $message.payload#/correlation_id
-      payload:
-        $ref: '#/components/schemas/ReverseTransfer'
-      examples:
-      - name: synthetic-success-path
-        payload:
-          message_id: 43bd1764-4161-4908-97dc-419e7534b739
-          schema_version: '3.0'
-          transaction_id: cf32f0a1-94f7-4b3f-b62b-b3c1c5c8410c
-          correlation_id: 0273cd6a-028a-4291-b1d2-4d1ba9475104
-          occurred_at: '2026-01-01T12:00:00Z'
-          producer: S3-PAY
-          message_type: ReverseTransfer.v3
-          operation_id: 80fe2097-6462-4a7c-be8c-aadee8975931
-          data: {}
-    ReverseTransferResult:
-      name: ReverseTransferResult
-      contentType: application/json
-      correlationId:
-        location: $message.payload#/correlation_id
-      payload:
-        $ref: '#/components/schemas/ReverseTransferResult'
-      examples:
-      - name: synthetic-success-path
-        payload:
-          message_id: 0b19aba4-c779-4c2e-b764-7c129de33a91
-          schema_version: '3.0'
-          transaction_id: cf32f0a1-94f7-4b3f-b62b-b3c1c5c8410c
-          correlation_id: 0273cd6a-028a-4291-b1d2-4d1ba9475104
-          occurred_at: '2026-01-01T12:00:00Z'
-          producer: S2-LDG
-          message_type: ReverseTransferResult.v3
-          operation_id: 80fe2097-6462-4a7c-be8c-aadee8975931
-          data:
-            status: REVERSED
-          causation_id: 43bd1764-4161-4908-97dc-419e7534b739
           outcome: APPLIED
     InquireLedgerOperation:
       name: InquireLedgerOperation
@@ -1296,193 +1232,6 @@ components:
       description: Only valid reply to ReleaseFunds. Echo transaction_id/correlation_id/operation_id; causation_id
         is the triggering command message_id. Success data shape is explicitly defined. These equality checks and
         dispatch by operation_id require application validation.
-    ReverseTransfer:
-      type: object
-      additionalProperties: false
-      properties:
-        message_id:
-          type: string
-          format: uuid
-          description: UUID for this message. Broker redelivery/outbox replay of the same stored message preserves
-            it. A newly constructed retry message may use a new message_id while preserving operation_id.
-        schema_version:
-          type: string
-          const: '3.0'
-        transaction_id:
-          type: string
-          format: uuid
-          description: Banking transfer UUID assigned and persisted by S3 before the first command; identical across
-            all steps and results. NOT a Kafka-generated ID, broker offset, producer ID, or Kafka transactional.id.
-        correlation_id:
-          type: string
-          format: uuid
-        causation_id:
-          type: string
-          format: uuid
-        occurred_at:
-          type: string
-          format: date-time
-          description: Message creation time at producer, expressed in UTC with Z; not processing time or an ordering
-            guarantee.
-          pattern: Z$
-        producer:
-          type: string
-          minLength: 1
-          const: S3-PAY
-        message_type:
-          type: string
-          const: ReverseTransfer.v3
-        operation_id:
-          type: string
-          format: uuid
-          description: 'S3-assigned UUID of ONE logical command/step, also its application idempotency key. New
-            step: new UUID. Retry or republish of this step: same UUID and same semantic inputs. Inquiry operation_id
-            identifies this query, not the queried mutation.'
-        data:
-          type: object
-          additionalProperties: false
-          properties: {}
-          description: Intentionally empty. The complete business input is payload.transaction_id, matching the
-            REST request. S2 resolves its own stored hold/journal by this UUID. Do not resend amount/account or
-            silently select another transfer.
-      required:
-      - message_id
-      - schema_version
-      - transaction_id
-      - correlation_id
-      - occurred_at
-      - producer
-      - message_type
-      - operation_id
-      - data
-      description: Proposed ReverseTransfer command. Deduplicate by authenticated S3 principal + operation_id; type,
-        transaction_id and canonical business data are bound to the key. See x-contract-rules.
-      x-rest-mapping:
-        path: /api/v1/ldg/reversal
-        request-field-locations:
-          transaction_id: payload.transaction_id
-        success-http-equivalent: 200
-    ReverseTransferResultData:
-      type: object
-      additionalProperties: false
-      properties:
-        status:
-          type: string
-          const: REVERSED
-          description: Proposed typed acknowledgement of the durable S2 effect, not an HTTP code or end-to-end settlement
-            result.
-      required:
-      - status
-    ReverseTransferResult:
-      type: object
-      additionalProperties: false
-      properties:
-        message_id:
-          type: string
-          format: uuid
-          description: UUID for this message. Broker redelivery/outbox replay of the same stored message preserves
-            it. A newly constructed retry message may use a new message_id while preserving operation_id.
-        schema_version:
-          type: string
-          const: '3.0'
-        transaction_id:
-          type: string
-          format: uuid
-          description: Banking transfer UUID assigned and persisted by S3 before the first command; identical across
-            all steps and results. NOT a Kafka-generated ID, broker offset, producer ID, or Kafka transactional.id.
-        correlation_id:
-          type: string
-          format: uuid
-        causation_id:
-          type: string
-          format: uuid
-          description: message_id of the command that triggered this result. operation_id remains the identity of
-            the logical operation across retries.
-        occurred_at:
-          type: string
-          format: date-time
-          description: Message creation time at producer, expressed in UTC with Z; not processing time or an ordering
-            guarantee.
-          pattern: Z$
-        producer:
-          type: string
-          minLength: 1
-          const: S2-LDG
-        message_type:
-          type: string
-          const: ReverseTransferResult.v3
-        operation_id:
-          type: string
-          format: uuid
-          description: Echo the triggering logical command operation_id unchanged. Never generate a new operation_id
-            in S2.
-        outcome:
-          type: string
-          enum:
-          - APPLIED
-          - REJECTED
-          - UNKNOWN
-          - PENDING
-          description: Handling outcome of the corresponding ReverseTransfer command, NOT overall settlement status.
-            APPLIED means durable local effect (or completed inquiry); PENDING/UNKNOWN must not be treated as success.
-        data:
-          $ref: '#/components/schemas/ReverseTransferResultData'
-        error:
-          $ref: '#/components/schemas/OperationError'
-      required:
-      - message_id
-      - schema_version
-      - transaction_id
-      - correlation_id
-      - causation_id
-      - occurred_at
-      - producer
-      - message_type
-      - operation_id
-      - outcome
-      allOf:
-      - if:
-          properties:
-            outcome:
-              const: APPLIED
-          required:
-          - outcome
-        then:
-          required:
-          - data
-          not:
-            required:
-            - error
-      - if:
-          properties:
-            outcome:
-              enum:
-              - REJECTED
-              - UNKNOWN
-          required:
-          - outcome
-        then:
-          required:
-          - error
-          not:
-            required:
-            - data
-      - if:
-          properties:
-            outcome:
-              const: PENDING
-          required:
-          - outcome
-        then:
-          not:
-            anyOf:
-            - required:
-              - data
-            - required:
-              - error
-      description: Only valid reply to ReverseTransfer. Echo transaction_id/correlation_id/operation_id; causation_id
-        is the triggering command message_id. Success data shape is explicitly defined. These equality checks and
-        dispatch by operation_id require application validation.
     InquireLedgerOperation:
       type: object
       additionalProperties: false
@@ -1685,7 +1434,7 @@ x-contract-rules:
   http-key: External HTTP Idempotency-Key remains as required by GEN-07; S3 persists its mapping to transaction_id
     and per-step operation_id values. Do not use the same external key as every internal step key. Repeated HTTP
     key + changed body returns IDEMPOTENCY_KEY_REUSED.
-  empty-data: 'Capture/Release/Reverse/Inquiry require data: {} because transaction_id already exists in the envelope,
+  empty-data: 'Capture/Release/Inquiry require data: {} because transaction_id already exists in the envelope,
     exactly covering their api.txt request. No duplicate data.transaction_id, amount, account IDs, hold ID or ledger
     ID is required. This assumes a unique canonical S2 target per transfer; if S2 permits multiple holds/postings
     per transfer, a new agreed target identifier contract is required.'
@@ -1702,7 +1451,7 @@ x-contract-rules:
     must inquire. Timeout is not rejection.'
   financial-state: 'S2 alone validates preconditions atomically: Hold changes available, not book balance; internal
     transfer writes balanced immutable debit/credit entries; Capture posts an active hold exactly once; Release
-    frees an active hold without money movement; Reverse creates balanced compensating entries referencing original
+    frees an active hold without money movement; S6 may create a balanced full compensating journal only after human approval; S3 never issues Reverse
     postings, never edits/deletes originals. No double spend. Capture vs Release race and repeating a financial
     step under another operation_id must also be guarded by transfer/hold/journal state and uniqueness, not just
     dedup.'

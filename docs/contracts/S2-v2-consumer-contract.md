@@ -1,3 +1,5 @@
+> **سند تاریخی و superseded:** این نسخه v2 دیگر قرارداد فعال نیست. از 2026-12-18، نسخه v3.0.0 و مرز S6-owned Reverse مبنای مصرف S3 است. S3 مجاز به اجرای مستقیم Reverse یا استفاده از ledger.reverse نیست. سند جاری: [S2 v3.0.0](S2-v3-consumer-contract.md). محتوای زیر فقط برای traceability تصمیم‌ها و migrations قبلی نگهداری شده است.
+
 # S2 v2.0.0 — قرارداد مصرف‌کننده S3
 
 - Provider: S2 (Ledger & Inventory)

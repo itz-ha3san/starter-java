@@ -13,16 +13,14 @@ import edu.softwarelab.starter.integration.s2.S2RestOperationsClient;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.CaptureCommand;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.CaptureResponse;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.HoldResponse;
-import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.JournalEntryResponse;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.ReleaseCommand;
-import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.ReverseCommand;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Persists the exact identity of each S2 REST mutation before making the HTTP
- * request. Network I/O is deliberately outside database transactions.
+ * Persists the exact identity of each S2 REST Capture/Release mutation before
+ * making the HTTP request. Reversals are S6-owned and never dispatched by S3.
  */
 @Service
 public class S2RestMutationService {
@@ -58,17 +56,6 @@ public class S2RestMutationService {
         return execute(operation, correlationId,
                 () -> client.capture(command, correlationId),
                 CaptureResponse.class, response -> response.entry().entryId());
-    }
-
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public JournalEntryResponse reverse(UUID transferId, UUID originalEntryId,
-                                        String reason, String caseId, UUID correlationId) {
-        ReverseCommand command = client.prepareReverse(transferId, originalEntryId, reason, caseId);
-        RestOperation operation = operations.prepare(transferId, correlationId, "REVERSE", command.idempotencyKey(),
-                originalEntryId, command.requestBody());
-        return execute(operation, correlationId,
-                () -> client.reverse(command, correlationId),
-                JournalEntryResponse.class, JournalEntryResponse::entryId);
     }
 
     public com.fasterxml.jackson.databind.JsonNode inquireTransfer(UUID transferId, UUID correlationId) {
@@ -139,9 +126,6 @@ public class S2RestMutationService {
                         operation.transferId(), operation.resourceId(),
                         identity.transferType(), operation.correlationId());
             }
-            case "REVERSE" -> client.validateReverseResponse(
-                    mapper.treeToValue(receipt.response(), JournalEntryResponse.class),
-                    operation.transferId(), operation.resourceId(), operation.correlationId());
             default -> throw new IllegalArgumentException("Unsupported persisted S2 REST operation");
         };
     }
@@ -150,7 +134,6 @@ public class S2RestMutationService {
         return switch (operation) {
             case "RELEASE" -> ((HoldResponse) response).holdId();
             case "CAPTURE" -> ((CaptureResponse) response).entry().entryId();
-            case "REVERSE" -> ((JournalEntryResponse) response).entryId();
             default -> throw new IllegalArgumentException("Unsupported persisted S2 REST operation");
         };
     }
@@ -174,12 +157,6 @@ public class S2RestMutationService {
                 throw new IllegalStateException("S2 operation result did not become APPLIED");
             }
             return readResponse(applied, responseType);
-        } catch (S2RestOperationsClient.S2RestRetryableMutationException ex) {
-            // v2 allows Reverse/INSUFFICIENT_FUNDS to be retried with the same
-            // persisted key/body after liquidity is restored; never mark it terminal.
-            RestOperation latest = markUnknownSafely(persisted,
-                    "RETRYABLE_NO_EFFECT_" + ex.httpStatus() + ":" + ex.code(), ex);
-            return resolveConcurrentResultOrThrow(latest, responseType, ex);
         } catch (S2RestOperationsClient.S2RestMutationRejectedException ex) {
             RestOperation latest = operations.markRejected(persisted.transferId(), persisted.operation(),
                     ex.httpStatus() + ":" + ex.code());

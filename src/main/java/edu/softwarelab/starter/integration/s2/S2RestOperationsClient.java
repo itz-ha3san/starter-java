@@ -24,9 +24,9 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 /**
- * Consumer-side S2 v2 REST adapter for the operations after Hold and for both
- * authoritative inquiry endpoints. This adapter deliberately does not dispatch
- * Saga work: transport selection and Saga wiring are owned by KAN-110.
+ * Consumer-side S2 v3 REST adapter for Hold/Capture/Release and read-only
+ * transfer/operation inquiries. Reverse is deliberately absent: S6 owns the
+ * human-approved reversal boundary and uses its own ledger.reverse identity.
  */
 @Component
 public class S2RestOperationsClient {
@@ -116,18 +116,6 @@ public class S2RestOperationsClient {
         return new CaptureCommand(transferId + ":capture", transferId, holdId, writeJson(request), type);
     }
 
-    public ReverseCommand prepareReverse(UUID transferId, UUID entryId, String reason, String caseId) {
-        requireIds(transferId, entryId, "Reverse");
-        if (reason == null || reason.isBlank() || reason.length() > 300) {
-            throw new IllegalArgumentException("S2 Reverse reason must contain 1 to 300 characters");
-        }
-        if (caseId != null && (caseId.isBlank() || caseId.length() > 128)) {
-            throw new IllegalArgumentException("S2 Reverse case_id must be nonblank and not exceed 128 characters");
-        }
-        return new ReverseCommand(transferId + ":reverse", transferId, entryId,
-                writeJson(new ReverseRequest(reason, caseId)));
-    }
-
     public HoldResponse getHold(UUID holdId, UUID correlationId) {
         if (holdId == null || correlationId == null) {
             throw new IllegalArgumentException("S2 Get Hold requires hold and correlation IDs");
@@ -160,17 +148,6 @@ public class S2RestOperationsClient {
                 command.idempotencyKey(), command.requestBody(), correlationId, CaptureResponse.class);
         return validateCaptureResponse(response, command.transferId(), command.holdId(),
                 command.transferType(), correlationId);
-    }
-
-    public JournalEntryResponse reverse(ReverseCommand command, UUID correlationId) {
-        if (command == null || command.transferId() == null || command.entryId() == null
-                || command.requestBody() == null || command.requestBody().isBlank() || correlationId == null) {
-            throw new IllegalArgumentException("S2 Reverse command, entry ID and correlation ID are required");
-        }
-        JournalEntryResponse response = executePost("REVERSE", "S2 POST Reverse",
-                "/api/v1/journal-entries/" + command.entryId() + "/reverse",
-                command.idempotencyKey(), command.requestBody(), correlationId, JournalEntryResponse.class);
-        return validateReverseResponse(response, command.transferId(), command.entryId(), correlationId);
     }
 
     public HoldResponse validateReleaseResponse(HoldResponse response, UUID expectedTransferId, UUID expectedHoldId) {
@@ -218,26 +195,9 @@ public class S2RestOperationsClient {
         return response;
     }
 
-    public JournalEntryResponse validateReverseResponse(JournalEntryResponse response, UUID expectedTransferId,
-                                                         UUID originalEntryId, UUID correlationId) {
-        if (response == null || expectedTransferId == null || originalEntryId == null || correlationId == null
-                || response.entryId() == null || originalEntryId.equals(response.entryId())
-                || !originalEntryId.equals(response.reversesEntryId())
-                || !"REVERSAL".equals(response.entryType())
-                || !"TRANSFER".equals(response.referenceType())
-                || !expectedTransferId.equals(response.referenceId())
-                || response.total() == null || response.total().amount() <= 0
-                || !"IRR".equals(response.total().currency())
-                || response.postedAt() == null || response.businessDate() == null
-                || response.correlationId() == null || !correlationId.toString().equals(response.correlationId())) {
-            throw new S2RestOutcomeUnknownException("S2 Reverse returned an incomplete or inconsistent journal entry");
-        }
-        return response;
-    }
-
     /**
      * Reads the primary-database transfer snapshot. Its JSON remains raw until
-     * S2 supplies the v2 machine-readable OpenAPI for the complete snapshot schema.
+     * The provider's v3 machine-readable OpenAPI for the complete snapshot schema is still pending; until it is supplied, this adapter intentionally parses only transfer identity and state.
      */
     public JsonNode inquireTransfer(UUID transferId, UUID correlationId) {
         if (transferId == null || correlationId == null) {
@@ -251,6 +211,21 @@ public class S2RestOperationsClient {
                     "S2 transfer inquiry returned an empty snapshot or a different transfer identity");
         }
         return response;
+    }
+
+    /** Parses only the identity and state needed from the provider snapshot. */
+    public TransferOperationsSnapshot inquireTransferState(UUID transferId, UUID correlationId) {
+        JsonNode snapshot = inquireTransfer(transferId, correlationId);
+        String rawState = snapshot.path("state").asText(null);
+        final TransferLedgerState state;
+        try {
+            state = TransferLedgerState.valueOf(rawState == null ? "" : rawState);
+        } catch (IllegalArgumentException ex) {
+            throw new S2RestOutcomeUnknownException("S2 transfer inquiry returned an unknown or missing ledger state", ex);
+        }
+        String observedAt = snapshot.path("observed_at").isTextual()
+                ? snapshot.path("observed_at").asText() : null;
+        return new TransferOperationsSnapshot(transferId, state, observedAt);
     }
 
     /**
@@ -400,11 +375,6 @@ public class S2RestOperationsClient {
         int status = ex.getStatusCode().value();
         if (status == 401 || status == 403) return new S2RestAuthenticationException(status, ex);
         String code = problemCode(ex);
-        if ("REVERSE".equals(operation) && status == 422 && "INSUFFICIENT_FUNDS".equals(code)) {
-            // v2 explicitly permits retrying this no-effect rejection with the same
-            // idempotency key/body after liquidity is restored.
-            return new S2RestRetryableMutationException(status, code, ex);
-        }
         if (isDefinitiveNoEffect(operation, status, code)) {
             return new S2RestMutationRejectedException(status, code, ex);
         }
@@ -415,13 +385,11 @@ public class S2RestOperationsClient {
     private static boolean isDefinitiveNoEffect(String operation, int status, String code) {
         if (status == 422) {
             // v2 explicitly guarantees no effect for a blocked-account Capture.
-            // Reverse/INSUFFICIENT_FUNDS is handled separately as retryable below.
             return "CAPTURE".equals(operation) && "ACCOUNT_BLOCKED".equals(code);
         }
         if (status != 409) return false;
         return switch (operation) {
             case "RELEASE" -> "HOLD_ALREADY_CAPTURED".equals(code);
-            case "REVERSE" -> "ENTRY_ALREADY_REVERSED".equals(code) || "ENTRY_NOT_REVERSIBLE".equals(code);
             // The v2 handoff does not pin down Capture's expiry/conflict codes.
             default -> false;
         };
@@ -476,14 +444,15 @@ public class S2RestOperationsClient {
         }
     }
 
-    public enum Operation { HOLD, CAPTURE, RELEASE, REVERSE }
+    public enum Operation { HOLD, CAPTURE, RELEASE }
+    public enum TransferLedgerState { ACTIVE, RELEASED, EXPIRED, CAPTURED, REVERSED }
     public enum TransferType { INTERNAL, EXTERNAL }
+
+    public record TransferOperationsSnapshot(UUID transferId, TransferLedgerState state, String observedAt) { }
 
     public record ReleaseCommand(String idempotencyKey, UUID transferId, UUID holdId, String requestBody) { }
     public record CaptureCommand(String idempotencyKey, UUID transferId, UUID holdId,
                                  String requestBody, TransferType transferType) { }
-    public record ReverseCommand(String idempotencyKey, UUID transferId, UUID entryId, String requestBody) { }
-
     public record ReleaseRequest(@JsonProperty("reason") String reason) { }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -491,11 +460,6 @@ public class S2RestOperationsClient {
             @JsonProperty("transfer_type") TransferType transferType,
             @JsonProperty("destination_account_id") UUID destinationAccountId,
             @JsonProperty("description") String description) { }
-
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record ReverseRequest(
-            @JsonProperty("reason") String reason,
-            @JsonProperty("case_id") String caseId) { }
 
     public record Money(@JsonProperty("amount") long amount,
                         @JsonProperty("currency") String currency) { }
@@ -558,13 +522,6 @@ public class S2RestOperationsClient {
         }
         public int httpStatus() { return httpStatus; }
         public String code() { return code; }
-    }
-
-    /** A provider-confirmed no-effect response that the v2 contract permits replaying later. */
-    public static class S2RestRetryableMutationException extends S2RestMutationRejectedException {
-        public S2RestRetryableMutationException(int httpStatus, String code, Throwable cause) {
-            super(httpStatus, code, cause);
-        }
     }
 
     public static class S2RestOutcomeUnknownException extends RuntimeException {

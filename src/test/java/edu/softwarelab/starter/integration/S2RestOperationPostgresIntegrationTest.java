@@ -100,7 +100,7 @@ class S2RestOperationPostgresIntegrationTest extends TestcontainersSupport {
     }
 
     @Test
-    void captureAndReverseStoreIndependentExactIdentitiesAndImmutableResults() {
+    void captureOperationPersistsExactIdentityAndImmutableResult() {
         UUID holdId = UUID.randomUUID();
         UUID captureEntryId = UUID.randomUUID();
         String captureKey = transferId + ":capture";
@@ -114,15 +114,6 @@ class S2RestOperationPostgresIntegrationTest extends TestcontainersSupport {
                 () -> operations.markApplied(transferId, "CAPTURE", captureEntryId,
                         "{\"entry\":{\"entry_id\":\"different-body\"}}"));
 
-        UUID reversalEntryId = UUID.randomUUID();
-        String reverseKey = transferId + ":reverse";
-        String reverseBody = "{\"reason\":\"rejected\",\"case_id\":\"case-1\"}";
-        var reverse = operations.prepare(transferId, correlationId, "REVERSE", reverseKey, captureEntryId, reverseBody);
-        assertEquals(captureEntryId, reverse.resourceId());
-        assertEquals(reverseBody, reverse.requestBody());
-        var appliedReverse = operations.markApplied(transferId, "REVERSE", reversalEntryId,
-                "{\"entry_id\":\"" + reversalEntryId + "\"}");
-        assertEquals(reversalEntryId, appliedReverse.resultResourceId());
     }
 
     @Test
@@ -139,12 +130,12 @@ class S2RestOperationPostgresIntegrationTest extends TestcontainersSupport {
 
     @Test
     void oneTransferCannotPersistTwoConflictingOperationsOfTheSameType() {
-        operations.prepare(transferId, correlationId, "REVERSE", transferId + ":reverse", resourceId,
-                "{\"reason\":\"rejected\"}");
+        operations.prepare(transferId, correlationId, "CAPTURE", transferId + ":capture", resourceId,
+                "{\"transfer_type\":\"INTERNAL\"}");
 
         assertThrows(IllegalStateException.class,
-                () -> operations.prepare(transferId, correlationId, "REVERSE", transferId + ":reverse",
-                        resourceId, "{\"reason\":\"different\"}"));
+                () -> operations.prepare(transferId, correlationId, "CAPTURE", transferId + ":capture",
+                        resourceId, "{\"transfer_type\":\"EXTERNAL\"}"));
     }
 
     private void saveTransfer(UUID id) {

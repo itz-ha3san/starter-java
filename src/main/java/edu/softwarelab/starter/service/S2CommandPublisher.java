@@ -19,9 +19,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Builds the six S2 v3 command envelopes and persists them through the
- * transactional outbox. The saga step row is the canonical source of the
- * operation identity and immutable command payload across retries.
+ * Builds S3-originated S2 Kafka commands and persists them through the
+ * transactional outbox. Reversal is excluded because S6 is the sole
+ * reversal initiator under S2 contract v3.0.0.
  */
 @Service
 public class S2CommandPublisher {
@@ -29,7 +29,6 @@ public class S2CommandPublisher {
     public static final String INTERNAL_TRANSFER_TOPIC = "lab.s3.s2.command.transfer.internal.v3";
     public static final String CAPTURE_TOPIC = "lab.s3.s2.command.funds.capture.v3";
     public static final String RELEASE_TOPIC = "lab.s3.s2.command.funds.release.v3";
-    public static final String REVERSE_TOPIC = "lab.s3.s2.command.transfer.reverse.v3";
     public static final String INQUIRY_TOPIC = "lab.s3.s2.command.operation.inquire.v3";
 
     private final SagaStepRepository steps;
@@ -77,11 +76,6 @@ public class S2CommandPublisher {
     @Transactional
     public UUID publishReleaseFunds(Transfer transfer) {
         return publish(transfer, "s2-release", RELEASE_TOPIC, "ReleaseFunds.v3", new S2CommandData.Empty());
-    }
-
-    @Transactional
-    public UUID publishReverseTransfer(Transfer transfer) {
-        return publish(transfer, "s2-reverse", REVERSE_TOPIC, "ReverseTransfer.v3", new S2CommandData.Empty());
     }
 
     @Transactional
