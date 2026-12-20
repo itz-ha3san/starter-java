@@ -110,9 +110,10 @@ class OutboxDispatcherTest {
             assertTrue(published.await(3, TimeUnit.SECONDS),
                     "all claimed S4 rows should be marked published after completion");
 
-            // Completion releases the permits and allows a later poll.
-            dispatcher.dispatchS4();
-            verify(repository, times(2)).claimBatchForTopic(
+            // A poll while all permits were reserved must not claim another
+            // batch. The workers release their permits in dispatchS4Message's
+            // finally block after their completion path returns.
+            verify(repository, times(1)).claimBatchForTopic(
                     concurrency, S4RiskAssessmentClient.OUTBOX_TOPIC);
             verify(repository, times(concurrency)).markPublished(any(UUID.class), anyInt());
         } finally {
