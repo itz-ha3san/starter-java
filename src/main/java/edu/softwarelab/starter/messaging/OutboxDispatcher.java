@@ -186,7 +186,11 @@ public class OutboxDispatcher implements DisposableBean {
             }
 
             s4RiskAssessmentService.applyInitialAssessment(assessment);
-            outboxRepository.markPublished(item.id());
+            if (!outboxRepository.markPublished(item.id(), item.attempts())) {
+                log.warn("outbox_dispatch skipped_stale_completion message_id={} target=S4-REST attempt={}",
+                        item.id(), item.attempts());
+                return;
+            }
             log.info("outbox_dispatch result=published message_id={} target=S4-REST attempt={}",
                     item.id(), item.attempts());
         } catch (Exception ex) {
@@ -201,7 +205,10 @@ public class OutboxDispatcher implements DisposableBean {
 
     private void markS4DispatchFailed(OutboxMessage item, Exception failure) {
         try {
-            outboxRepository.markFailed(item.id(), failure.toString());
+            if (!outboxRepository.markFailed(item.id(), failure.toString(), item.attempts())) {
+                log.warn("outbox_dispatch skipped_stale_failure message_id={} target=S4-REST attempt={}",
+                        item.id(), item.attempts());
+            }
         } catch (RuntimeException persistenceFailure) {
             log.error("outbox_dispatch could_not_mark_failed message_id={} target=S4-REST",
                     item.id(), persistenceFailure);
@@ -219,7 +226,11 @@ public class OutboxDispatcher implements DisposableBean {
                     item.topic(), item.attempts(), item.id(), correlationId);
             kafkaTemplate.send(item.topic(), item.messageKey(), envelope)
                     .get(kafkaSendTimeoutMs, TimeUnit.MILLISECONDS);
-            outboxRepository.markPublished(item.id());
+            if (!outboxRepository.markPublished(item.id(), item.attempts())) {
+                log.warn("outbox_dispatch skipped_stale_completion message_id={} target=KAFKA:{} attempt={}",
+                        item.id(), item.topic(), item.attempts());
+                return;
+            }
             log.info("outbox_dispatch result=published message_id={} target=KAFKA:{} attempt={}",
                     item.id(), item.topic(), item.attempts());
         } catch (InterruptedException ex) {
@@ -239,7 +250,10 @@ public class OutboxDispatcher implements DisposableBean {
     private void markKafkaDispatchFailed(
             OutboxMessage item, Exception failure, String correlationId) {
         try {
-            outboxRepository.markFailed(item.id(), failure.toString());
+            if (!outboxRepository.markFailed(item.id(), failure.toString(), item.attempts())) {
+                log.warn("outbox_dispatch skipped_stale_failure message_id={} target=KAFKA:{} attempt={}",
+                        item.id(), item.topic(), item.attempts());
+            }
         } catch (RuntimeException persistenceFailure) {
             log.error("outbox_dispatch could_not_mark_failed message_id={} target=KAFKA:{} "
                             + "correlation_id={}",

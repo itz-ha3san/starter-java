@@ -120,6 +120,10 @@ public class OutboxRepository {
         return rows == 1;
     }
 
+    /**
+     * Compatibility method for callers without a claimed-attempt token.
+     * Dispatchers must use the attempt-fenced overload.
+     */
     @Transactional
     public void markPublished(UUID id) {
         jdbc.update("""
@@ -132,10 +136,50 @@ public class OutboxRepository {
                 """, id);
     }
 
+    /**
+     * Completes only the exact attempt that owns the current PROCESSING lease.
+     * A late response from an expired/reclaimed worker must never complete the
+     * newer worker's lease.
+     */
+    @Transactional
+    public boolean markPublished(UUID id, int expectedAttempt) {
+        int rows = jdbc.update("""
+                UPDATE outbox_messages
+                   SET status = 'PUBLISHED',
+                       published_at = now(),
+                       locked_until = NULL,
+                       last_error = NULL
+                 WHERE id = ?
+                   AND status = 'PROCESSING'
+                   AND attempts = ?
+                   AND locked_until >= now()
+                """, id, expectedAttempt);
+        return rows == 1;
+    }
+
+    /**
+     * Compatibility method for non-dispatch callers. Dispatchers must supply
+     * the claimed attempt so stale workers cannot alter a newer lease.
+     */
     @Transactional
     public void markFailed(UUID id, String error) {
+        markFailedInternal(id, error, null);
+    }
+
+    /**
+     * Returns false when this attempt no longer owns the processing lease.
+     */
+    @Transactional
+    public boolean markFailed(UUID id, String error, int expectedAttempt) {
+        return markFailedInternal(id, error, expectedAttempt);
+    }
+
+    private boolean markFailedInternal(UUID id, String error, Integer expectedAttempt) {
         String safeError = error == null ? "Unknown Kafka publishing error" : error;
-        int changed = jdbc.update("""
+        String attemptPredicate = expectedAttempt == null
+                ? ""
+                : "AND attempts = ? AND locked_until >= now()";
+        String sql = """
                 UPDATE outbox_messages
                    SET status = 'PENDING',
                        -- Full-jitter style exponential delay capped at five minutes.
@@ -146,9 +190,12 @@ public class OutboxRepository {
                        locked_until = NULL,
                        last_error = left(?, 2000)
                  WHERE id = ? AND status = 'PROCESSING'
-                """, safeError, id);
+                """ + attemptPredicate;
+        int changed = expectedAttempt == null
+                ? jdbc.update(sql, safeError, id)
+                : jdbc.update(sql, safeError, id, expectedAttempt);
         if (changed != 1) {
-            return; // A stale/duplicate failure callback must not count twice.
+            return false; // A stale/duplicate failure callback must not count twice.
         }
 
         // Tie failed Release delivery attempts back to the durable Saga step.
@@ -180,5 +227,7 @@ public class OutboxRepository {
                     VALUES (?, ?, 'COMPENSATION_STUCK', ?::jsonb, now())
                     """, UUID.randomUUID(), transferId, payload);
         }
+        return true;
     }
+
 }
