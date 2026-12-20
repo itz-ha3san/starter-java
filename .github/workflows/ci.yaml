@@ -401,6 +401,21 @@ jobs:
             http://localhost:9000/api/v1/risk-assessments)"
           printf '%s' "$risk_response" | jq -e '.decision == "REVIEW" and .transaction_id == "11111111-2222-4333-8444-555555555555"' >/dev/null
           echo "S4 token/risk stub routes and both application endpoint settings are valid."
+      - name: Validate full-size 500k benchmark seed
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db \
+            psql -v ON_ERROR_STOP=1 -U "$DB_USER" "$DB_NAME" < perf/seed.sql
+          actual_rows="$(docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db \
+            psql -v ON_ERROR_STOP=1 -U "$DB_USER" "$DB_NAME" -At -c 'SELECT COUNT(*) FROM transfers')"
+          actual_accounts="$(docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db \
+            psql -v ON_ERROR_STOP=1 -U "$DB_USER" "$DB_NAME" -At -c 'SELECT COUNT(*) FROM (SELECT source_account_number FROM transfers UNION SELECT dest_account_number FROM transfers) AS accounts')"
+          self_transfers="$(docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db \
+            psql -v ON_ERROR_STOP=1 -U "$DB_USER" "$DB_NAME" -At -c 'SELECT COUNT(*) FROM transfers WHERE source_account_number = dest_account_number')"
+          test "$actual_rows" = "500000"
+          test "$actual_accounts" = "1000"
+          test "$self_transfers" = "0"
+          echo "Validated full-size fixture: $actual_rows transfers, $actual_accounts accounts, no self-transfers."
+
       - name: Seed small CI dataset and prepare IDs
         run: |
           docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db \
