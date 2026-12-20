@@ -1,0 +1,79 @@
+{
+  "source_files": [
+    "baseline-20261220-201705.json",
+    "baseline-20261220-202103.json",
+    "baseline-20261220-202458.json"
+  ],
+  "timezone": "UTC",
+  "workload": {
+    "endpoint": "POST /api/v1/transfers",
+    "expected_status": 201,
+    "offered_rps": 20,
+    "warmup_seconds": 30,
+    "measured_duration_seconds": 180,
+    "repetitions": 3,
+    "dataset": {
+      "transfer_rows": 500000,
+      "distinct_account_numbers": 1000,
+      "self_transfers": 0
+    },
+    "outbox_drained_after_each_run": true,
+    "environment": "Local Docker Compose; S1 and S4 neighbour stubs; S2 transport Kafka"
+  },
+  "runs": [
+    {
+      "result_time_utc": "2026-12-20T20:17:05.647Z",
+      "p50_ms": 50.2,
+      "p95_ms": 60.4,
+      "p99_ms": 67.5,
+      "max_ms": 113.2,
+      "throughput_rps": 20,
+      "error_rate": 0,
+      "checks_pass_rate": 1,
+      "dropped_iterations": 0,
+      "nfr_p95_ms": 800,
+      "nfr_met": true
+    },
+    {
+      "result_time_utc": "2026-12-20T20:21:03.110Z",
+      "p50_ms": 50.9,
+      "p95_ms": 59,
+      "p99_ms": 65.5,
+      "max_ms": 116.7,
+      "throughput_rps": 20,
+      "error_rate": 0,
+      "checks_pass_rate": 1,
+      "dropped_iterations": 0,
+      "nfr_p95_ms": 800,
+      "nfr_met": true
+    },
+    {
+      "result_time_utc": "2026-12-20T20:24:58.870Z",
+      "p50_ms": 49.5,
+      "p95_ms": 56,
+      "p99_ms": 60.4,
+      "max_ms": 70.7,
+      "throughput_rps": 20,
+      "error_rate": 0,
+      "checks_pass_rate": 1,
+      "dropped_iterations": 0,
+      "nfr_p95_ms": 800,
+      "nfr_met": true
+    }
+  ],
+  "median_of_runs": {
+    "p50_ms": 50.2,
+    "p95_ms": 59,
+    "p99_ms": 65.5,
+    "throughput_rps": 20,
+    "error_rate": 0,
+    "checks_pass_rate": 1,
+    "dropped_iterations": 0
+  },
+  "acceptance": {
+    "requirement": "PAY-NFR-01",
+    "p95_limit_ms": 800,
+    "passed_in_each_run": true,
+    "note": "This measures the synchronous HTTP 201 transfer-acceptance response, not end-to-end Saga completion."
+  }
+}
