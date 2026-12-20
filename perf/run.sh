@@ -64,7 +64,7 @@ for ((i=1;i<=runs;i++)); do
   if [[ "$reseed" == "1" ]]; then
     echo "=== restoring deterministic dataset before run $i/$runs: $seed_file"
     if ! "${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"' < "$seed_file"; then
-      fail_dataset_setup "Dataset seed failed; no k6 load test was started."
+      fail_dataset_setup "Dataset seed failed before the next k6 iteration."
     fi
     if ! "${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB" -At -c "SELECT DISTINCT source_account_number FROM transfers ORDER BY 1"' > "$ids_file"; then
       fail_dataset_setup "Could not generate the k6 account ID fixture; no valid run can start."
