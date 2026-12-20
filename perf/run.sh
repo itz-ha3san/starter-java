@@ -10,6 +10,8 @@ runs=1
 if [[ ${1:-} =~ ^[0-9]+$ ]]; then runs=$1; shift; fi
 if ((runs<1)); then echo 'runs must be >= 1' >&2; exit 2; fi
 mkdir -p perf/results perf/data
+# k6 runs as a non-root UID and writes into the bind-mounted results directory.
+chmod 0777 perf/results
 seed_file=${SEED_FILE:-perf/seed.sql}
 ids_file=${IDS_FILE:-perf/data/ids.txt}
 reseed=${RESEED_EACH_RUN:-1}

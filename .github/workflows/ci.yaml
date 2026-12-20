@@ -263,6 +263,8 @@ jobs:
           docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db \
             psql -v ON_ERROR_STOP=1 -U "$DB_USER" "$DB_NAME" < perf/seed-ci.sql
           mkdir -p perf/data perf/results
+          # k6 runs as a non-root user and writes through a bind mount.
+          chmod 0777 perf/results
           docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db \
             psql -U "$DB_USER" "$DB_NAME" -At \
             -c "SELECT DISTINCT source_account_number FROM transfers ORDER BY 1" > perf/data/ids-ci.txt
@@ -279,13 +281,15 @@ jobs:
             -e DURATION=30s \
             -e P95_MS=2400 \
             k6/smoke.js
+          # Missing k6 summary output must fail CI instead of silently passing.
+          test -n "$(find perf/results -maxdepth 1 -type f -name 'perf-smoke-*.json' -size +0c -print -quit)"
       - name: Upload performance smoke result
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: s3-performance-smoke
           path: perf/results/perf-smoke-*.json
-          if-no-files-found: warn
+          if-no-files-found: error
       - name: Show performance stack logs on failure
         if: failure()
         run: docker compose -f docker-compose.yml -f docker-compose.perf.yml --profile perf logs --no-color
