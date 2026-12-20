@@ -8,8 +8,8 @@ const BASE_URL=__ENV.BASE_URL||'http://localhost:8083/api/v1';
 const PATH=__ENV.PATH_TEMPLATE||'/transfers';
 const TOKEN=__ENV.TOKEN||'';
 const OK=(__ENV.OK_STATUS||'201').split(',').map(Number);
-const bodyTemplate=open(`../${__ENV.BODY||'data/body.json'}`);
-const ids=new SharedArray('s3-source-account-numbers',()=>open(`../${__ENV.IDS||'data/ids.txt'}`).split(/\r?\n/).map(x=>x.trim()).filter(Boolean));
+const bodyTemplate=open(__ENV.BODY||'data/body.json');
+const ids=new SharedArray('s3-source-account-numbers',()=>open(__ENV.IDS||'data/ids.txt').split(/\r?\n/).map(x=>x.trim()).filter(Boolean));
 function uuid(){
   const raw=Array.from({length:32},()=>Math.floor(Math.random()*16).toString(16));
   raw[12]='4'; raw[16]=['8','9','a','b'][Math.floor(Math.random()*4)];
