@@ -120,7 +120,8 @@ jobs:
         run: docker compose --env-file env.example config --quiet
       - name: Validate Session 11 shell and stub scripts
         run: |
-          bash -n perf/run.sh perf/run-measurement.sh perf/collect-diagnostics.sh
+          bash -n perf/run.sh perf/run-measurement.sh perf/collect-diagnostics.sh perf/lib/readiness.sh perf/test-readiness.sh
+          bash perf/test-readiness.sh
           python3 -m py_compile stub/perf_stub.py
           python3 -m unittest discover -s stub -p 'test_*.py' -v
           python3 -m json.tool stub/s3-neighbours.json >/dev/null
@@ -376,31 +377,11 @@ jobs:
               fi
             fi
           done
-      - name: Wait for both S3 replicas, Prometheus and Grafana
+      - name: Wait for stable S3 performance stack
         run: |
-          for attempt in $(seq 1 90); do
-            if curl --connect-timeout 2 -fsS http://localhost:8083/health >/dev/null \
-              && curl --connect-timeout 2 -fsS http://localhost:8083/ready >/dev/null \
-              && curl --connect-timeout 2 -fsS http://localhost:8085/health >/dev/null \
-              && curl --connect-timeout 2 -fsS http://localhost:8085/ready >/dev/null \
-              && curl --connect-timeout 2 -fsS http://localhost:8083/actuator/prometheus \
-                   | grep -F 'le="0.8"' >/dev/null \
-              && curl --connect-timeout 2 -fsS http://localhost:9090/-/healthy >/dev/null \
-              && curl --connect-timeout 2 -fsS http://localhost:3001/api/health \
-                   | jq -e '.database == "ok"' >/dev/null; then
-              targets="$(curl --connect-timeout 2 -fsS 'http://localhost:9090/api/v1/targets?state=active')" \
-                || { echo "Prometheus target API is not ready."; sleep 2; continue; }
-              if printf '%s' "$targets" \
-                   | jq -e '[.data.activeTargets[] | select(.labels.job == "s3" and .health == "up")] | length == 2' >/dev/null; then
-                echo "Both S3 replicas are ready and scraped by Prometheus; Grafana is healthy."
-                exit 0
-              fi
-            fi
-            echo "Waiting for both S3 replicas and the observability stack... attempt $attempt/90"
-            sleep 2
-          done
-          docker compose -f docker-compose.yml -f docker-compose.perf.yml --profile perf logs --no-color
-          exit 1
+          source perf/lib/readiness.sh
+          compose=(docker compose -f docker-compose.yml -f docker-compose.perf.yml --profile perf)
+          perf_wait_for_stack 300 2 "${compose[@]}"
       - name: Verify S4 neighbour endpoint and container wiring before load
         run: |
           docker inspect s3-app --format '{{range .Config.Env}}{{println .}}{{end}}' \

@@ -15,6 +15,7 @@ if [[ "${CONFIRM_DISPOSABLE_DB:-}" != "YES" ]]; then
 fi
 command -v docker >/dev/null || { echo "Docker CLI is required." >&2; exit 2; }
 command -v curl >/dev/null || { echo "curl is required." >&2; exit 2; }
+source "$(dirname "$0")/lib/readiness.sh"
 
 rate=${RATE:-20}
 p95_ms=${P95_MS:-800}
@@ -42,32 +43,64 @@ if [[ "$capture_jfr" == "1" ]]; then
 fi
 
 "${compose[@]}" config --quiet
-"${compose[@]}" up -d --build --force-recreate \
-  db kafka kafka-init app app-2 neighbours perf-proxy prometheus grafana
 
-ready=0
-for attempt in $(seq 1 120); do
-  if curl --connect-timeout 2 -fsS http://localhost:8083/health >/dev/null \
-      && curl --connect-timeout 2 -fsS http://localhost:8083/ready >/dev/null \
-      && curl --connect-timeout 2 -fsS http://localhost:8085/health >/dev/null \
-      && curl --connect-timeout 2 -fsS http://localhost:8085/ready >/dev/null \
-      && curl --connect-timeout 2 -fsS http://localhost:9090/-/healthy >/dev/null \
-      && curl --connect-timeout 2 -fsS http://localhost:3001/api/health | grep -F '"database":"ok"' >/dev/null; then
-    targets="$(curl --connect-timeout 2 -fsS 'http://localhost:9090/api/v1/targets?state=active')" || targets=""
-    healthy_targets="$( { printf '%s' "$targets" | grep -o '"health":"up"' || true; } | wc -l | tr -d ' ')"
-    if [[ "$healthy_targets" == "2" ]]; then
-      ready=1
-      break
-    fi
+# Start missing services and rebuild changed images, but preserve healthy running
+# containers. In particular, do not bounce PostgreSQL/Kafka between baseline and
+# after measurements: Kafka metadata and the disposable DB should remain stable.
+echo "Starting or reusing the local performance stack (no unconditional recreation)..."
+# Remember app container IDs. Nginx resolves upstream service names when it starts,
+# so refresh only the proxy if Compose replaces either application container.
+previous_app_id="$(docker inspect --format '{{.Id}}' s3-app 2>/dev/null || true)"
+previous_app_2_id="$(docker inspect --format '{{.Id}}' s3-app-2 2>/dev/null || true)"
+previous_proxy_id="$("${compose[@]}" ps -q perf-proxy 2>/dev/null || true)"
+"${compose[@]}" up -d --build \
+  db kafka app app-2 neighbours perf-proxy prometheus grafana
+
+proxy_refresh=0
+current_app_id="$(docker inspect --format '{{.Id}}' s3-app 2>/dev/null || true)"
+current_app_2_id="$(docker inspect --format '{{.Id}}' s3-app-2 2>/dev/null || true)"
+current_proxy_id="$("${compose[@]}" ps -q perf-proxy 2>/dev/null || true)"
+if [[ "$previous_app_id" != "$current_app_id" || "$previous_app_2_id" != "$current_app_2_id" ]]; then
+  # A proxy created/recreated by this Compose up already resolved current app DNS.
+  # Refresh it only when it pre-existed and Compose left that exact proxy container running.
+  if [[ -n "$previous_proxy_id" && "$previous_proxy_id" == "$current_proxy_id" ]]; then
+    proxy_refresh=1
   fi
-  echo "Waiting for both S3 replicas and the observability stack ($attempt/120)..."
-  sleep 2
-done
-if [[ "$ready" != "1" ]]; then
-  "${compose[@]}" ps
-  "${compose[@]}" logs --no-color app app-2 prometheus grafana
-  exit 1
 fi
+
+# A reused application container may still have an unfinished JFR recording from
+# an earlier/aborted measurement. Restart reused replicas exactly once for a fresh
+# recording; replicas recreated by this Compose up already have fresh JVM/JFR state.
+# Never restart PostgreSQL, Kafka, the neighbour stub or monitoring for JFR.
+if [[ "$capture_jfr" == "1" ]]; then
+  for entry in "s3-app:app:$previous_app_id:$current_app_id" \
+               "s3-app-2:app-2:$previous_app_2_id:$current_app_2_id"; do
+    container=${entry%%:*}
+    rest=${entry#*:}
+    service=${rest%%:*}
+    rest=${rest#*:}
+    previous_id=${rest%%:*}
+    current_id=${rest##*:}
+    if [[ -n "$current_id" && "$previous_id" == "$current_id" ]]; then
+      echo "Reused $container; restarting only $service to discard any stale/unfinished JFR and start a fresh profile."
+      "${compose[@]}" up -d --no-deps --force-recreate "$service"
+      proxy_refresh=1
+    fi
+  done
+fi
+
+if [[ "$proxy_refresh" == "1" ]]; then
+  echo "An S3 replica was replaced; refreshing only the Nginx performance proxy to resolve current Compose IPs."
+  "${compose[@]}" up -d --no-deps --force-recreate perf-proxy
+fi
+
+startup_timeout=${STARTUP_TIMEOUT_SECONDS:-300}
+startup_poll=${STARTUP_POLL_SECONDS:-2}
+if [[ ! "$startup_timeout" =~ ^[1-9][0-9]*$ || ! "$startup_poll" =~ ^[1-9][0-9]*$ ]]; then
+  echo "STARTUP_TIMEOUT_SECONDS and STARTUP_POLL_SECONDS must be positive integers." >&2
+  exit 2
+fi
+perf_wait_for_stack "$startup_timeout" "$startup_poll" "${compose[@]}"
 
 echo "Starting three identical $name runs: RATE=$rate RPS, WARMUP=$warmup, DURATION=$duration, P95_MS=$p95_ms."
 set +e
