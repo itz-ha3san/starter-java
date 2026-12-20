@@ -32,14 +32,51 @@ public class OutboxRepository {
                 """, messageId, aggregateId, topic, messageKey, payloadJson);
     }
 
+    /**
+     * Claims the next eligible outbox rows regardless of destination.
+     * Kept for callers that intentionally need the complete outbox stream.
+     */
     @Transactional
     public List<OutboxMessage> claimBatch(int batchSize) {
-        return jdbc.query("""
+        return claimBatch(batchSize, "", null);
+    }
+
+    /**
+     * Claims only rows for one destination. S4 REST work uses this method so
+     * its bounded worker pool cannot compete with or reorder Kafka commands.
+     */
+    @Transactional
+    public List<OutboxMessage> claimBatchForTopic(int batchSize, String topic) {
+        if (topic == null || topic.isBlank()) {
+            throw new IllegalArgumentException("Outbox topic is required");
+        }
+        return claimBatch(batchSize, "AND topic = ?", topic);
+    }
+
+    /**
+     * Claims all eligible rows except one destination. The existing Kafka
+     * dispatcher excludes the S4 REST topic, which has its own worker pool.
+     */
+    @Transactional
+    public List<OutboxMessage> claimBatchExcludingTopic(int batchSize, String excludedTopic) {
+        if (excludedTopic == null || excludedTopic.isBlank()) {
+            throw new IllegalArgumentException("Excluded outbox topic is required");
+        }
+        return claimBatch(batchSize, "AND topic <> ?", excludedTopic);
+    }
+
+    private List<OutboxMessage> claimBatch(int batchSize, String topicPredicate, String topic) {
+        if (batchSize < 1) {
+            throw new IllegalArgumentException("Outbox batch size must be positive");
+        }
+
+        String sql = """
                 WITH candidates AS (
                     SELECT id
                       FROM outbox_messages
-                     WHERE (status = 'PENDING' AND available_at <= now())
-                        OR (status = 'PROCESSING' AND locked_until < now())
+                     WHERE ((status = 'PENDING' AND available_at <= now())
+                        OR (status = 'PROCESSING' AND locked_until < now()))
+                       %s
                      ORDER BY created_at, id
                      FOR UPDATE SKIP LOCKED
                      LIMIT ?
@@ -51,13 +88,18 @@ public class OutboxRepository {
                   FROM candidates c
                  WHERE o.id = c.id
                 RETURNING o.id, o.topic, o.message_key, o.payload::text, o.attempts
-                """, (rs, rowNum) -> new OutboxMessage(
-                    rs.getObject("id", UUID.class),
-                    rs.getString("topic"),
-                    rs.getString("message_key"),
-                    rs.getString("payload"),
-                    rs.getInt("attempts")
-                ), batchSize);
+                """.formatted(topicPredicate);
+
+        Object[] parameters = topic == null
+                ? new Object[]{batchSize}
+                : new Object[]{topic, batchSize};
+        return jdbc.query(sql, (rs, rowNum) -> new OutboxMessage(
+                rs.getObject("id", UUID.class),
+                rs.getString("topic"),
+                rs.getString("message_key"),
+                rs.getString("payload"),
+                rs.getInt("attempts")
+        ), parameters);
     }
 
     /**
@@ -78,6 +120,10 @@ public class OutboxRepository {
         return rows == 1;
     }
 
+    /**
+     * Compatibility method for callers without a claimed-attempt token.
+     * Dispatchers must use the attempt-fenced overload.
+     */
     @Transactional
     public void markPublished(UUID id) {
         jdbc.update("""
@@ -90,10 +136,50 @@ public class OutboxRepository {
                 """, id);
     }
 
+    /**
+     * Completes only the exact attempt that owns the current PROCESSING lease.
+     * A late response from an expired/reclaimed worker must never complete the
+     * newer worker's lease.
+     */
+    @Transactional
+    public boolean markPublished(UUID id, int expectedAttempt) {
+        int rows = jdbc.update("""
+                UPDATE outbox_messages
+                   SET status = 'PUBLISHED',
+                       published_at = now(),
+                       locked_until = NULL,
+                       last_error = NULL
+                 WHERE id = ?
+                   AND status = 'PROCESSING'
+                   AND attempts = ?
+                   AND locked_until >= now()
+                """, id, expectedAttempt);
+        return rows == 1;
+    }
+
+    /**
+     * Compatibility method for non-dispatch callers. Dispatchers must supply
+     * the claimed attempt so stale workers cannot alter a newer lease.
+     */
     @Transactional
     public void markFailed(UUID id, String error) {
+        markFailedInternal(id, error, null);
+    }
+
+    /**
+     * Returns false when this attempt no longer owns the processing lease.
+     */
+    @Transactional
+    public boolean markFailed(UUID id, String error, int expectedAttempt) {
+        return markFailedInternal(id, error, expectedAttempt);
+    }
+
+    private boolean markFailedInternal(UUID id, String error, Integer expectedAttempt) {
         String safeError = error == null ? "Unknown Kafka publishing error" : error;
-        int changed = jdbc.update("""
+        String attemptPredicate = expectedAttempt == null
+                ? ""
+                : "AND attempts = ? AND locked_until >= now()";
+        String sql = """
                 UPDATE outbox_messages
                    SET status = 'PENDING',
                        -- Full-jitter style exponential delay capped at five minutes.
@@ -104,9 +190,12 @@ public class OutboxRepository {
                        locked_until = NULL,
                        last_error = left(?, 2000)
                  WHERE id = ? AND status = 'PROCESSING'
-                """, safeError, id);
+                """ + attemptPredicate;
+        int changed = expectedAttempt == null
+                ? jdbc.update(sql, safeError, id)
+                : jdbc.update(sql, safeError, id, expectedAttempt);
         if (changed != 1) {
-            return; // A stale/duplicate failure callback must not count twice.
+            return false; // A stale/duplicate failure callback must not count twice.
         }
 
         // Tie failed Release delivery attempts back to the durable Saga step.
@@ -138,5 +227,7 @@ public class OutboxRepository {
                     VALUES (?, ?, 'COMPENSATION_STUCK', ?::jsonb, now())
                     """, UUID.randomUUID(), transferId, payload);
         }
+        return true;
     }
+
 }
