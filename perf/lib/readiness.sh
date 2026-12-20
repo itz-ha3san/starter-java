@@ -81,6 +81,12 @@ perf_probe_kafka_group() {
   local -a compose=("$@")
   local output
   local group="s3-payment-service"
+  local min_members=${KAFKA_GROUP_MIN_MEMBERS:-4}
+
+  if [[ ! "$min_members" =~ ^[1-9][0-9]*$ ]]; then
+    perf_readiness_failures+=("Kafka consumer group minimum member count is invalid: $min_members")
+    return 1
+  fi
 
   if ! output="$("${compose[@]}" exec -T kafka \
       /opt/kafka/bin/kafka-consumer-groups.sh \
@@ -91,9 +97,11 @@ perf_probe_kafka_group() {
     return 1
   fi
 
-  if ! grep -Eq "^$group[[:space:]].*[[:space:]]Stable[[:space:]]+[1-9][0-9]*$" <<<"$output"; then
+  if ! awk -v group="$group" -v minimum="$min_members" \
+      '$1 == group && $(NF-1) == "Stable" && $NF ~ /^[0-9]+$/ && $NF >= minimum { found=1 } END { exit !found }' \
+      <<<"$output"; then
     output="$(printf '%s' "$output" | tr '\r\n' '  ' | cut -c1-180)"
-    perf_readiness_failures+=("Kafka consumer group $group is not Stable with active members: ${output:-no state returned}")
+    perf_readiness_failures+=("Kafka consumer group $group must be Stable with at least $min_members members: ${output:-no state returned}")
     return 1
   fi
   return 0
