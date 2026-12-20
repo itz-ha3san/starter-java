@@ -32,14 +32,51 @@ public class OutboxRepository {
                 """, messageId, aggregateId, topic, messageKey, payloadJson);
     }
 
+    /**
+     * Claims the next eligible outbox rows regardless of destination.
+     * Kept for callers that intentionally need the complete outbox stream.
+     */
     @Transactional
     public List<OutboxMessage> claimBatch(int batchSize) {
-        return jdbc.query("""
+        return claimBatch(batchSize, "", null);
+    }
+
+    /**
+     * Claims only rows for one destination. S4 REST work uses this method so
+     * its bounded worker pool cannot compete with or reorder Kafka commands.
+     */
+    @Transactional
+    public List<OutboxMessage> claimBatchForTopic(int batchSize, String topic) {
+        if (topic == null || topic.isBlank()) {
+            throw new IllegalArgumentException("Outbox topic is required");
+        }
+        return claimBatch(batchSize, "AND topic = ?", topic);
+    }
+
+    /**
+     * Claims all eligible rows except one destination. The existing Kafka
+     * dispatcher excludes the S4 REST topic, which has its own worker pool.
+     */
+    @Transactional
+    public List<OutboxMessage> claimBatchExcludingTopic(int batchSize, String excludedTopic) {
+        if (excludedTopic == null || excludedTopic.isBlank()) {
+            throw new IllegalArgumentException("Excluded outbox topic is required");
+        }
+        return claimBatch(batchSize, "AND topic <> ?", excludedTopic);
+    }
+
+    private List<OutboxMessage> claimBatch(int batchSize, String topicPredicate, String topic) {
+        if (batchSize < 1) {
+            throw new IllegalArgumentException("Outbox batch size must be positive");
+        }
+
+        String sql = """
                 WITH candidates AS (
                     SELECT id
                       FROM outbox_messages
-                     WHERE (status = 'PENDING' AND available_at <= now())
-                        OR (status = 'PROCESSING' AND locked_until < now())
+                     WHERE ((status = 'PENDING' AND available_at <= now())
+                        OR (status = 'PROCESSING' AND locked_until < now()))
+                       %s
                      ORDER BY created_at, id
                      FOR UPDATE SKIP LOCKED
                      LIMIT ?
@@ -51,13 +88,18 @@ public class OutboxRepository {
                   FROM candidates c
                  WHERE o.id = c.id
                 RETURNING o.id, o.topic, o.message_key, o.payload::text, o.attempts
-                """, (rs, rowNum) -> new OutboxMessage(
-                    rs.getObject("id", UUID.class),
-                    rs.getString("topic"),
-                    rs.getString("message_key"),
-                    rs.getString("payload"),
-                    rs.getInt("attempts")
-                ), batchSize);
+                """.formatted(topicPredicate);
+
+        Object[] parameters = topic == null
+                ? new Object[]{batchSize}
+                : new Object[]{topic, batchSize};
+        return jdbc.query(sql, (rs, rowNum) -> new OutboxMessage(
+                rs.getObject("id", UUID.class),
+                rs.getString("topic"),
+                rs.getString("message_key"),
+                rs.getString("payload"),
+                rs.getInt("attempts")
+        ), parameters);
     }
 
     /**
