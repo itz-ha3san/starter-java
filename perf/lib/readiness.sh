@@ -84,6 +84,10 @@ perf_probe_stack() {
   perf_readiness_failures=()
   perf_http_expect "S3 app (8083) readiness" "http://127.0.0.1:8083/ready" "$ready_regex" || true
   perf_http_expect "S3 app-2 (8085) readiness" "http://127.0.0.1:8085/ready" "$ready_regex" || true
+  # The load generator enters through Nginx; verify that path as well as direct app ports.
+  perf_http_expect "Performance proxy (8086)" "http://127.0.0.1:8086/ready" "$ready_regex" || true
+  # The S1/S2/S4 provider stub must answer before any load is submitted.
+  perf_http_expect "Neighbour stub (9000)" "http://127.0.0.1:9000/stub/stats" '.' || true
   perf_http_expect "Prometheus" "http://127.0.0.1:9090/-/healthy" '.' || true
   perf_probe_prometheus_targets || true
   perf_http_expect "Grafana" "http://127.0.0.1:3001/api/health" "$grafana_regex" || true
