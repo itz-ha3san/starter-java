@@ -1,0 +1,19 @@
+{
+  "uid":"labbank-s3-pay-red",
+  "title":"S3-PAY | RED + PAY-NFR-01",
+  "tags":["labbank","session-11","s3-pay"],
+  "timezone":"browser",
+  "schemaVersion":39,
+  "version":1,
+  "refresh":"5s",
+  "time":{"from":"now-15m","to":"now"},
+  "templating":{"list":[{"name":"route","label":"Route template","type":"query","datasource":{"type":"prometheus","uid":"prometheus"},"query":"label_values(http_server_requests_seconds_count{job=\"s3\"}, uri)","refresh":2,"includeAll":true,"allValue":".*","multi":true,"current":{"text":"/api/v1/transfers","value":"/api/v1/transfers"}}]},
+  "panels":[
+    {"id":1,"type":"stat","title":"Request rate (req/s)","datasource":{"type":"prometheus","uid":"prometheus"},"gridPos":{"x":0,"y":0,"w":6,"h":5},"fieldConfig":{"defaults":{"unit":"reqps"},"overrides":[]},"targets":[{"refId":"A","expr":"sum(rate(http_server_requests_seconds_count{job=\"s3\",uri=~\"$route\"}[1m]))"}]},
+    {"id":2,"type":"stat","title":"5xx error ratio","datasource":{"type":"prometheus","uid":"prometheus"},"gridPos":{"x":6,"y":0,"w":6,"h":5},"fieldConfig":{"defaults":{"unit":"percentunit","min":0,"max":1},"overrides":[]},"targets":[{"refId":"A","expr":"(sum(rate(http_server_requests_seconds_count{job=\"s3\",uri=~\"$route\",status=~\"5..\"}[1m])) or vector(0)) / clamp_min(sum(rate(http_server_requests_seconds_count{job=\"s3\",uri=~\"$route\"}[1m])), 1e-9)"}]},
+    {"id":3,"type":"timeseries","title":"p95 latency by route (NFR: 800 ms)","datasource":{"type":"prometheus","uid":"prometheus"},"gridPos":{"x":12,"y":0,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"s","thresholds":{"mode":"absolute","steps":[{"color":"green","value":null},{"color":"red","value":0.8}]}},"overrides":[]},"targets":[{"refId":"A","expr":"histogram_quantile(0.95, sum by (le, uri) (rate(http_server_requests_seconds_bucket{job=\"s3\",uri=~\"$route\"}[1m])))","legendFormat":"{{uri}}"}]},
+    {"id":4,"type":"timeseries","title":"p99 latency by route","datasource":{"type":"prometheus","uid":"prometheus"},"gridPos":{"x":0,"y":5,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"s","thresholds":{"mode":"absolute","steps":[{"color":"green","value":null},{"color":"red","value":0.8}]}},"overrides":[]},"targets":[{"refId":"A","expr":"histogram_quantile(0.99, sum by (le, uri) (rate(http_server_requests_seconds_bucket{job=\"s3\",uri=~\"$route\"}[1m])))","legendFormat":"{{uri}}"}]},
+    {"id":5,"type":"timeseries","title":"Requests by method / route / status","datasource":{"type":"prometheus","uid":"prometheus"},"gridPos":{"x":12,"y":8,"w":12,"h":5},"fieldConfig":{"defaults":{"unit":"reqps"},"overrides":[]},"targets":[{"refId":"A","expr":"sum by (method, uri, status) (rate(http_server_requests_seconds_count{job=\"s3\",uri=~\"$route\"}[1m]))","legendFormat":"{{method}} {{uri}} {{status}}"}]}
+  ],
+  "annotations":{"list":[]}
+}

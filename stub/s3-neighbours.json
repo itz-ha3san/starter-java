@@ -1,0 +1,16 @@
+{
+  "port":9000,
+  "routes":[
+    {"method":"GET","path":"/api/v1/auth/me","delay_ms":20,"body":{"id":"11111111-1111-4111-8111-111111111111","status":"ACTIVE","role":"USER"}},
+    {"method":"POST","path":"/api/v1/accounts/transfer-check","delay_ms":20,"body":{"source":{"account_id":"22222222-2222-4222-8222-222222222222","owner_id":"11111111-1111-4111-8111-111111111111","active":true,"limit":{"amount":9223372036854775807,"currency":"IRR"}},"destination":{"found":true,"account_id":"33333333-3333-4333-8333-333333333333","active":true}}},
+    {"method":"POST","path":"/api/v1/auth/token/","delay_ms":50,"status":200,"body":{"access":"s11-stub-s4-access","refresh":"s11-stub-s4-refresh"}},
+    {"method":"POST","path":"/api/v1/auth/token/refresh/","delay_ms":50,"status":200,"body":{"access":"s11-stub-s4-access-rotated","refresh":"s11-stub-s4-refresh-rotated"}},
+    {"method":"POST","path":"/api/v1/risk-assessments","delay_ms":50,"status":201,"body":{"decision_id":"{uuid}","transaction_id":"{body:transaction_id}","decision":"REVIEW","evaluated_at":"{now}","reasons":[]}},
+    {"method":"POST","path":"/api/v1/holds","delay_ms":30,"status":201,"body":{"hold_id":"{uuid}","account_id":"{body:account_id}","amount":{"amount":"{body:amount.amount}","currency":"{body:amount.currency}"},"status":"ACTIVE","transfer_id":"{body:transfer_id}","expires_at":"2030-01-01T00:00:00Z","created_at":"{now}"}},
+    {"method":"GET","path":"/api/v1/holds/([^/]+)","delay_ms":30,"body":{"hold_id":"{1}","account_id":"22222222-2222-4222-8222-222222222222","amount":{"amount":125000,"currency":"IRR"},"status":"ACTIVE","transfer_id":"44444444-4444-4444-8444-444444444444","expires_at":"2030-01-01T00:00:00Z","created_at":"{now}"}},
+    {"method":"POST","path":"/api/v1/holds/([^/]+)/capture","delay_ms":30,"status":200,"body":{"status":"CAPTURED","hold_id":"{1}"}},
+    {"method":"POST","path":"/api/v1/holds/([^/]+)/release","delay_ms":30,"status":200,"body":{"status":"RELEASED","hold_id":"{1}"}},
+    {"method":"GET","path":"/api/v1/transfers/([^/]+)/operations","delay_ms":30,"body":{"transfer_id":"{1}","state":"ACTIVE","observed_at":"{now}"}},
+    {"method":"GET","path":"/api/v1/operations","delay_ms":30,"status":404,"body":{"type":"about:blank","title":"operation not found","status":404,"code":"NOT_FOUND"}}
+  ]
+}
