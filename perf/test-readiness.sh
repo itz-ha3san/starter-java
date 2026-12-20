@@ -4,6 +4,15 @@ set -Eeuo pipefail
 source "$(dirname "$0")/lib/readiness.sh"
 
 mock_mode="healthy"
+mock_kafka_state="Stable"
+docker() {
+  if [[ "$mock_kafka_state" == "cli_error" ]]; then
+    printf 'mock Kafka CLI failure\\n' >&2
+    return 1
+  fi
+  printf 'GROUP COORDINATOR (ID) ASSIGNMENT-STRATEGY STATE #MEMBERS\\n'
+  printf 's3-payment-service kafka:29092 (1) range %s 4\\n' "$mock_kafka_state"
+}
 curl() {
   local url=""
   local arg
@@ -78,3 +87,9 @@ perf_probe_stack
 assert_contains "S3 app (8083) readiness: transport error" "${perf_readiness_failures[*]}"
 assert_contains "mocked empty reply from server" "${perf_readiness_failures[*]}"
 echo "PASS: transport failures are reported with their curl diagnostics"
+
+mock_mode="healthy"
+mock_kafka_state="PreparingRebalance"
+perf_probe_stack docker compose
+assert_contains "Kafka consumer group s3-payment-service is not Stable" "${perf_readiness_failures[*]}"
+echo "PASS: benchmark readiness waits for a stable Kafka consumer group"
