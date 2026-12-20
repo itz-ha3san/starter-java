@@ -45,4 +45,6 @@ This helper runs `TRUNCATE TABLE transfers CASCADE` via the seed scripts. Use on
 
 The CI Docker Build Check also stores a current Lighthouse Mobile HTML/JSON report and a machine-readable request-waterfall extract as the `s3-frontend-lighthouse-mobile` artifact. That CI snapshot is useful for detecting regressions but is not the local before/after comparison. Save real Grafana screenshots during the measured load as `dashboard-before.png` and `dashboard-after.png`; save local DevTools Network Waterfall screenshots separately if the instructor requires images. The scripts cannot fabricate browser evidence.
 
+If seed execution, account-ID generation, PostgreSQL statistics reset, or seed validation fails before the first k6 iteration, `perf/run.sh` exits with status `20`. The top-level measurement helper propagates that failure immediately and skips JFR polling because no measured workload started. A nonzero k6/load result after a workload has started still preserves JFR and diagnostic collection.
+
 The measured k6 p95 is the HTTP `201 Created` transfer-acceptance response. The S4 risk assessment and the rest of the Saga continue asynchronously through the outbox; do not report the POST p95 as end-to-end time-to-`SETTLED`.
