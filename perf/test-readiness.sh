@@ -12,7 +12,7 @@ docker() {
     return 1
   fi
   printf 'GROUP COORDINATOR (ID) ASSIGNMENT-STRATEGY STATE #MEMBERS\n'
-  printf 's3-payment-service kafka:29092 (1) range %s 4\n' "$mock_kafka_state"
+  printf 's3-payment-service kafka:29092 (1) range %s %s\n' "$mock_kafka_state" "$mock_kafka_members"
 }
 curl() {
   local url=""
