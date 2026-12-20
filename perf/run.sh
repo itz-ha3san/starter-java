@@ -16,6 +16,15 @@ seed_file=${SEED_FILE:-perf/seed.sql}
 ids_file=${IDS_FILE:-perf/data/ids.txt}
 reseed=${RESEED_EACH_RUN:-1}
 lines=(); failed=0
+load_started=0
+fail_dataset_setup() {
+  echo "$1" >&2
+  if ((load_started == 0)); then
+    # The caller uses 20 to skip JFR waits when no load test ever started.
+    exit 20
+  fi
+  exit 1
+}
 expected_rows=${EXPECTED_ROWS:-500000}
 expected_accounts=${EXPECTED_ACCOUNT_NUMBERS:-1000}
 validate_seed() {
@@ -54,15 +63,21 @@ wait_for_outbox_drain() {
 for ((i=1;i<=runs;i++)); do
   if [[ "$reseed" == "1" ]]; then
     echo "=== restoring deterministic dataset before run $i/$runs: $seed_file"
-    "${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"' < "$seed_file" || exit $?
-    "${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB" -At -c "SELECT DISTINCT source_account_number FROM transfers ORDER BY 1"' > "$ids_file" || exit $?
-    "${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB" -c "SELECT pg_stat_statements_reset();"' >/dev/null || exit $?
+    if ! "${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"' < "$seed_file"; then
+      fail_dataset_setup "Dataset seed failed; no k6 load test was started."
+    fi
+    if ! "${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB" -At -c "SELECT DISTINCT source_account_number FROM transfers ORDER BY 1"' > "$ids_file"; then
+      fail_dataset_setup "Could not generate the k6 account ID fixture; no valid run can start."
+    fi
+    if ! "${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB" -c "SELECT pg_stat_statements_reset();"' >/dev/null; then
+      fail_dataset_setup "Could not reset PostgreSQL statement statistics before the run."
+    fi
   elif [[ ! -s "$ids_file" ]]; then
-    echo "IDS file $ids_file is missing; run the seed or set RESEED_EACH_RUN=1." >&2
-    exit 2
+    fail_dataset_setup "IDS file $ids_file is missing; run the seed or set RESEED_EACH_RUN=1."
   fi
-  validate_seed || exit 1
+  validate_seed || fail_dataset_setup "Seed validation failed; refusing to run k6 against an invalid dataset."
   echo "=== run $i of $runs: $script"
+  load_started=1
   status=0
   out=$("${compose[@]}" run --rm k6 run --quiet "$@" "$script" 2>&1) || status=$?
   printf '%s\n' "$out" | grep -v '^  RESULT ' || true
