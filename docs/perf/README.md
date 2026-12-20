@@ -33,7 +33,7 @@ CONFIRM_DISPOSABLE_DB=YES bash perf/run-measurement.sh after
 
 This helper runs `TRUNCATE TABLE transfers CASCADE` via the seed scripts. Use only a disposable local Compose database; never point it at staging or production. The helper starts missing services and reuses healthy running containers; it does not force-recreate PostgreSQL, Kafka, Prometheus, Grafana or the neighbour stub between runs. Compose only recreates containers when their image/configuration changes. The one-shot `kafka-init` service remains an automatic dependency of both apps, but is not explicitly selected for every run; a successfully completed topic initialization is reused. A replica newly recreated by Compose already has fresh JFR state; a replica Compose reuses is restarted once to discard any stale/unfinished recording and begin a fresh profile. Readiness checks use bounded HTTP timeouts, validate both replicas' DB/Kafka dependency status, require the `s3-payment-service` Kafka consumer group to be `Stable` with at least four members, exercise the proxy and neighbour-stub routes, require exactly two healthy Prometheus targets and verify Grafana's database.
 
-Default JFR duration is 15 minutes. The actual Baseline recording was verified to include all three complete 180-second measured k6 windows on both replicas (the exact UTC windows are in `perf/jfr-summary-baseline.json`). For an unusually slow startup or longer run sequence, override `JFR_DURATION=20m` and set `JFR_WAIT_TIMEOUT_SECONDS=1260`. Use `CAPTURE_JFR=0` for capacity sweeps so the profiling overhead does not vary between short load points. The `TOKEN`, `RATE`, `RUNS`, `P95_MS`, `WARMUP`, `DURATION`, `JFR_DELAY`, and `JFR_DURATION` values can also be overridden.
+Default JFR duration is 15 minutes. The actual Baseline recording was verified to include all three complete 180-second measured k6 windows on both replicas (the exact UTC windows are in `jfr-summary-baseline.json`). For an unusually slow startup or longer run sequence, override `JFR_DURATION=20m` and set `JFR_WAIT_TIMEOUT_SECONDS=1260`. Use `CAPTURE_JFR=0` for capacity sweeps so the profiling overhead does not vary between short load points. The `TOKEN`, `RATE`, `RUNS`, `P95_MS`, `WARMUP`, `DURATION`, `JFR_DELAY`, and `JFR_DURATION` values can also be overridden.
 
 ## Generated evidence
 
@@ -43,9 +43,9 @@ Default JFR duration is 15 minutes. The actual Baseline recording was verified t
 - `explain-<name>.txt`: three `EXPLAIN (ANALYZE, BUFFERS)` executions of the current idempotency lookup candidate. If the measured top-five list identifies a different hot query, replace this query with the actual one and document the reason.
 - `pg-activity-<name>.txt` and `index-usage-<name>.txt`: database waits and index usage after the run. The activity snapshot is post-load; do not use it to claim no peak contention.
 - `neighbour-stats-<name>.json`: call counts for the S1/S4/S2 neighbour stub after all asynchronous outbox messages have drained.
-- `perf/baseline-k6.json` and `perf/jfr-summary-baseline.json`: checked-in summaries of the actual baseline measurement and JFR analysis.
+- `baseline-k6.json` and `jfr-summary-baseline.json`: checked-in summaries of the actual baseline measurement and JFR analysis.
 
-The JFR execution-sample SVGs are CPU sampled flame graphs, not wall-clock/off-CPU profiles. Inspect the raw recordings in JDK Mission Control for Wall-clock, Thread States and Socket I/O before selecting a concurrency optimization.
+The accompanying CPU execution-sample SVG exports are supplied separately with the report delivery; they are sampled CPU flame graphs, not wall-clock/off-CPU profiles. Inspect the raw recordings in JDK Mission Control for Wall-clock, Thread States and Socket I/O before selecting a concurrency optimization.
 
 ## Grafana interpretation
 

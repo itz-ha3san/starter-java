@@ -57,8 +57,7 @@
         "mean_ms": 1.942,
         "p95_ms": 3.189,
         "max_ms": 4.549
-      },
-      "cpu_flamegraph": "profile-before-app-1-cpu.svg"
+      }
     },
     "app-2": {
       "jdk_execution_samples_in_measured_windows": 672,
@@ -88,8 +87,7 @@
         "mean_ms": 1.833,
         "p95_ms": 3.03,
         "max_ms": 3.296
-      },
-      "cpu_flamegraph": "profile-before-app-2-cpu.svg"
+      }
     }
   },
   "interpretation": {
