@@ -52,14 +52,20 @@ echo "Starting or reusing the local performance stack (no unconditional recreati
 # so refresh only the proxy if Compose replaces either application container.
 previous_app_id="$(docker inspect --format '{{.Id}}' s3-app 2>/dev/null || true)"
 previous_app_2_id="$(docker inspect --format '{{.Id}}' s3-app-2 2>/dev/null || true)"
+previous_proxy_id="$("${compose[@]}" ps -q perf-proxy 2>/dev/null || true)"
 "${compose[@]}" up -d --build \
   db kafka app app-2 neighbours perf-proxy prometheus grafana
 
 proxy_refresh=0
 current_app_id="$(docker inspect --format '{{.Id}}' s3-app 2>/dev/null || true)"
 current_app_2_id="$(docker inspect --format '{{.Id}}' s3-app-2 2>/dev/null || true)"
+current_proxy_id="$("${compose[@]}" ps -q perf-proxy 2>/dev/null || true)"
 if [[ "$previous_app_id" != "$current_app_id" || "$previous_app_2_id" != "$current_app_2_id" ]]; then
-  proxy_refresh=1
+  # A proxy created/recreated by this Compose up already resolved current app DNS.
+  # Refresh it only when it pre-existed and Compose left that exact proxy container running.
+  if [[ -n "$previous_proxy_id" && "$previous_proxy_id" == "$current_proxy_id" ]]; then
+    proxy_refresh=1
+  fi
 fi
 
 # A completed JFR file means the prior recording has ended. Restart only that
