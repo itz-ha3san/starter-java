@@ -119,6 +119,11 @@ EXPECTED_ROWS=500000 EXPECTED_ACCOUNT_NUMBERS=1000 \
 run_status=$?
 set -e
 
+if ((run_status == 20)); then
+  echo "Dataset preparation failed before k6 started; skipping JFR polling and post-run diagnostics." >&2
+  exit "$run_status"
+fi
+
 # perf/run.sh waits until every asynchronous outbox item is published before returning.
 curl --connect-timeout 2 -fsS http://localhost:9000/stub/stats > "docs/perf/neighbour-stats-$name.json"
 test -s "docs/perf/neighbour-stats-$name.json"
