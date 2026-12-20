@@ -214,6 +214,12 @@ jobs:
       DB_PASSWORD: ci_password
       DB_NAME: paymentdb_ci
       DB_PORT: "5432"
+      # docker compose parses every service's required interpolation, including
+      # the inactive db-test profile, even when db-test is not selected.
+      TEST_DB_USER: ci_test_user
+      TEST_DB_PASSWORD: ci_test_password
+      TEST_DB_NAME: paymentdb_test_ci
+      TEST_DB_PORT: "5433"
       KAFKA_IMAGE: ghcr.io/itz-ha3san/labbank-kafka:ci
       S1_BASE_URL: http://neighbours:9000
       S1_ALLOW_INSECURE_HTTP: "true"
