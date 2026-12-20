@@ -244,19 +244,31 @@ jobs:
       - name: Start isolated S3 performance smoke stack
         run: |
           docker compose -f docker-compose.yml -f docker-compose.perf.yml --profile perf up -d --build \
-            db kafka kafka-init app app-2 neighbours perf-proxy prometheus
-      - name: Wait for S3 readiness and Prometheus metrics
+            db kafka kafka-init app app-2 neighbours perf-proxy prometheus grafana
+      - name: Wait for both S3 replicas, Prometheus and Grafana
         run: |
           for attempt in $(seq 1 90); do
             if curl --connect-timeout 2 -fsS http://localhost:8083/health >/dev/null \
               && curl --connect-timeout 2 -fsS http://localhost:8083/ready >/dev/null \
-              && curl --connect-timeout 2 -fsS http://localhost:8083/actuator/prometheus >/dev/null; then
-              echo "S3 is ready and Prometheus metrics are exposed."
-              exit 0
+              && curl --connect-timeout 2 -fsS http://localhost:8085/health >/dev/null \
+              && curl --connect-timeout 2 -fsS http://localhost:8085/ready >/dev/null \
+              && curl --connect-timeout 2 -fsS http://localhost:8083/actuator/prometheus \
+                   | grep -Eq '^http_server_requests_seconds_bucket\\{.*le="0\\.8".*\\}' \
+              && curl --connect-timeout 2 -fsS http://localhost:9090/-/healthy >/dev/null \
+              && curl --connect-timeout 2 -fsS http://localhost:3001/api/health \
+                   | jq -e '.database == "ok"' >/dev/null; then
+              targets="$(curl --connect-timeout 2 -fsS 'http://localhost:9090/api/v1/targets?state=active')" \
+                || { echo "Prometheus target API is not ready."; sleep 2; continue; }
+              if printf '%s' "$targets" \
+                   | jq -e '[.data.activeTargets[] | select(.labels.job == "s3" and .health == "up")] | length == 2' >/dev/null; then
+                echo "Both S3 replicas are ready and scraped by Prometheus; Grafana is healthy."
+                exit 0
+              fi
             fi
-            echo "Waiting for S3 performance stack... attempt $attempt/90"
+            echo "Waiting for both S3 replicas and the observability stack... attempt $attempt/90"
             sleep 2
           done
+          docker compose -f docker-compose.yml -f docker-compose.perf.yml --profile perf logs --no-color
           exit 1
       - name: Seed small CI dataset and prepare IDs
         run: |
