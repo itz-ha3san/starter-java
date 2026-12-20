@@ -19,8 +19,9 @@ export function loadOptions() {
     thresholds: {
       'http_req_duration{phase:load}': [`p(95)<${P95_MS}`],
       'http_req_failed{phase:load}': ['rate<0.01'],
-      'http_reqs{phase:load}': ['count>=0'],
-      dropped_iterations: [`count<=${Math.ceil(RATE*measured*0.01)}`],
+      'checks{phase:load}': ['rate>0.99'],
+      'http_reqs{phase:load}': [`count>=${Math.floor(RATE*measured*0.99)}`],
+      'dropped_iterations{phase:load}': [`count<=${Math.ceil(RATE*measured*0.01)}`],
     },
     summaryTrendStats: ['avg','p(50)','p(95)','p(99)','max'],
   };
@@ -40,10 +41,12 @@ export function loadSummary(data) {
     p99_ms:+(latency['p(99)']||0).toFixed(1),max_ms:+(latency.max||0).toFixed(1),
     throughput_rps:+((values('http_reqs{phase:load}').count||0)/duration).toFixed(1),
     error_rate:+(values('http_req_failed{phase:load}').rate||0).toFixed(4),
-    dropped_iterations:values('dropped_iterations').count||0,nfr_p95_ms:P95_MS,
+    checks_pass_rate:+(values('checks{phase:load}').rate||0).toFixed(4),
+    dropped_iterations:values('dropped_iterations{phase:load}').count||0,nfr_p95_ms:P95_MS,
   };
   row.nfr_met=row.p95_ms<P95_MS && row.error_rate<0.01 &&
+    row.checks_pass_rate>0.99 && row.throughput_rps>=RATE*0.99 &&
     row.dropped_iterations<=Math.ceil(RATE*duration*0.01);
-  const report=`\n  ${NAME}: offered ${RATE} req/s for ${duration}s (warm-up ${WARMUP})\n  p50=${row.p50_ms}ms p95=${row.p95_ms}ms p99=${row.p99_ms}ms\n  throughput=${row.throughput_rps} req/s errors=${row.error_rate} dropped=${row.dropped_iterations}\n  PAY-NFR-01: ${row.nfr_met?'MET':'NOT MET'}\n  RESULT ${JSON.stringify(row)}\n`;
+  const report=`\n  ${NAME}: offered ${RATE} req/s for ${duration}s (warm-up ${WARMUP})\n  p50=${row.p50_ms}ms p95=${row.p95_ms}ms p99=${row.p99_ms}ms\n  throughput=${row.throughput_rps} req/s errors=${row.error_rate} checks=${row.checks_pass_rate} dropped=${row.dropped_iterations}\n  PAY-NFR-01: ${row.nfr_met?'MET':'NOT MET'}\n  RESULT ${JSON.stringify(row)}\n`;
   return {stdout:report,[`results/${NAME}-${stamp()}.json`]:JSON.stringify(row,null,2)};
 }
