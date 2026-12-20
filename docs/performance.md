@@ -9,7 +9,7 @@
 | الزام | `PAY-NFR-01`: صدک ۹۵ زمان پاسخ انتقال داخلی کمتر از ۸۰۰ms |
 | Endpoint | `POST /api/v1/transfers` |
 | نرخ درخواست و مدت | ۲۰ درخواست/ثانیه؛ ۳ دقیقه اندازه‌گیری پس از ۳۰ ثانیه گرم‌کردن؛ سه اجرا |
-| Threshold در k6 | `p(95)<800`، نرخ خطا کمتر از ۱٪ و dropped iterations حداکثر ۱٪ درخواست‌های برنامه‌ریزی‌شده |
+| Threshold در k6 | `p(95)<800`، نرخ خطای HTTP کمتر از ۱٪، موفقیت Check پاسخ `201` بیش از ۹۹٪، حداقل ۹۹٪ نرخ بار پیشنهادی و dropped iterations حداکثر ۱٪ فقط در فاز load |
 | حجم داده | ۵۰۰٬۰۰۰ ردیف تاریخی در `transfers` از ۱٬۰۰۰ شماره حساب؛ `perf/seed.sql` |
 | منابع | هرکدام از `app`، `app-2` و `db`: دو CPU و ۱GiB RAM در Overlay محلی |
 | ماشین | هنگام اجرا ثبت شود: مدل CPU، RAM، سیستم‌عامل، نسخه Docker/k6؛ لپ‌تاپ به برق متصل باشد |
@@ -19,6 +19,8 @@
 ### تفسیر دقیق مسیر سنجش در S3
 
 این endpoint پاسخ `201 Created` می‌دهد. در مسیر همگام، S3 ابتدا `GET /api/v1/auth/me` و سپس `POST /api/v1/accounts/transfer-check` را از S1 فراخوانی می‌کند؛ هر دو Stub با تأخیر ۲۰ms پاسخ می‌دهند. درخواست ارزیابی S4 از طریق Transactional Outbox و پس از پاسخ HTTP ارسال می‌شود؛ پس ۵۰ms مربوط به S4 در p95 این POST نیست. مسیر پیش‌فرض S2 نیز Kafka است؛ Stub سی‌میلی‌ثانیه‌ای S2 REST برای تست Adapter در دسترس است ولی در مسیر همگام POST فعال نیست. بنابراین k6 اینجا زمان پاسخ ایجاد Transfer را می‌سنجد، نه زمان تکمیل Saga تا `SETTLED`؛ این دو معیار نباید یکی گزارش شوند.
+
+Stub محلی S1/S4 از HTTP/1.1 با پشتیبانی صریح از `Content-Length` و `Transfer-Encoding: chunked` استفاده می‌کند و پاسخ‌ها را با `Connection: close` می‌بندد تا بدنهٔ درخواست قبلی روی اتصال پایدار باقی نماند. تست رگرسیون `stub/test_perf_stub.py` ارسال Chunked برای Risk endpoint را بررسی می‌کند. در CI، علاوه بر موفقیت POST، تخلیهٔ Outbox و نبود شمارنده‌های `UNMATCHED`، `INVALID_BODY` و `INVALID_JSON` نیز اجباری است.
 
 Prometheus از `/actuator/prometheus`، Histogram از `http_server_requests_seconds` و برچسب‌های `method`، `uri` (Route template) و `status` استفاده می‌کند. Bucketها شامل ۰٫۰۵، ۰٫۱، ۰٫۲، ۰٫۴، **۰٫۸**، ۱، ۲ و ۵ ثانیه هستند. داشبورد در `monitoring/grafana/dashboards/red-dashboard.json` قرار دارد؛ Prometheus در `http://localhost:9090/targets` و Grafana در `http://localhost:3001` قابل مشاهده‌اند. هر دو Target مربوط به `app` و `app-2` باید UP باشند.
 
@@ -45,7 +47,7 @@ Prometheus از `/actuator/prometheus`، Histogram از `http_server_requests_se
 
 ## ۴. شواهد
 
-- **Profile (Java):** JFR حدود ۳۰ ثانیه حین اجرای k6 بگیرید؛ برای شروع هر دو نمونه می‌توانند با `JAVA_TOOL_OPTIONS=-XX:StartFlightRecording=delay=40s,duration=30s,filename=/tmp/s3-session11.jfr,settings=profile` اجرا شوند. JFR هر نمونه را جداگانه از کانتینر کپی و در JDK Mission Control بررسی کنید (Method Profiling، Threads و Socket I/O). Flame Graph واقعی قبل از تغییر در `docs/perf/profile-before.svg` ذخیره شود.
+- **Profile (Java):** از Runner محافظت‌شدهٔ `CONFIRM_DISPOSABLE_DB=YES bash perf/run-measurement.sh baseline` استفاده کنید. این Runner به‌طور پیش‌فرض JFR پانزده‌دقیقه‌ای را روی هر دو Replica فعال می‌کند تا تمام سه تکرار بارگیری و Warm-up پوشش داده شوند؛ فایل‌های خام در `docs/perf/profile-baseline-app-1.jfr` و `profile-baseline-app-2.jfr` ذخیره می‌شوند. آن‌ها را در JDK Mission Control بررسی کنید (Wall-clock، Threads و Socket I/O) و Flame Graph واقعی را در `docs/perf/profile-before.svg` ذخیره کنید. پس از یک تغییر عملکردی واحد، همین Runner را با آرگومان `after` اجرا و Profileها را به همان روش تحلیل کنید.
 - **EXPLAIN:** پرس‌وجوی واقعی را از `pg_stat_statements` انتخاب کنید؛ سپس `EXPLAIN (ANALYZE, BUFFERS)` را سه بار اجرا و خروجی آخر را ضمیمه کنید. `perf/sql-cheatsheet.sql` پرس‌وجوهای واقعی Repository و فرمان‌های کمکی را دارد؛ انتخاب Query نهایی باید مطابق workload واقعی باشد.
 - **پنج Query پرهزینه:** بعد از آزمون، پنج ردیف اول `pg_stat_statements` را در جدول زیر وارد کنید.
 
