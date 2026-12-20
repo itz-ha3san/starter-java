@@ -5,8 +5,8 @@ import { SharedArray } from 'k6/data';
 const BASE_URL=__ENV.BASE_URL||'http://app:8083/api/v1';
 const RATE=Number(__ENV.RATE||5), DURATION=__ENV.DURATION||'30s', P95_MS=Number(__ENV.P95_MS||2400);
 const TOKEN=__ENV.TOKEN||'s11-ci-stub-token';
-const bodyTemplate=open(__ENV.BODY||'data/body.json');
-const ids=new SharedArray('ci-account-numbers',()=>open(__ENV.IDS||'data/ids-ci.txt').split(/\r?\n/).map(x=>x.trim()).filter(Boolean));
+const bodyTemplate=open(__ENV.BODY||'../data/body.json');
+const ids=new SharedArray('ci-account-numbers',()=>open(__ENV.IDS||'../data/ids-ci.txt').split(/\r?\n/).map(x=>x.trim()).filter(Boolean));
 function uuid(){
   const raw=Array.from({length:32},()=>Math.floor(Math.random()*16).toString(16));
   raw[12]='4'; raw[16]=['8','9','a','b'][Math.floor(Math.random()*4)];
