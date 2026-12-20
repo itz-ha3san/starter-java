@@ -53,7 +53,7 @@ echo "Starting or reusing the local performance stack (no unconditional recreati
 previous_app_id="$(docker inspect --format '{{.Id}}' s3-app 2>/dev/null || true)"
 previous_app_2_id="$(docker inspect --format '{{.Id}}' s3-app-2 2>/dev/null || true)"
 "${compose[@]}" up -d --build \
-  db kafka kafka-init app app-2 neighbours perf-proxy prometheus grafana
+  db kafka app app-2 neighbours perf-proxy prometheus grafana
 
 proxy_refresh=0
 current_app_id="$(docker inspect --format '{{.Id}}' s3-app 2>/dev/null || true)"
