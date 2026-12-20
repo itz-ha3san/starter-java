@@ -407,15 +407,15 @@ jobs:
           docker inspect s3-app-2 --format '{{range .Config.Env}}{{println .}}{{end}}' \
             | grep -Fxq 'S4_RSK_BASE_URL=http://neighbours:9000'
           token_response="$(curl --connect-timeout 2 -fsS \
-            -H 'Content-Type: application/json' \\
-            -H 'Accept: application/json' \\
-            -d '{"username":"s11-ci-stub","password":"s11-ci-stub-only"}' \\
+            -H 'Content-Type: application/json' \
+            -H 'Accept: application/json' \
+            -d '{"username":"s11-ci-stub","password":"s11-ci-stub-only"}' \
             http://localhost:9000/api/v1/auth/token/)"
           printf '%s' "$token_response" | jq -e '.access == "s11-stub-s4-access" and .refresh == "s11-stub-s4-refresh"' >/dev/null
           risk_response="$(curl --connect-timeout 2 -fsS \
-            -H 'Content-Type: application/json' \\
-            -H 'Accept: application/json' \\
-            -d '{"transaction_id":"11111111-2222-4333-8444-555555555555"}' \\
+            -H 'Content-Type: application/json' \
+            -H 'Accept: application/json' \
+            -d '{"transaction_id":"11111111-2222-4333-8444-555555555555"}' \
             http://localhost:9000/api/v1/risk-assessments)"
           printf '%s' "$risk_response" | jq -e '.decision == "REVIEW" and .transaction_id == "11111111-2222-4333-8444-555555555555"' >/dev/null
           echo "S4 token/risk stub routes and both application endpoint settings are valid."
