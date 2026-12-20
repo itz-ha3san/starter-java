@@ -13,7 +13,7 @@
 ## ۳. داشبورد
 
 - تصویر Baseline و After محلی Grafana: هنوز ثبت نشده‌اند؛ مسیرهای مورد انتظار `docs/perf/dashboard-before.png` و `docs/perf/dashboard-after.png` هستند.
-- Snapshot قبل از Gzip از [Artifact Lighthouse در Run #426](https://github.com/itz-ha3san/starter-java/actions/runs/50631857646) و Snapshot بعد از Gzip از [Artifact Lighthouse در Run #458](https://github.com/itz-ha3san/starter-java/actions/runs/50642792501) استخراج شده‌اند. انتقال JS از ۲۴۸٬۸۹۶ به ۷۷٬۹۶۷ بایت (حدود ۶۸٫۷٪ کمتر) و CSS از ۷٬۳۹۱ به ۲٬۴۵۱ بایت (حدود ۶۶٫۸٪ کمتر) رسیده است. این‌ها Snapshotهای CI هستند، نه سنجش محلی لپ‌تاپ تیم.
+- Snapshot قبل از Gzip از [Artifact Lighthouse در Run #426](https://github.com/itz-ha3san/starter-java/actions/runs/50631857646) و Snapshot بعد از Gzip از [Artifact Lighthouse در Run #459](https://github.com/itz-ha3san/starter-java/actions/runs/50644550380) استخراج شده‌اند. انتقال JS از ۲۴۸٬۸۹۶ به ۷۷٬۹۶۷ بایت (حدود ۶۸٫۷٪ کمتر) و CSS از ۷٬۳۹۱ به ۲٬۴۵۱ بایت (حدود ۶۶٫۸٪ کمتر) رسیده است. این‌ها Snapshotهای CI هستند، نه سنجش محلی لپ‌تاپ تیم.
 
 ## ۴. نگهبان CI
 
