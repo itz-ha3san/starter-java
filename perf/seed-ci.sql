@@ -6,7 +6,8 @@ SELECT setseed(0.42);
 BEGIN;
 TRUNCATE TABLE transfers CASCADE;
 WITH source_rows AS (
-    SELECT g,
+    -- Keep the fixture's row id type consistent with the full-size seed.
+    SELECT g::bigint AS g,
            ((g - 1) % 1000 + 1)::bigint AS account_no,
            (g % 1000 + 1)::bigint AS dest_account_no,
            TIMESTAMPTZ '2026-01-01 00:00:00+00'
