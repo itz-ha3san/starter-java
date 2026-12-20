@@ -12,21 +12,23 @@
 
 ## ۳. داشبورد
 
-- تصویر Baseline: هنوز از اجرای محلی Grafana ثبت نشده است؛ مسیر مورد انتظار `docs/perf/dashboard-before.png` است.
-- تصویر After: هنوز پس از بهبود اندازه‌گیری‌شده وجود ندارد؛ مسیر مورد انتظار `docs/perf/dashboard-after.png` است.
-- Snapshot قبل از Gzip از [Artifact Lighthouse در Run #426](https://github.com/itz-ha3san/starter-java/actions/runs/50631857646) استخراج شده است: JS برابر ۲۴۸٬۸۹۶ بایت انتقال شبکه، CSS برابر ۷٬۳۹۱ بایت؛ پنج درخواست در بارگذاری اولیه. این Snapshot از CI است، نه از لپ‌تاپ تیم.
+- تصویر Baseline و After محلی Grafana: هنوز ثبت نشده‌اند؛ مسیرهای مورد انتظار `docs/perf/dashboard-before.png` و `docs/perf/dashboard-after.png` هستند.
+- Snapshot قبل از Gzip از [Artifact Lighthouse در Run #426](https://github.com/itz-ha3san/starter-java/actions/runs/50631857646) و Snapshot بعد از Gzip از [Artifact Lighthouse در Run #458](https://github.com/itz-ha3san/starter-java/actions/runs/50642792501) استخراج شده‌اند. انتقال JS از ۲۴۸٬۸۹۶ به ۷۷٬۹۶۷ بایت (حدود ۶۸٫۷٪ کمتر) و CSS از ۷٬۳۹۱ به ۲٬۴۵۱ بایت (حدود ۶۶٫۸٪ کمتر) رسیده است. این‌ها Snapshotهای CI هستند، نه سنجش محلی لپ‌تاپ تیم.
 
 ## ۴. نگهبان CI
 
-[اجرای CI پس از Merge — Run #375](https://github.com/itz-ha3san/starter-java/actions/runs/50616830151) سبز است و Job مربوط به `perf-smoke` را نیز با موفقیت اجرا کرده است. نتیجهٔ ثبت‌شده: ۵ RPS به‌مدت ۳۰ ثانیه، ۱۰٬۰۰۰ رکورد، p95 برابر ۷۴٫۹۲ms، نرخ خطا صفر، صفر Dropped Iterations و نرخ موفقیت Checkها برابر ۱۰۰٪. همچنین [اجرای اعتبارسنجی PR — Run #408](https://github.com/itz-ha3san/starter-java/actions/runs/50622722411) هر پنج Check را گذرانده و Smoke آن p95 برابر ۶۳٫۳۱ms، نرخ خطای صفر، صفر Dropped Iterations و موفقیت Check برابر ۱۰۰٪ در ۵ RPS/۳۰ ثانیه ثبت کرده است. [اجرای بعدی — Run #426](https://github.com/itz-ha3san/starter-java/actions/runs/50631857646) Backend (۵۰۴ تست)، Frontend، API Contracts و Docker/Lighthouse را گذراند، اما Performance Smoke به‌علت تخلیه‌نشدن Outbox S4 شکست خورد؛ p95 آن در ۵ RPS برابر ۱۷۵٫۵۲ms، نرخ خطا صفر و Dropped Iterations صفر بود، ولی به‌دلیل پیام‌های Outbox معوق این اجرا معیار پذیرش محسوب نمی‌شود. Smokeها جایگزین پذیرش `PAY-NFR-01` در ۲۰ RPS و ۵۰۰٬۰۰۰ رکورد نیستند.
+[اجرای نهایی پنج‌گانهٔ CI — Run #458](https://github.com/itz-ha3san/starter-java/actions/runs/50642792501) هر پنج Check را با موفقیت گذراند: Backend با ۵۰۴ تست و صفر Failure/Error/Skipped، API Contracts، Frontend، Docker/Lighthouse و Performance Smoke. نتیجهٔ k6 در Smoke: ۵ RPS به‌مدت ۳۰ ثانیه، ۱۵۰ POST موفق با p95 برابر ۶۲٫۸۸ms، نرخ خطا صفر، صفر Dropped Iterations و نرخ موفقیت Check برابر ۱۰۰٪. مهم‌تر اینکه Outbox کاملاً تخلیه شد و Stub پس از Drain تعداد ۱۵۰ درخواست S1 `auth/me`، ۱۵۰ Transfer-check، ۱۵۱ Risk assessment (شامل یک Preflight) و فقط ۳ Token (Preflight به‌علاوهٔ دو نمونهٔ S3) ثبت کرد. ۳۰۲ بدنهٔ Chunked بدون `INVALID_BODY`، `INVALID_JSON` یا مسیر `UNMATCHED` پردازش شدند؛ این شاهد، رفع Retry Storm قبلی در Stub HTTP/1.1 است. این Regression Smoke جایگزین پذیرش `PAY-NFR-01` در ۲۰ RPS، ۵۰۰٬۰۰۰ ردیف و سه اجرای مستقل نیست.
 
 ## ۵. فرانت‌اند
 
 | مورد | پیش | پس |
 |---|---|---|
-| حجم JS اصلی در انتقال شبکه | پیش از Gzip: ۲۴۸٬۸۹۶ بایت انتقال‌شده در Lighthouse CI | پس از فعال‌سازی Gzip/Cache در Nginx، نیازمند Artifact اجرای تازهٔ CI |
-| Lighthouse Mobile | Run #426: Performance=۱۰۰، Accessibility=۹۵، Best Practices=۱۰۰، SEO=۹۱؛ FCP/LCP=۷۵۰٫۷ms، TBT=۱۳٫۵ms، CLS=۰ | پس از اصلاح Gzip، robots.txt و کنتراست، نیازمند اجرای مجدد |
+| حجم JS اصلی در انتقال شبکه | ۲۴۸٬۸۹۶ بایت قبل از Gzip | ۷۷٬۹۶۷ بایت در Run #458؛ حدود ۶۸٫۷٪ کاهش انتقال |
+| حجم CSS اصلی در انتقال شبکه | ۷٬۳۹۱ بایت قبل از Gzip | ۲٬۴۵۱ بایت در Run #458؛ حدود ۶۶٫۸٪ کاهش انتقال |
+| Lighthouse Mobile | Run #426: Performance=۱۰۰، Accessibility=۹۵، Best Practices=۱۰۰، SEO=۹۱ | Run #458: Performance=۱۰۰، Accessibility=۱۰۰، Best Practices=۱۰۰، SEO=۶۳؛ FCP/LCP=۷۵۲٫۸ms، TBT=۰ms، CLS=۰ |
 | فهرست طولانی با Cursor | صفحهٔ تاریخچهٔ انتقال‌ها از `next_cursor` و دکمهٔ «نمایش موارد بیشتر» استفاده می‌کند | رفتار موجود حفظ شده است |
-| Waterfall صفحهٔ اولیه | پنج درخواست: Document، JS، CSS، favicon و robots در Snapshot قبل از Gzip | Artifact جدید CI باید تعداد و اندازهٔ انتقال‌ها را دوباره ثبت کند؛ Waterfall تعامل احراز هویت‌شده هنوز نیازمند ثبت محلی است |
+| Waterfall صفحهٔ اولیه | پنج درخواست: Document، JS، CSS، تصویر SVG درون‌خطی و favicon | همچنان پنج درخواست؛ انتقال JS و CSS فشرده است. Waterfall تعامل احراز هویت‌شده هنوز نیازمند ثبت محلی است |
+
+> امتیاز SEO در Snapshot جدید عمداً پایین‌تر است: `robots.txt` برای پورتال مالی خصوصی `Disallow: /` اعلام می‌کند؛ بنابراین افت Crawlability اثر سیاست عدم ایندکس است، نه افت عملکرد یا دسترس‌پذیری.
 
 > این سند وضعیت فعلی را صادقانه ثبت می‌کند و هنوز گزارش نهاییِ پذیرش تمرین نیست. عدد یا تصویر اندازه‌گیری‌نشده به‌عنوان شاهد درج نشده است.

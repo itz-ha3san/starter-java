@@ -20,6 +20,8 @@
 
 این endpoint پاسخ `201 Created` می‌دهد. در مسیر همگام، S3 ابتدا `GET /api/v1/auth/me` و سپس `POST /api/v1/accounts/transfer-check` را از S1 فراخوانی می‌کند؛ هر دو Stub با تأخیر ۲۰ms پاسخ می‌دهند. درخواست ارزیابی S4 از طریق Transactional Outbox و پس از پاسخ HTTP ارسال می‌شود؛ پس ۵۰ms مربوط به S4 در p95 این POST نیست. مسیر پیش‌فرض S2 نیز Kafka است؛ Stub سی‌میلی‌ثانیه‌ای S2 REST برای تست Adapter در دسترس است ولی در مسیر همگام POST فعال نیست. بنابراین k6 اینجا زمان پاسخ ایجاد Transfer را می‌سنجد، نه زمان تکمیل Saga تا `SETTLED`؛ این دو معیار نباید یکی گزارش شوند.
 
+Stub محلی S1/S4 از HTTP/1.1 با پشتیبانی صریح از `Content-Length` و `Transfer-Encoding: chunked` استفاده می‌کند و پاسخ‌ها را با `Connection: close` می‌بندد تا بدنهٔ درخواست قبلی روی اتصال پایدار باقی نماند. تست رگرسیون `stub/test_perf_stub.py` ارسال Chunked برای Risk endpoint را بررسی می‌کند. در CI، علاوه بر موفقیت POST، تخلیهٔ Outbox و نبود شمارنده‌های `UNMATCHED`، `INVALID_BODY` و `INVALID_JSON` نیز اجباری است.
+
 Prometheus از `/actuator/prometheus`، Histogram از `http_server_requests_seconds` و برچسب‌های `method`، `uri` (Route template) و `status` استفاده می‌کند. Bucketها شامل ۰٫۰۵، ۰٫۱، ۰٫۲، ۰٫۴، **۰٫۸**، ۱، ۲ و ۵ ثانیه هستند. داشبورد در `monitoring/grafana/dashboards/red-dashboard.json` قرار دارد؛ Prometheus در `http://localhost:9090/targets` و Grafana در `http://localhost:3001` قابل مشاهده‌اند. هر دو Target مربوط به `app` و `app-2` باید UP باشند.
 
 ## ۲. خط مبنا (پیش از هر تغییر)

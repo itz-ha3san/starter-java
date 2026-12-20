@@ -2,6 +2,8 @@
 
 This directory stores actual local test evidence. Do not commit generated or synthetic screenshots as if they were measured.
 
+The local neighbour stub implements HTTP/1.1 request framing for both `Content-Length` and `Transfer-Encoding: chunked`; it closes each response connection to avoid request-body desynchronization. `python3 -m unittest discover -s stub -p 'test_*.py' -v` includes a chunked S4 Risk assessment regression test. The CI smoke also asserts that the async outbox drains and the final stub counters contain no unmatched paths or invalid request bodies.
+
 ## Reproducible before/after runs
 
 The guarded helper runs the full local two-replica Compose stack, seeds exactly 500,000 transfers across 1,000 account numbers before each run, validates the seed, executes three 20 RPS / 30s warm-up / 3m measured k6 runs, captures a 15-minute JFR profile from both replicas, covering the three repeated runs, and gathers PostgreSQL diagnostics:
