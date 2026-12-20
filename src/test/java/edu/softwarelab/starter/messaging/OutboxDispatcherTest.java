@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -80,10 +79,10 @@ class OutboxDispatcherTest {
                             List.of());
                 });
 
-        doAnswer(invocation -> {
+        when(repository.markPublished(any(UUID.class), anyInt())).thenAnswer(invocation -> {
             published.countDown();
-            return null;
-        }).when(repository).markPublished(any(UUID.class));
+            return true;
+        });
 
         OutboxDispatcher dispatcher = new OutboxDispatcher(
                 repository,
@@ -115,6 +114,7 @@ class OutboxDispatcherTest {
             dispatcher.dispatchS4();
             verify(repository, times(2)).claimBatchForTopic(
                     concurrency, S4RiskAssessmentClient.OUTBOX_TOPIC);
+            verify(repository, times(concurrency)).markPublished(any(UUID.class), anyInt());
         } finally {
             release.countDown();
             dispatcher.shutdownS4Workers();
