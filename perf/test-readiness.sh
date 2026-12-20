@@ -7,11 +7,11 @@ mock_mode="healthy"
 mock_kafka_state="Stable"
 docker() {
   if [[ "$mock_kafka_state" == "cli_error" ]]; then
-    printf 'mock Kafka CLI failure\\n' >&2
+    printf 'mock Kafka CLI failure\n' >&2
     return 1
   fi
-  printf 'GROUP COORDINATOR (ID) ASSIGNMENT-STRATEGY STATE #MEMBERS\\n'
-  printf 's3-payment-service kafka:29092 (1) range %s 4\\n' "$mock_kafka_state"
+  printf 'GROUP COORDINATOR (ID) ASSIGNMENT-STRATEGY STATE #MEMBERS\n'
+  printf 's3-payment-service kafka:29092 (1) range %s 4\n' "$mock_kafka_state"
 }
 curl() {
   local url=""
@@ -65,7 +65,7 @@ assert_contains() {
   fi
 }
 
-perf_probe_stack
+perf_probe_stack docker compose
 if (( ${#perf_readiness_failures[@]} != 0 )); then
   printf 'Healthy stack unexpectedly failed: %s\n' "${perf_readiness_failures[*]}" >&2
   exit 1
@@ -73,7 +73,7 @@ fi
 echo "PASS: all services healthy"
 
 mock_mode="app2_not_ready"
-perf_probe_stack
+perf_probe_stack docker compose
 if (( ${#perf_readiness_failures[@]} != 1 )); then
   printf 'Expected exactly one app-2 failure, got: %s\n' "${perf_readiness_failures[*]}" >&2
   exit 1
@@ -83,7 +83,7 @@ assert_contains '"kafka":"down"' "${perf_readiness_failures[*]}"
 echo "PASS: HTTP 503 includes the failed dependency body"
 
 mock_mode="transport_error"
-perf_probe_stack
+perf_probe_stack docker compose
 assert_contains "S3 app (8083) readiness: transport error" "${perf_readiness_failures[*]}"
 assert_contains "mocked empty reply from server" "${perf_readiness_failures[*]}"
 echo "PASS: transport failures are reported with their curl diagnostics"
