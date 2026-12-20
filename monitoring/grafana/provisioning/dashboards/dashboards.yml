@@ -1,0 +1,10 @@
+apiVersion: 1
+providers:
+  - name: LabBank
+    orgId: 1
+    folder: LabBank
+    type: file
+    disableDeletion: true
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

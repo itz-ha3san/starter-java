@@ -1,0 +1,9 @@
+{
+  "source_account_number": "{id}",
+  "dest_account_number": "{id2}",
+  "amount": 125000,
+  "currency": "IRR",
+  "description": "S11 PAY-NFR-01 performance request",
+  "source_sheba": "IR123456789012345678901234",
+  "destination_sheba": "IR234567890123456789012345"
+}
