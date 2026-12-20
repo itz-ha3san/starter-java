@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run a k6 scenario multiple times and print medians. Local performance environment only.
+# Run a k6 scenario multiple times with the same seeded DB snapshot before each run.
+# Local performance environment only; never point this script at a shared/production DB.
 set -u -o pipefail
 export MSYS_NO_PATHCONV=1
 compose=(docker compose -f docker-compose.yml -f docker-compose.perf.yml --profile perf)
@@ -8,17 +9,34 @@ shift
 runs=1
 if [[ ${1:-} =~ ^[0-9]+$ ]]; then runs=$1; shift; fi
 if ((runs<1)); then echo 'runs must be >= 1' >&2; exit 2; fi
-mkdir -p perf/results
+mkdir -p perf/results perf/data
+seed_file=${SEED_FILE:-perf/seed.sql}
+ids_file=${IDS_FILE:-perf/data/ids.txt}
+reseed=${RESEED_EACH_RUN:-1}
 lines=(); failed=0
 for ((i=1;i<=runs;i++)); do
+  if [[ "$reseed" == "1" ]]; then
+    echo "=== restoring deterministic dataset before run $i/$runs: $seed_file"
+    "${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"' < "$seed_file" || exit $?
+    "${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB" -At -c "SELECT DISTINCT source_account_number FROM transfers ORDER BY 1"' > "$ids_file" || exit $?
+    "${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB" -c "SELECT pg_stat_statements_reset();"' >/dev/null || exit $?
+  elif [[ ! -s "$ids_file" ]]; then
+    echo "IDS file $ids_file is missing; run the seed or set RESEED_EACH_RUN=1." >&2
+    exit 2
+  fi
   echo "=== run $i of $runs: $script"
   status=0
   out=$("${compose[@]}" run --rm k6 run --quiet "$@" "$script" 2>&1) || status=$?
   printf '%s\n' "$out" | grep -v '^  RESULT ' || true
   line=$(printf '%s\n' "$out" | sed -n 's/^  RESULT //p' | tail -n 1)
-  if [[ -z "$line" ]]; then echo "No k6 result for run $i (exit=$status)" >&2; failed=1
-  else lines+=("$line"); ((status!=0)) && failed=1; fi
-  ((i<runs)) && sleep 10
+  if [[ -z "$line" ]]; then
+    echo "No k6 result for run $i (exit=$status)" >&2
+    failed=1
+  else
+    lines+=("$line")
+    ((status!=0)) && failed=1
+  fi
+  if ((i<runs)); then sleep "${INTER_RUN_PAUSE_SECONDS:-10}"; fi
 done
 (("${#lines[@]}">0)) || { echo 'No valid summaries' >&2; exit 1; }
 if (("${#lines[@]}">1)); then
