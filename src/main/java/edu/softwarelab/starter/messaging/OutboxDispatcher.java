@@ -9,8 +9,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import jakarta.annotation.PreDestroy;
-
+import org.springframework.beans.factory.DisposableBean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -38,7 +37,7 @@ import edu.softwarelab.starter.service.S4RiskAssessmentService;
  * S4's Idempotency-Key, including after process restarts and retries.
  */
 @Component
-public class OutboxDispatcher {
+public class OutboxDispatcher implements DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(OutboxDispatcher.class);
     private static final int MAX_S4_WORKER_CONCURRENCY = 16;
@@ -253,7 +252,11 @@ public class OutboxDispatcher {
         return task -> new Thread(task, "s3-outbox-s4-" + sequence.getAndIncrement());
     }
 
-    @PreDestroy
+    @Override
+    public void destroy() {
+        shutdownS4Workers();
+    }
+
     public void shutdownS4Workers() {
         s4Executor.shutdown();
         try {

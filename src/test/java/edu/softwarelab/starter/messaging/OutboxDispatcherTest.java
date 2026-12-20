@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -26,8 +28,6 @@ import edu.softwarelab.starter.service.S4RiskAssessmentService;
 import org.junit.jupiter.api.Test;
 import org.springframework.kafka.core.KafkaTemplate;
 
-import static org.mockito.Mockito.mock;
-
 class OutboxDispatcherTest {
 
     @Test
@@ -45,7 +45,7 @@ class OutboxDispatcherTest {
         when(repository.claimBatchForTopic(
                 concurrency, S4RiskAssessmentClient.OUTBOX_TOPIC))
                 .thenReturn(batch, List.of());
-        when(repository.markDispatchStarted(any(UUID.class), org.mockito.ArgumentMatchers.anyInt()))
+        when(repository.markDispatchStarted(any(UUID.class), anyInt()))
                 .thenReturn(true);
 
         CountDownLatch started = new CountDownLatch(concurrency);

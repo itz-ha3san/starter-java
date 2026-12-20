@@ -30,7 +30,9 @@ This matches the measured 28.6 messages/s. The bottleneck was the serial S4 REST
 - A semaphore reserves a worker slot before the repository claims a row. The poller claims no more S4 rows than currently available worker permits, so there is no growing local queue of leased rows.
 - The S4 poll interval defaults to 50 ms and worker concurrency defaults to 8 per application instance. The worker concurrency can be configured from 1 to 16.
 - S4 request authentication/token rotation remains safe for concurrent calls because token acquisition and refresh are synchronized in the existing S4 client.
+- `TransferService` creates one deterministic S4 outbox UUID per transfer (`nameUUIDFromBytes`); duplicate enqueue attempts therefore converge on the same row. The parallel workers process independent transfer assessments.
 - The existing 30-second PostgreSQL lease, `SKIP LOCKED`, first-attempt timestamp, retry/backoff policy, and stable outbox UUID Idempotency-Key are retained.
+- The existing S4 client serializes service-token acquisition and refresh, so concurrent assessments share the cached service token without racing refresh-token rotation.
 - On shutdown, the S4 executor is given a graceful completion window; unfinished rows remain recoverable through the existing expired-lease path.
 
 ## Configuration
