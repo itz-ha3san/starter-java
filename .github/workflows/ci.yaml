@@ -253,7 +253,7 @@ jobs:
               && curl --connect-timeout 2 -fsS http://localhost:8085/health >/dev/null \
               && curl --connect-timeout 2 -fsS http://localhost:8085/ready >/dev/null \
               && curl --connect-timeout 2 -fsS http://localhost:8083/actuator/prometheus \
-                   | grep -Fq 'le="0.8"' \
+                   | grep -F 'le="0.8"' >/dev/null \
               && curl --connect-timeout 2 -fsS http://localhost:9090/-/healthy >/dev/null \
               && curl --connect-timeout 2 -fsS http://localhost:3001/api/health \
                    | jq -e '.database == "ok"' >/dev/null; then
