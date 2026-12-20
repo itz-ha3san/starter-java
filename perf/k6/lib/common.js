@@ -19,6 +19,7 @@ export function loadOptions() {
     thresholds: {
       'http_req_duration{phase:load}': [`p(95)<${P95_MS}`],
       'http_req_failed{phase:load}': ['rate<0.01'],
+      'http_reqs{phase:load}': ['count>=0'],
       dropped_iterations: [`count<=${Math.ceil(RATE*measured*0.01)}`],
     },
     summaryTrendStats: ['avg','p(50)','p(95)','p(99)','max'],
