@@ -7,12 +7,33 @@ mock_mode="healthy"
 mock_kafka_state="Stable"
 mock_kafka_members=4
 docker() {
-  if [[ "$mock_kafka_state" == "cli_error" ]]; then
-    printf 'mock Kafka CLI failure\n' >&2
-    return 1
+  if [[ "$1" != "compose" ]]; then
+    printf 'unexpected docker command: %s\n' "$*" >&2
+    return 2
   fi
-  printf 'GROUP COORDINATOR (ID) ASSIGNMENT-STRATEGY STATE #MEMBERS\n'
-  printf 's3-payment-service kafka:29092 (1) range %s %s\n' "$mock_kafka_state" "$mock_kafka_members"
+  shift
+  case "$1" in
+    exec)
+      shift
+      if [[ "$1" != "-T" || "$2" != "kafka" || "$3" != "/opt/kafka/bin/kafka-consumer-groups.sh" ]]; then
+        printf 'unexpected Kafka CLI arguments: %s\n' "$*" >&2
+        return 2
+      fi
+      if [[ "$mock_kafka_state" == "cli_error" ]]; then
+        printf 'mock Kafka CLI failure\n' >&2
+        return 1
+      fi
+      printf 'GROUP COORDINATOR (ID) ASSIGNMENT-STRATEGY STATE #MEMBERS\n'
+      printf 's3-payment-service kafka:29092 (1) range %s %s\n' "$mock_kafka_state" "$mock_kafka_members"
+      ;;
+    ps)
+      return 0
+      ;;
+    *)
+      printf 'unexpected docker compose subcommand: %s\n' "$*" >&2
+      return 2
+      ;;
+  esac
 }
 curl() {
   local url=""
@@ -100,3 +121,10 @@ mock_kafka_members=2
 perf_probe_stack docker compose
 assert_contains "Kafka consumer group s3-payment-service must be Stable with at least 4 members" "${perf_readiness_failures[*]}"
 echo "PASS: benchmark readiness requires all four expected Kafka consumers"
+
+mock_kafka_members=4
+if ! perf_wait_for_stack 5 1 docker compose; then
+  printf 'perf_wait_for_stack failed to forward its Compose command: %s\n' "${perf_readiness_failures[*]}" >&2
+  exit 1
+fi
+echo "PASS: readiness wait forwards Docker Compose to every probe and final ps"
