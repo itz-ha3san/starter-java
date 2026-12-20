@@ -67,7 +67,7 @@ class Handler(BaseHTTPRequestHandler):
             body = bytearray()
             while True:
                 line = self.rfile.readline(128)
-                if not line.endswith(b"\\r\\n"):
+                if not line.endswith(b"\r\n"):
                     raise ValueError("malformed chunk-size line")
                 size_text = line[:-2].split(b";", 1)[0].strip()
                 try:
@@ -78,13 +78,13 @@ class Handler(BaseHTTPRequestHandler):
                     # Consume optional trailer headers through the empty line.
                     while True:
                         trailer = self.rfile.readline(8192)
-                        if trailer in (b"\\r\\n", b"\\n", b""):
+                        if trailer in (b"\r\n", b"\n", b""):
                             break
                     break
                 if size < 0 or size > 1024 * 1024 - len(body):
                     raise ValueError("request body exceeds 1 MiB")
                 chunk = self.rfile.read(size)
-                if len(chunk) != size or self.rfile.read(2) != b"\\r\\n":
+                if len(chunk) != size or self.rfile.read(2) != b"\r\n":
                     raise ValueError("truncated chunked request body")
                 body.extend(chunk)
             return bytes(body)
