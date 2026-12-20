@@ -68,15 +68,21 @@ if [[ "$previous_app_id" != "$current_app_id" || "$previous_app_2_id" != "$curre
   fi
 fi
 
-# A completed JFR file means the prior recording has ended. Restart only that
-# application replica to begin a fresh profile; never recreate DB, Kafka or monitoring.
+# A reused application container may still have an unfinished JFR recording from
+# an earlier/aborted measurement. Restart reused replicas exactly once for a fresh
+# recording; replicas recreated by this Compose up already have fresh JVM/JFR state.
+# Never restart PostgreSQL, Kafka, the neighbour stub or monitoring for JFR.
 if [[ "$capture_jfr" == "1" ]]; then
-  for entry in "s3-app:app" "s3-app-2:app-2"; do
+  for entry in "s3-app:app:$previous_app_id:$current_app_id" \
+               "s3-app-2:app-2:$previous_app_2_id:$current_app_2_id"; do
     container=${entry%%:*}
-    service=${entry##*:}
-    if docker inspect "$container" >/dev/null 2>&1 \
-        && docker exec "$container" test -s /tmp/s3-session11.jfr >/dev/null 2>&1; then
-      echo "A completed JFR recording exists in $container; restarting only $service for a fresh recording."
+    rest=${entry#*:}
+    service=${rest%%:*}
+    rest=${rest#*:}
+    previous_id=${rest%%:*}
+    current_id=${rest##*:}
+    if [[ -n "$current_id" && "$previous_id" == "$current_id" ]]; then
+      echo "Reused $container; restarting only $service to discard any stale/unfinished JFR and start a fresh profile."
       "${compose[@]}" up -d --no-deps --force-recreate "$service"
       proxy_refresh=1
     fi
