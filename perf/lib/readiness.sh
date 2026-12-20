@@ -77,7 +77,30 @@ perf_probe_prometheus_targets() {
   return 0
 }
 
+perf_probe_kafka_group() {
+  local -a compose=("$@")
+  local output
+  local group="s3-payment-service"
+
+  if ! output="$("${compose[@]}" exec -T kafka \
+      /opt/kafka/bin/kafka-consumer-groups.sh \
+      --bootstrap-server kafka:29092 \
+      --describe --group "$group" --state 2>&1)"; then
+    output="$(printf '%s' "$output" | tr '\r\n' '  ' | cut -c1-180)"
+    perf_readiness_failures+=("Kafka consumer group $group: CLI error: ${output:-command failed}")
+    return 1
+  fi
+
+  if ! grep -Eq "^$group[[:space:]].*[[:space:]]Stable[[:space:]]+[1-9][0-9]*$" <<<"$output"; then
+    output="$(printf '%s' "$output" | tr '\r\n' '  ' | cut -c1-180)"
+    perf_readiness_failures+=("Kafka consumer group $group is not Stable with active members: ${output:-no state returned}")
+    return 1
+  fi
+  return 0
+}
+
 perf_probe_stack() {
+  local -a compose=("$@")
   local ready_regex='"status"[[:space:]]*:[[:space:]]*"ok".*"db"[[:space:]]*:[[:space:]]*"up".*"kafka"[[:space:]]*:[[:space:]]*"up"'
   local grafana_regex='"database"[[:space:]]*:[[:space:]]*"ok"'
 
@@ -88,6 +111,8 @@ perf_probe_stack() {
   perf_http_expect "Performance proxy (8086)" "http://127.0.0.1:8086/ready" "$ready_regex" || true
   # The S1/S2/S4 provider stub must answer before any load is submitted.
   perf_http_expect "Neighbour stub (9000)" "http://127.0.0.1:9000/stub/stats" '.' || true
+  # A broker ping alone does not prove that the S3 consumers have joined and received partitions.
+  perf_probe_kafka_group "${compose[@]}" || true
   perf_http_expect "Prometheus" "http://127.0.0.1:9090/-/healthy" '.' || true
   perf_probe_prometheus_targets || true
   perf_http_expect "Grafana" "http://127.0.0.1:3001/api/health" "$grafana_regex" || true
