@@ -6,13 +6,13 @@ SELECT setseed(0.42);
 BEGIN;
 TRUNCATE TABLE transfers CASCADE;
 WITH source_rows AS (
-    -- Cast before arithmetic: g * 7919 exceeds PostgreSQL INT4 at 500k rows.
-    SELECT g::bigint AS g,
-           ((g - 1) % 1000 + 1)::bigint AS account_no,
-           (g % 1000 + 1)::bigint AS dest_account_no,
+    -- Generate g as BIGINT so every expression below is evaluated as BIGINT (not INT4).
+    SELECT g,
+           ((g - 1) % 1000 + 1) AS account_no,
+           (g % 1000 + 1) AS dest_account_no,
            TIMESTAMPTZ '2026-01-01 00:00:00+00'
              + (((g * 7919) % 5184000000)::bigint * interval '1 millisecond') AS created_ts
-      FROM generate_series(1, 500000) AS g
+      FROM generate_series(1::bigint, 500000::bigint) AS series(g)
 )
 INSERT INTO transfers (
     id, source_account_number, dest_account_number, dest_iban,
