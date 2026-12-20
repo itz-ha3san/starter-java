@@ -83,9 +83,9 @@ Profile/EXPLAIN پس از تغییر: `docs/perf/profile-after.svg` و خروج�
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.perf.yml --profile perf up -d --build app app-2 db kafka kafka-init neighbours perf-proxy prometheus grafana
-docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db psql -v ON_ERROR_STOP=1 -U "$DB_USER" "$DB_NAME" < perf/seed.sql
+docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"' < perf/seed.sql
 mkdir -p perf/data perf/results
-docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db psql -U "$DB_USER" "$DB_NAME" -At -c "SELECT DISTINCT source_account_number FROM transfers ORDER BY 1" > perf/data/ids.txt
+docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db sh -lc 'psql -U "$POSTGRES_USER" "$POSTGRES_DB" -At -c "SELECT DISTINCT source_account_number FROM transfers ORDER BY 1"' > perf/data/ids.txt
 ```
 
 قبل از k6 آمار را صفر کنید: `SELECT pg_stat_statements_reset();`. پس از اتمام، دستورات `perf/sql-cheatsheet.sql` را اجرا کنید. همه‌ی این دستورات فقط برای دیتابیس محلیِ قابل حذف هستند.
