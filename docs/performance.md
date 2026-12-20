@@ -14,7 +14,7 @@
 | منابع | هرکدام از `app`، `app-2` و `db`: دو CPU و ۱GiB RAM در Overlay محلی |
 | ماشین | هنگام اجرا ثبت شود: مدل CPU، RAM، سیستم‌عامل، نسخه Docker/k6؛ لپ‌تاپ به برق متصل باشد |
 | همسایه‌ها | S1: ۲۰ms؛ S4: ۵۰ms؛ S2 REST: ۳۰ms در مسیرهای مربوطه |
-| دستور اجرا | `bash perf/run.sh k6/post.js 3 -e NAME=baseline -e BASE_URL=http://perf-proxy/api/v1 -e PATH_TEMPLATE=/transfers -e BODY=data/body.json -e IDS=data/ids.txt -e RATE=20 -e P95_MS=800 -e TOKEN=s11-local-customer-token -e WARMUP=30s -e DURATION=3m` |
+| دستور اجرا | `bash perf/run.sh k6/post.js 3 -e NAME=baseline -e BASE_URL=http://perf-proxy/api/v1 -e PATH_TEMPLATE=/transfers -e BODY=../data/body.json -e IDS=../data/ids.txt -e RATE=20 -e P95_MS=800 -e TOKEN=s11-local-customer-token -e WARMUP=30s -e DURATION=3m` |
 
 ### تفسیر دقیق مسیر سنجش در S3
 

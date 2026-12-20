@@ -267,8 +267,8 @@ jobs:
             run --quiet \
             -e BASE_URL=http://perf-proxy/api/v1 \
             -e PATH_TEMPLATE=/transfers \
-            -e BODY=data/body.json \
-            -e IDS=data/ids-ci.txt \
+            -e BODY=../data/body.json \
+            -e IDS=../data/ids-ci.txt \
             -e RATE=5 \
             -e DURATION=30s \
             -e P95_MS=2400 \
