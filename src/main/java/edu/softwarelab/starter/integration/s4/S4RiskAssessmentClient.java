@@ -1,6 +1,7 @@
 package edu.softwarelab.starter.integration.s4;
 
 import java.time.Instant;
+import java.net.URI;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -52,7 +53,15 @@ public class S4RiskAssessmentClient {
 
     public S4RiskAssessmentClient(RestClient.Builder builder, String baseUrl,
                                   String username, String password) {
-        this(builder, baseUrl, username, password, 500, 2_000, 3);
+        this(builder, baseUrl, username, password, 500, 2_000, 3, false);
+    }
+
+    /** Compatibility constructor for tests and explicitly configured local callers. */
+    public S4RiskAssessmentClient(RestClient.Builder builder, String baseUrl,
+                                  String username, String password,
+                                  int connectTimeoutMs, int readTimeoutMs, int maxAttempts) {
+        this(builder, baseUrl, username, password,
+                connectTimeoutMs, readTimeoutMs, maxAttempts, false);
     }
 
     @Autowired
@@ -63,17 +72,46 @@ public class S4RiskAssessmentClient {
             @Value("${s4.rsk.password:}") String password,
             @Value("${s4.rsk.connect-timeout-ms:500}") int connectTimeoutMs,
             @Value("${s4.rsk.read-timeout-ms:2000}") int readTimeoutMs,
-            @Value("${s4.rsk.max-attempts:3}") int maxAttempts) {
+            @Value("${s4.rsk.max-attempts:3}") int maxAttempts,
+            @Value("${s4.rsk.allow-insecure-http:false}") boolean allowInsecureHttp) {
         if (connectTimeoutMs < 1 || readTimeoutMs < 1 || maxAttempts < 1 || maxAttempts > 3) {
             throw new IllegalArgumentException("S4 HTTP timeout/retry settings are outside safe bounds");
         }
+        URI endpoint = validateBaseUri(baseUrl, allowInsecureHttp);
+        log.info("s4_risk_endpoint scheme={} host={} port={}",
+                endpoint.getScheme(), endpoint.getHost(),
+                endpoint.getPort() < 0 ? ("https".equalsIgnoreCase(endpoint.getScheme()) ? 443 : 80) : endpoint.getPort());
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
         requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
-        this.restClient = builder.requestFactory(requestFactory).baseUrl(baseUrl).build();
+        this.restClient = builder.requestFactory(requestFactory).baseUrl(endpoint.toString()).build();
         this.username = username;
         this.password = password;
         this.maxAttempts = maxAttempts;
+    }
+
+    private static URI validateBaseUri(String baseUrl, boolean allowInsecureHttp) {
+        final URI uri;
+        try {
+            uri = URI.create(baseUrl);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("S4 base URL is invalid", ex);
+        }
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        if (!uri.isAbsolute() || host == null || uri.getUserInfo() != null
+                || uri.getQuery() != null || uri.getFragment() != null
+                || !("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme))) {
+            throw new IllegalArgumentException(
+                    "S4 base URL must be an absolute HTTP(S) origin without credentials or query");
+        }
+        boolean loopback = "localhost".equalsIgnoreCase(host)
+                || "127.0.0.1".equals(host) || "::1".equals(host);
+        if (!"https".equalsIgnoreCase(scheme) && !loopback && !allowInsecureHttp) {
+            throw new IllegalArgumentException(
+                    "S4 must use HTTPS outside loopback; S4_RSK_ALLOW_INSECURE_HTTP is development-only");
+        }
+        return uri;
     }
 
     /** Create an assessment; the same idempotency key must be reused on retries. */

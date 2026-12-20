@@ -1,6 +1,7 @@
 package edu.softwarelab.starter.integration.s4;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -33,7 +34,14 @@ class S4CallbackFilterConfigurationTest {
             context.register(S4CallbackFilterConfiguration.class);
             context.refresh();
 
-            assertNotNull(context.getBean(RestClient.Builder.class));
+            RestClient.Builder first = context.getBean(RestClient.Builder.class);
+            assertNotNull(first);
+            first.baseUrl("http://s1.example.internal");
+
+            RestClient.Builder second = context.getBean(RestClient.Builder.class);
+            assertNotNull(second);
+            assertNotSame(first, second,
+                    "Provider clients must not share a mutable RestClient.Builder or leak base URLs.");
             assertNotNull(context.getBean(S4CallbackAuthenticationFilter.class));
         }
     }

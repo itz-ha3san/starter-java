@@ -96,10 +96,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install dependencies
-        run: |
-          rm -f package-lock.json
-          npm install --registry=https://registry.npmjs.org --no-audit --no-fund --legacy-peer-deps
+      - name: Install locked dependencies
+        run: npm ci --registry=https://registry.npmjs.org --strict-ssl=true --no-audit --no-fund --legacy-peer-deps
       - name: Lint with ESLint
         run: npm run lint
       - name: Run unit tests (Vitest)
@@ -120,6 +118,12 @@ jobs:
         uses: actions/checkout@v4
       - name: Validate Docker Compose configuration
         run: docker compose --env-file env.example config --quiet
+      - name: Validate Session 11 shell and stub scripts
+        run: |
+          bash -n perf/run.sh perf/run-measurement.sh perf/collect-diagnostics.sh
+          python3 -m py_compile stub/perf_stub.py
+          python3 -m json.tool stub/s3-neighbours.json >/dev/null
+          python3 -m json.tool perf/data/body.json >/dev/null
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
@@ -196,6 +200,110 @@ jobs:
           done
           docker compose --env-file env.example logs --no-color
           exit 1
+      - name: Wait for frontend HTTP response
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl --connect-timeout 2 -fsS http://localhost:3000/ | grep -q '<title>'; then
+              echo "Frontend is serving the built application."
+              exit 0
+            fi
+            echo "Waiting for frontend... attempt $attempt/60"
+            sleep 2
+          done
+          docker compose --env-file env.example logs frontend
+          exit 1
+      - name: Verify Gzip, immutable bundle caching and crawler policy
+        run: |
+          set -euo pipefail
+          index="$(curl --connect-timeout 2 --max-time 10 -fsS http://127.0.0.1:3000/)"
+          js_path="$(printf '%s' "$index" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const m=s.match(/src="([^"]+\.js)"/);if(!m)process.exit(2);process.stdout.write(m[1]);});')"
+          case "$js_path" in /assets/*.js) ;; *) echo "Unexpected fingerprinted JS path: $js_path" >&2; exit 1 ;; esac
+          echo "Checking compressed bundle: $js_path"
+          headers="$(mktemp)"
+          curl --retry 5 --retry-connrefused --retry-all-errors --retry-delay 1 --connect-timeout 2 --max-time 15 -fsS -H 'Accept-Encoding: gzip' -D "$headers" -o /dev/null "http://127.0.0.1:3000$js_path"
+          cat "$headers"
+          grep -Eiq '^Content-Encoding: gzip' "$headers"
+          grep -Eiq '^Cache-Control:.*max-age=31536000.*immutable' "$headers"
+          robots="$(curl --retry 3 --retry-connrefused --retry-all-errors --retry-delay 1 --connect-timeout 2 --max-time 10 -fsS http://127.0.0.1:3000/robots.txt)"
+          printf '%s\n' "$robots" | grep -Fxq 'Disallow: /'
+          echo "Frontend Gzip, immutable cache headers and robots policy are valid."
+      - name: Set up Node.js 22 for Lighthouse
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Set up Chrome for Lighthouse
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v2.2.0
+        with:
+          chrome-version: stable
+      - name: Run Lighthouse Mobile audit and export network waterfall data
+        env:
+          CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
+        run: |
+          mkdir -p artifacts/lighthouse
+          "$CHROME_PATH" --version
+          npx --yes lighthouse@13.9.1 http://localhost:3000 \
+            --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" \
+            --form-factor=mobile \
+            --throttling-method=simulate \
+            --only-categories=performance,accessibility,best-practices,seo \
+            --output=json --output=html \
+            --output-path=artifacts/lighthouse/mobile \
+            --quiet
+          report="$(find artifacts/lighthouse -maxdepth 1 -type f -name '*.json' -print -quit)"
+          test -n "$report" && test -s "$report"
+          node - "$report" <<'NODE'
+          const fs = require('node:fs');
+          const reportPath = process.argv[2];
+          const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+          const score = (id) => report.categories?.[id]?.score ?? null;
+          const metric = (id) => {
+            const audit = report.audits?.[id];
+            return audit ? { numericValue: audit.numericValue ?? null, displayValue: audit.displayValue ?? null } : null;
+          };
+          const requests = report.audits?.['network-requests']?.details?.items ?? [];
+          const waterfall = requests.map((item) => ({
+            url: item.url ?? null,
+            method: item.requestMethod ?? null,
+            resourceType: item.resourceType ?? null,
+            statusCode: item.statusCode ?? null,
+            protocol: item.protocol ?? null,
+            startTime: item.networkRequestTime ?? item.startTime ?? null,
+            durationMs: item.networkEndTime != null && item.networkRequestTime != null
+              ? Math.round((item.networkEndTime - item.networkRequestTime) * 1000)
+              : (item.duration ?? null),
+            transferSize: item.transferSize ?? null,
+            resourceSize: item.resourceSize ?? null,
+          }));
+          fs.writeFileSync('artifacts/lighthouse/summary.json', JSON.stringify({
+            requestedUrl: report.requestedUrl,
+            finalDisplayedUrl: report.finalDisplayedUrl,
+            fetchTime: report.fetchTime,
+            categories: {
+              performance: score('performance'),
+              accessibility: score('accessibility'),
+              bestPractices: score('best-practices'),
+              seo: score('seo'),
+            },
+            metrics: {
+              firstContentfulPaint: metric('first-contentful-paint'),
+              largestContentfulPaint: metric('largest-contentful-paint'),
+              totalBlockingTime: metric('total-blocking-time'),
+              cumulativeLayoutShift: metric('cumulative-layout-shift'),
+              speedIndex: metric('speed-index'),
+            },
+            requestCount: waterfall.length,
+          }, null, 2));
+          fs.writeFileSync('artifacts/lighthouse/network-waterfall.json', JSON.stringify(waterfall, null, 2));
+          console.log('Lighthouse Mobile summary and network waterfall exported.');
+          NODE
+      - name: Upload Lighthouse Mobile and network waterfall evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3-frontend-lighthouse-mobile
+          path: artifacts/lighthouse/
+          if-no-files-found: ignore
       - name: Show Compose logs on failure
         if: failure()
         run: docker compose --env-file env.example logs --no-color
@@ -208,7 +316,8 @@ jobs:
   perf-smoke:
     name: Performance smoke (S3 POST /transfers)
     runs-on: ubuntu-latest
-    needs: [backend]
+    # Serialize registry-heavy Docker builds to reduce transient public ECR rate limits.
+    needs: [backend, docker]
     env:
       DB_USER: ci_user
       DB_PASSWORD: ci_password
@@ -224,6 +333,7 @@ jobs:
       S1_BASE_URL: http://neighbours:9000
       S1_ALLOW_INSECURE_HTTP: "true"
       S4_RSK_BASE_URL: http://neighbours:9000
+      S4_RSK_ALLOW_INSECURE_HTTP: "true"
       S4_RSK_USERNAME: s11-ci-stub
       S4_RSK_PASSWORD: s11-ci-stub-only
       S2_TRANSPORT: KAFKA
@@ -243,25 +353,86 @@ jobs:
           load: true
       - name: Start isolated S3 performance smoke stack
         run: |
-          docker compose -f docker-compose.yml -f docker-compose.perf.yml --profile perf up -d --build \
-            db kafka kafka-init app app-2 neighbours perf-proxy prometheus
-      - name: Wait for S3 readiness and Prometheus metrics
+          for attempt in 1 2 3 4; do
+            log_file="$(mktemp)"
+            if docker compose -f docker-compose.yml -f docker-compose.perf.yml --profile perf up -d --build \
+              db kafka kafka-init app app-2 neighbours perf-proxy prometheus grafana >"$log_file" 2>&1; then
+              cat "$log_file"
+              rm -f "$log_file"
+              exit 0
+            else
+              status=$?
+              cat "$log_file"
+              if grep -Fq '429 Too Many Requests' "$log_file" && ((attempt<4)); then
+                delay=$((attempt*15))
+                echo "Public image registry rate-limited the build (HTTP 429); retrying in ${delay}s (attempt $attempt/4)."
+                rm -f "$log_file"
+                sleep "$delay"
+              else
+                echo "Compose stack startup failed for a non-retryable error or after four attempts." >&2
+                rm -f "$log_file"
+                exit "$status"
+              fi
+            fi
+          done
+      - name: Wait for both S3 replicas, Prometheus and Grafana
         run: |
           for attempt in $(seq 1 90); do
             if curl --connect-timeout 2 -fsS http://localhost:8083/health >/dev/null \
               && curl --connect-timeout 2 -fsS http://localhost:8083/ready >/dev/null \
-              && curl --connect-timeout 2 -fsS http://localhost:8083/actuator/prometheus >/dev/null; then
-              echo "S3 is ready and Prometheus metrics are exposed."
-              exit 0
+              && curl --connect-timeout 2 -fsS http://localhost:8085/health >/dev/null \
+              && curl --connect-timeout 2 -fsS http://localhost:8085/ready >/dev/null \
+              && curl --connect-timeout 2 -fsS http://localhost:8083/actuator/prometheus \
+                   | grep -F 'le="0.8"' >/dev/null \
+              && curl --connect-timeout 2 -fsS http://localhost:9090/-/healthy >/dev/null \
+              && curl --connect-timeout 2 -fsS http://localhost:3001/api/health \
+                   | jq -e '.database == "ok"' >/dev/null; then
+              targets="$(curl --connect-timeout 2 -fsS 'http://localhost:9090/api/v1/targets?state=active')" \
+                || { echo "Prometheus target API is not ready."; sleep 2; continue; }
+              if printf '%s' "$targets" \
+                   | jq -e '[.data.activeTargets[] | select(.labels.job == "s3" and .health == "up")] | length == 2' >/dev/null; then
+                echo "Both S3 replicas are ready and scraped by Prometheus; Grafana is healthy."
+                exit 0
+              fi
             fi
-            echo "Waiting for S3 performance stack... attempt $attempt/90"
+            echo "Waiting for both S3 replicas and the observability stack... attempt $attempt/90"
             sleep 2
           done
+          docker compose -f docker-compose.yml -f docker-compose.perf.yml --profile perf logs --no-color
           exit 1
+      - name: Verify S4 neighbour endpoint and container wiring before load
+        run: |
+          docker inspect s3-app --format '{{range .Config.Env}}{{println .}}{{end}}' \\
+            | grep -Fxq 'S4_RSK_BASE_URL=http://neighbours:9000'
+          docker inspect s3-app-2 --format '{{range .Config.Env}}{{println .}}{{end}}' \\
+            | grep -Fxq 'S4_RSK_BASE_URL=http://neighbours:9000'
+          token_response="$(curl --connect-timeout 2 -fsS \\
+            -H 'Content-Type: application/json' \\
+            -H 'Accept: application/json' \\
+            -d '{"username":"s11-ci-stub","password":"s11-ci-stub-only"}' \\
+            http://localhost:9000/api/v1/auth/token/)"
+          printf '%s' "$token_response" | jq -e '.access == "s11-stub-s4-access" and .refresh == "s11-stub-s4-refresh"' >/dev/null
+          risk_response="$(curl --connect-timeout 2 -fsS \\
+            -H 'Content-Type: application/json' \\
+            -H 'Accept: application/json' \\
+            -d '{"transaction_id":"11111111-2222-4333-8444-555555555555"}' \\
+            http://localhost:9000/api/v1/risk-assessments)"
+          printf '%s' "$risk_response" | jq -e '.decision == "REVIEW" and .transaction_id == "11111111-2222-4333-8444-555555555555"' >/dev/null
+          echo "S4 token/risk stub routes and both application endpoint settings are valid."
       - name: Seed small CI dataset and prepare IDs
         run: |
           docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db \
             psql -v ON_ERROR_STOP=1 -U "$DB_USER" "$DB_NAME" < perf/seed-ci.sql
+          actual_rows="$(docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db \
+            psql -v ON_ERROR_STOP=1 -U "$DB_USER" "$DB_NAME" -At -c 'SELECT COUNT(*) FROM transfers')"
+          actual_accounts="$(docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db \
+            psql -v ON_ERROR_STOP=1 -U "$DB_USER" "$DB_NAME" -At -c 'SELECT COUNT(*) FROM (SELECT source_account_number FROM transfers UNION SELECT dest_account_number FROM transfers) AS accounts')"
+          self_transfers="$(docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db \
+            psql -v ON_ERROR_STOP=1 -U "$DB_USER" "$DB_NAME" -At -c 'SELECT COUNT(*) FROM transfers WHERE source_account_number = dest_account_number')"
+          test "$actual_rows" = "10000"
+          test "$actual_accounts" = "1000"
+          test "$self_transfers" = "0"
+          echo "Validated CI seed: $actual_rows transfers, $actual_accounts accounts, no self-transfers."
           mkdir -p perf/data perf/results
           # k6 runs as a non-root user and writes through a bind mount.
           chmod 0777 perf/results
@@ -283,13 +454,48 @@ jobs:
             k6/smoke.js
           # Missing k6 summary output must fail CI instead of silently passing.
           test -n "$(find perf/results -maxdepth 1 -type f -name 'perf-smoke-*.json' -size +0c -print -quit)"
+          # Capture route counters before outbox drain so failed S4 calls remain diagnosable.
+          curl --connect-timeout 2 -fsS http://localhost:9000/stub/stats > perf/results/neighbour-stats-before-drain.json
+          test -s perf/results/neighbour-stats-before-drain.json
+      - name: Wait for asynchronous outbox dispatch to drain
+        run: |
+          drained=0
+          for attempt in $(seq 1 90); do
+            pending="$(docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db \
+              sh -lc 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB" -At' < perf/outbox-pending.sql)"
+            if [[ "$pending" == "0" ]]; then
+              echo "Outbox drained; asynchronous S4 work completed."
+              drained=1
+              break
+            fi
+            echo "Waiting for asynchronous outbox: $pending pending/processing messages ($attempt/90)."
+            sleep 2
+          done
+          if [[ "$drained" != "1" ]]; then
+            docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db \
+              sh -lc 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"' < perf/outbox-breakdown.sql
+            exit 1
+          fi
+          curl --connect-timeout 2 -fsS http://localhost:9000/stub/stats > perf/results/neighbour-stats.json
+          test -s perf/results/neighbour-stats.json
+          jq -e '
+            (."GET /api/v1/auth/me" // 0) >= 1 and
+            (."POST /api/v1/accounts/transfer-check" // 0) >= 1 and
+            (."POST /api/v1/auth/token/" // 0) >= 2 and
+            (."POST /api/v1/risk-assessments" // 0) >= 2 and
+            ([keys[] | select(startswith("UNMATCHED "))] | length) == 0
+          ' perf/results/neighbour-stats.json >/dev/null
+          echo "S1 and S4 routes were exercised successfully; no unmatched neighbour calls."
       - name: Upload performance smoke result
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: s3-performance-smoke
-          path: perf/results/perf-smoke-*.json
-          if-no-files-found: error
+          path: |
+            perf/results/perf-smoke-*.json
+            perf/results/neighbour-stats-before-drain.json
+            perf/results/neighbour-stats.json
+          if-no-files-found: warn
       - name: Show performance stack logs on failure
         if: failure()
         run: docker compose -f docker-compose.yml -f docker-compose.perf.yml --profile perf logs --no-color

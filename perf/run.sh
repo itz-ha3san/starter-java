@@ -16,6 +16,41 @@ seed_file=${SEED_FILE:-perf/seed.sql}
 ids_file=${IDS_FILE:-perf/data/ids.txt}
 reseed=${RESEED_EACH_RUN:-1}
 lines=(); failed=0
+expected_rows=${EXPECTED_ROWS:-500000}
+expected_accounts=${EXPECTED_ACCOUNT_NUMBERS:-1000}
+validate_seed() {
+  local actual_rows actual_accounts self_transfers
+  actual_rows=$("${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB" -At -c "SELECT COUNT(*) FROM transfers"') || return 1
+  actual_accounts=$("${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB" -At -c "SELECT COUNT(*) FROM (SELECT source_account_number AS account_number FROM transfers UNION SELECT dest_account_number FROM transfers) AS accounts"') || return 1
+  self_transfers=$("${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB" -At -c "SELECT COUNT(*) FROM transfers WHERE source_account_number = dest_account_number"') || return 1
+  if [[ "$actual_rows" != "$expected_rows" || "$actual_accounts" != "$expected_accounts" || "$self_transfers" != "0" ]]; then
+    echo "Seed validation failed: rows=$actual_rows (expected $expected_rows), distinct_accounts=$actual_accounts (expected $expected_accounts), self_transfers=$self_transfers (expected 0)." >&2
+    return 1
+  fi
+  echo "Seed validated: $actual_rows transfers across $actual_accounts distinct accounts; no self-transfers."
+}
+wait_for_outbox_drain() {
+  local timeout=${OUTBOX_DRAIN_TIMEOUT_SECONDS:-180}
+  local elapsed=0 pending
+  while ((elapsed<timeout)); do
+    pending=$("${compose[@]}" exec -T db sh -lc \
+      'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB" -At' \
+      < perf/outbox-pending.sql) || {
+        echo "Could not read the transactional outbox state." >&2
+        return 1
+      }
+    if [[ "$pending" == "0" ]]; then
+      echo "Outbox drained: no PENDING/PROCESSING messages remain."
+      return 0
+    fi
+    echo "Waiting for asynchronous outbox dispatch: $pending pending/processing messages (${elapsed}s/${timeout}s)."
+    sleep 2
+    elapsed=$((elapsed+2))
+  done
+  echo "Timed out waiting for outbox drain; remaining messages:" >&2
+  "${compose[@]}" exec -T db sh -lc 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"' < perf/outbox-breakdown.sql >&2 || true
+  return 1
+}
 for ((i=1;i<=runs;i++)); do
   if [[ "$reseed" == "1" ]]; then
     echo "=== restoring deterministic dataset before run $i/$runs: $seed_file"
@@ -26,6 +61,7 @@ for ((i=1;i<=runs;i++)); do
     echo "IDS file $ids_file is missing; run the seed or set RESEED_EACH_RUN=1." >&2
     exit 2
   fi
+  validate_seed || exit 1
   echo "=== run $i of $runs: $script"
   status=0
   out=$("${compose[@]}" run --rm k6 run --quiet "$@" "$script" 2>&1) || status=$?
@@ -37,6 +73,13 @@ for ((i=1;i<=runs;i++)); do
   else
     lines+=("$line")
     ((status!=0)) && failed=1
+  fi
+  # The HTTP 201 response precedes asynchronous S4/Kafka outbox delivery.
+  # Do not TRUNCATE/reseed the database for the next run until the prior
+  # run's durable outbound work has finished.
+  if ! wait_for_outbox_drain; then
+    echo "Stopping before the next database reset because asynchronous outbox work is still pending." >&2
+    exit 1
   fi
   if ((i<runs)); then sleep "${INTER_RUN_PAUSE_SECONDS:-10}"; fi
 done

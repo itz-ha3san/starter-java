@@ -11,6 +11,7 @@ services:
       S1_BASE_URL: http://neighbours:9000
       S1_ALLOW_INSECURE_HTTP: "true"
       S4_RSK_BASE_URL: http://neighbours:9000
+      S4_RSK_ALLOW_INSECURE_HTTP: "true"
       S4_RSK_USERNAME: s11-local-stub
       S4_RSK_PASSWORD: s11-local-stub-only
       S2_REST_BASE_URL: http://neighbours:9000
@@ -23,6 +24,7 @@ services:
       S1_BASE_URL: http://neighbours:9000
       S1_ALLOW_INSECURE_HTTP: "true"
       S4_RSK_BASE_URL: http://neighbours:9000
+      S4_RSK_ALLOW_INSECURE_HTTP: "true"
       S4_RSK_USERNAME: s11-local-stub
       S4_RSK_PASSWORD: s11-local-stub-only
       S2_REST_BASE_URL: http://neighbours:9000

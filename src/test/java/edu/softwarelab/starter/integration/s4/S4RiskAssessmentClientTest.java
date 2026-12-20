@@ -45,6 +45,27 @@ class S4RiskAssessmentClientTest {
     }
 
     @Test
+    void rejectsNonLoopbackHttpEndpointByDefault() {
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new S4RiskAssessmentClient(
+                        RestClient.builder(), "http://risk:8084", "s3-payment", "test-password"));
+        assertTrue(error.getMessage().contains("S4 must use HTTPS outside loopback"));
+    }
+
+    @Test
+    void permitsNonLoopbackHttpOnlyWhenExplicitDevelopmentOverrideIsEnabled() {
+        assertDoesNotThrow(() -> new S4RiskAssessmentClient(
+                RestClient.builder(), "http://risk:8084", "s3-payment", "test-password",
+                500, 2_000, 3, true));
+    }
+
+    @Test
+    void permitsLoopbackHttpForLocalWireMockTests() {
+        assertDoesNotThrow(() -> new S4RiskAssessmentClient(
+                RestClient.builder(), s4.baseUrl(), "s3-payment", "test-password"));
+    }
+
+    @Test
     void obtainsServiceTokenAndPostsExactInternalRiskAssessmentContract() {
         stubToken("access-1", "refresh-1");
         s4.stubFor(post(urlEqualTo("/api/v1/risk-assessments"))

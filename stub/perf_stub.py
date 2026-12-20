@@ -73,6 +73,12 @@ class Handler(BaseHTTPRequestHandler):
                 COUNTS[f'{route["method"]} {route["path"]}'] += 1
             time.sleep(route.get("delay_ms", 0) / 1000.0)
             return self.send_json(route.get("status", 200), fill(route["body"], match.groups(), request_body))
+        # Keep a bounded, credential-free record of unmatched calls so CI can
+        # diagnose provider path/configuration mismatches after the request phase.
+        unmatched = f"UNMATCHED {self.command} {parsed.path}"
+        with LOCK:
+            COUNTS[unmatched] += 1
+        print(f"stub_unmatched method={self.command} path={parsed.path}", flush=True)
         return self.send_json(404, {"type":"about:blank","title":"no stub route","status":404,"code":"NOT_FOUND"})
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_any
 

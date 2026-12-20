@@ -110,6 +110,7 @@ services:
       S1_CONNECT_TIMEOUT_MS: ${S1_CONNECT_TIMEOUT_MS:-500}
       S1_READ_TIMEOUT_MS: ${S1_READ_TIMEOUT_MS:-2000}
       S4_RSK_BASE_URL: ${S4_RSK_BASE_URL:-http://host.docker.internal:8084}
+      S4_RSK_ALLOW_INSECURE_HTTP: ${S4_RSK_ALLOW_INSECURE_HTTP:-false}
       S4_RSK_USERNAME: ${S4_RSK_USERNAME:-}
       S4_RSK_PASSWORD: ${S4_RSK_PASSWORD:-}
       S4_CALLBACK_JWKS_URI: ${S4_CALLBACK_JWKS_URI:-http://host.docker.internal:8084/.well-known/jwks-s3-callback.json}

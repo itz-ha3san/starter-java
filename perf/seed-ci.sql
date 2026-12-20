@@ -1,12 +1,14 @@
 -- Session 11 CI 10k seed. Disposable local Compose database ONLY.
--- Exactly 10,000 historical internal transfers across 1,000 accounts.
+-- Exactly 10,000 historical internal transfers across exactly 1,000 account numbers.
 -- Uses S3's real transfers schema (V1 + owner_id from V6), not the generic exercise schema.
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+SELECT setseed(0.42);
 BEGIN;
 TRUNCATE TABLE transfers CASCADE;
 WITH source_rows AS (
     SELECT g,
            ((g - 1) % 1000 + 1)::bigint AS account_no,
+           (g % 1000 + 1)::bigint AS dest_account_no,
            TIMESTAMPTZ '2026-01-01 00:00:00+00'
              + (((g * 7919) % 5184000000)::bigint * interval '1 millisecond') AS created_ts
       FROM generate_series(1, 10000) AS g
@@ -21,10 +23,10 @@ INSERT INTO transfers (
 )
 SELECT ('30000000-0000-7000-8000-' || lpad(g::text, 12, '0'))::uuid,
        lpad((1000000000 + account_no)::text, 10, '0'),
-       lpad((2000000000 + account_no)::text, 10, '0'),
+       lpad((1000000000 + dest_account_no)::text, 10, '0'),
        NULL,
        ('00000000-0000-7000-8000-' || lpad(account_no::text, 12, '0'))::uuid,
-       ('00000000-0000-7000-8000-' || lpad((account_no + 1000)::text, 12, '0'))::uuid,
+       ('00000000-0000-7000-8000-' || lpad(dest_account_no::text, 12, '0'))::uuid,
        ((g * 7919) % 900000000 + 100000)::bigint,
        'IRR', 'SETTLED', TRUE,
        'Session 11 deterministic historical performance fixture',

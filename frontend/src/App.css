@@ -83,7 +83,7 @@
 
 .section-description {
   margin-top: 7px;
-  color: #718096;
+  color: #5f6b7a;
   font-size: 13px;
 }
 
@@ -171,7 +171,7 @@
 }
 
 .field small {
-  color: #8792a3;
+  color: #64748b;
   font-size: 11px;
   font-weight: 450;
 }
@@ -318,7 +318,7 @@
 
 .result-grid span {
   margin-bottom: 7px;
-  color: #758196;
+  color: #5f6b7a;
   font-size: 11px;
 }
 
@@ -368,7 +368,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 15px 4px 4px;
-  color: #8792a3;
+  color: #64748b;
   font-size: 11px;
 }
 
@@ -472,7 +472,7 @@
 }
 
 .result-count {
-  color: #718096;
+  color: #5f6b7a;
   font-size: 12px;
 }
 
