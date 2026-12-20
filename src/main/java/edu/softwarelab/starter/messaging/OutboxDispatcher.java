@@ -1,10 +1,11 @@
 package edu.softwarelab.starter.messaging;
 
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -51,7 +52,7 @@ public class OutboxDispatcher {
     private final int kafkaSendTimeoutMs;
     private final int s4WorkerConcurrency;
     private final Semaphore s4WorkerPermits;
-    private final ExecutorService s4Executor;
+    private final ThreadPoolExecutor s4Executor;
 
     public OutboxDispatcher(
             OutboxRepository outboxRepository,
@@ -79,8 +80,15 @@ public class OutboxDispatcher {
         this.kafkaSendTimeoutMs = kafkaSendTimeoutMs;
         this.s4WorkerConcurrency = s4WorkerConcurrency;
         this.s4WorkerPermits = new Semaphore(s4WorkerConcurrency);
-        this.s4Executor = Executors.newFixedThreadPool(
-                s4WorkerConcurrency, s4ThreadFactory());
+        this.s4Executor = new ThreadPoolExecutor(
+                s4WorkerConcurrency,
+                s4WorkerConcurrency,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(s4WorkerConcurrency),
+                s4ThreadFactory(),
+                new ThreadPoolExecutor.AbortPolicy());
+        this.s4Executor.prestartAllCoreThreads();
     }
 
     /**
@@ -135,6 +143,8 @@ public class OutboxDispatcher {
                 s4Executor.execute(() -> dispatchS4Message(item));
             } catch (RejectedExecutionException ex) {
                 markS4DispatchFailed(item, ex);
+                log.error("outbox_dispatch target=S4-REST result=executor_rejected message_id={}",
+                        item.id(), ex);
                 s4WorkerPermits.release();
             }
         }
@@ -238,7 +248,7 @@ public class OutboxDispatcher {
         }
     }
 
-    private static java.util.concurrent.ThreadFactory s4ThreadFactory() {
+    private static ThreadFactory s4ThreadFactory() {
         AtomicInteger sequence = new AtomicInteger(1);
         return task -> new Thread(task, "s3-outbox-s4-" + sequence.getAndIncrement());
     }
