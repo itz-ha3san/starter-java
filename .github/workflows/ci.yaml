@@ -402,17 +402,17 @@ jobs:
           exit 1
       - name: Verify S4 neighbour endpoint and container wiring before load
         run: |
-          docker inspect s3-app --format '{{range .Config.Env}}{{println .}}{{end}}' \\
+          docker inspect s3-app --format '{{range .Config.Env}}{{println .}}{{end}}' \
             | grep -Fxq 'S4_RSK_BASE_URL=http://neighbours:9000'
-          docker inspect s3-app-2 --format '{{range .Config.Env}}{{println .}}{{end}}' \\
+          docker inspect s3-app-2 --format '{{range .Config.Env}}{{println .}}{{end}}' \
             | grep -Fxq 'S4_RSK_BASE_URL=http://neighbours:9000'
-          token_response="$(curl --connect-timeout 2 -fsS \\
+          token_response="$(curl --connect-timeout 2 -fsS \
             -H 'Content-Type: application/json' \\
             -H 'Accept: application/json' \\
             -d '{"username":"s11-ci-stub","password":"s11-ci-stub-only"}' \\
             http://localhost:9000/api/v1/auth/token/)"
           printf '%s' "$token_response" | jq -e '.access == "s11-stub-s4-access" and .refresh == "s11-stub-s4-refresh"' >/dev/null
-          risk_response="$(curl --connect-timeout 2 -fsS \\
+          risk_response="$(curl --connect-timeout 2 -fsS \
             -H 'Content-Type: application/json' \\
             -H 'Accept: application/json' \\
             -d '{"transaction_id":"11111111-2222-4333-8444-555555555555"}' \\
