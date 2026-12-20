@@ -48,8 +48,19 @@ fi
 # containers. In particular, do not bounce PostgreSQL/Kafka between baseline and
 # after measurements: Kafka metadata and the disposable DB should remain stable.
 echo "Starting or reusing the local performance stack (no unconditional recreation)..."
+# Remember app container IDs. Nginx resolves upstream service names when it starts,
+# so refresh only the proxy if Compose replaces either application container.
+previous_app_id="$(docker inspect --format '{{.Id}}' s3-app 2>/dev/null || true)"
+previous_app_2_id="$(docker inspect --format '{{.Id}}' s3-app-2 2>/dev/null || true)"
 "${compose[@]}" up -d --build \
   db kafka kafka-init app app-2 neighbours perf-proxy prometheus grafana
+
+proxy_refresh=0
+current_app_id="$(docker inspect --format '{{.Id}}' s3-app 2>/dev/null || true)"
+current_app_2_id="$(docker inspect --format '{{.Id}}' s3-app-2 2>/dev/null || true)"
+if [[ "$previous_app_id" != "$current_app_id" || "$previous_app_2_id" != "$current_app_2_id" ]]; then
+  proxy_refresh=1
+fi
 
 # A completed JFR file means the prior recording has ended. Restart only that
 # application replica to begin a fresh profile; never recreate DB, Kafka or monitoring.
@@ -61,8 +72,14 @@ if [[ "$capture_jfr" == "1" ]]; then
         && docker exec "$container" test -s /tmp/s3-session11.jfr >/dev/null 2>&1; then
       echo "A completed JFR recording exists in $container; restarting only $service for a fresh recording."
       "${compose[@]}" up -d --no-deps --force-recreate "$service"
+      proxy_refresh=1
     fi
   done
+fi
+
+if [[ "$proxy_refresh" == "1" ]]; then
+  echo "An S3 replica was replaced; refreshing only the Nginx performance proxy to resolve current Compose IPs."
+  "${compose[@]}" up -d --no-deps --force-recreate perf-proxy
 fi
 
 startup_timeout=${STARTUP_TIMEOUT_SECONDS:-300}
