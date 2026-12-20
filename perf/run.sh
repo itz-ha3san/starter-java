@@ -69,13 +69,14 @@ for ((i=1;i<=runs;i++)); do
     if ! "${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB" -At -c "SELECT DISTINCT source_account_number FROM transfers ORDER BY 1"' > "$ids_file"; then
       fail_dataset_setup "Could not generate the k6 account ID fixture; no valid run can start."
     fi
-    if ! "${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB" -c "SELECT pg_stat_statements_reset();"' >/dev/null; then
-      fail_dataset_setup "Could not reset PostgreSQL statement statistics before the run."
-    fi
   elif [[ ! -s "$ids_file" ]]; then
     fail_dataset_setup "IDS file $ids_file is missing; run the seed or set RESEED_EACH_RUN=1."
   fi
   validate_seed || fail_dataset_setup "Seed validation failed; refusing to run k6 against an invalid dataset."
+  # Exclude seed validation/preflight SQL from the measured pg_stat_statements snapshot.
+  if ! "${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB" -c "SELECT pg_stat_statements_reset();"' >/dev/null; then
+    fail_dataset_setup "Could not reset PostgreSQL statement statistics before the run."
+  fi
   echo "=== run $i of $runs: $script"
   load_started=1
   status=0

@@ -120,12 +120,16 @@ jobs:
         run: docker compose --env-file env.example config --quiet
       - name: Validate Session 11 shell and stub scripts
         run: |
-          bash -n perf/run.sh perf/run-measurement.sh perf/collect-diagnostics.sh perf/lib/readiness.sh perf/test-readiness.sh
+          bash -n perf/run.sh perf/run-measurement.sh perf/collect-diagnostics.sh perf/lib/readiness.sh perf/test-readiness.sh perf/test-run-order.sh
           bash perf/test-readiness.sh
+          bash perf/test-run-order.sh
           python3 -m py_compile stub/perf_stub.py
           python3 -m unittest discover -s stub -p 'test_*.py' -v
           python3 -m json.tool stub/s3-neighbours.json >/dev/null
           python3 -m json.tool perf/data/body.json >/dev/null
+          python3 -m json.tool monitoring/grafana/dashboards/red-dashboard.json >/dev/null
+          python3 -m json.tool docs/perf/baseline-k6.json >/dev/null
+          python3 -m json.tool docs/perf/jfr-summary-baseline.json >/dev/null
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:

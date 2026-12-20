@@ -1,93 +1,112 @@
-# کارایی — S3-PAY
+# کارایی — S3-PAY (Session 11)
 
-> این سند مطابق ساختار `performance-template.md` تمرین جلسه ۱۱ تنظیم شده است. نتایج عددی و شواهدی که نیازمند اجرای محلی هستند عمداً خالی مانده‌اند؛ مقدار ساختگی جایگزین اندازه‌گیری واقعی نشده است.
-
-## ۱. الزام و شرایط آزمون
+## ۱. الزام و دامنهٔ اندازه‌گیری
 
 | مورد | مقدار |
 |---|---|
-| الزام | `PAY-NFR-01`: صدک ۹۵ زمان پاسخ انتقال داخلی کمتر از ۸۰۰ms |
-| Endpoint | `POST /api/v1/transfers` |
-| نرخ درخواست و مدت | ۲۰ درخواست/ثانیه؛ ۳ دقیقه اندازه‌گیری پس از ۳۰ ثانیه گرم‌کردن؛ سه اجرا |
-| Threshold در k6 | `p(95)<800`، نرخ خطای HTTP کمتر از ۱٪، موفقیت Check پاسخ `201` بیش از ۹۹٪، حداقل ۹۹٪ نرخ بار پیشنهادی و dropped iterations حداکثر ۱٪ فقط در فاز load |
-| حجم داده | ۵۰۰٬۰۰۰ ردیف تاریخی در `transfers` از ۱٬۰۰۰ شماره حساب؛ `perf/seed.sql` |
-| منابع | هرکدام از `app`، `app-2` و `db`: دو CPU و ۱GiB RAM در Overlay محلی |
-| ماشین | هنگام اجرا ثبت شود: مدل CPU، RAM، سیستم‌عامل، نسخه Docker/k6؛ لپ‌تاپ به برق متصل باشد |
-| همسایه‌ها | S1: ۲۰ms؛ S4: ۵۰ms؛ S2 REST: ۳۰ms در مسیرهای مربوطه |
-| دستور اجرا | `bash perf/run.sh k6/post.js 3 -e NAME=baseline -e BASE_URL=http://perf-proxy/api/v1 -e PATH_TEMPLATE=/transfers -e BODY=../data/body.json -e IDS=../data/ids.txt -e RATE=20 -e P95_MS=800 -e TOKEN=s11-local-customer-token -e WARMUP=30s -e DURATION=3m` |
+| الزام | `PAY-NFR-01`: صدک ۹۵ پاسخ ثبت انتقال کمتر از ۸۰۰ms |
+| Endpoint | `POST /api/v1/transfers`؛ پاسخ مورد انتظار `201 Created` |
+| بار هر اجرا | ۲۰ درخواست/ثانیه؛ ۳۰ ثانیه Warm-up؛ ۱۸۰ ثانیه Load |
+| تکرار | سه اجرای مستقل با Seed مجدد و یکسان |
+| داده | ۵۰۰٬۰۰۰ رکورد `transfers`، شامل ۱٬۰۰۰ شماره حساب متمایز؛ صفر Self-transfer |
+| منابع کانتینرها | هر Replica برنامه: ۲ vCPU و ۱ GiB؛ PostgreSQL: ۲ vCPU و ۱ GiB |
+| JVM | Java 17؛ JFR مقدار runtime را `17.0.21.1` گزارش کرده است |
+| k6 | تصویر `grafana/k6:0.54.0` |
+| زیرساخت | Docker Compose محلی روی Linux/WSL2؛ S1 و S4 با Stub محلی |
+| CPU میزبان | Intel Core i7-13700HX؛ RAM میزبان و نسخه Docker Engine/Compose باید به گزارش نهایی افزوده شوند |
 
-### تفسیر دقیق مسیر سنجش در S3
+Seed قبل از هر اجرا اعتبارسنجی شده است: دقیقاً ۵۰۰٬۰۰۰ انتقال، ۱٬۰۰۰ حساب متمایز و صفر انتقال با مبدأ و مقصد یکسان. پس از هر اجرا Outbox به صفر رسید و سپس دیتاست برای اجرای بعدی بازنشانی شد.
 
-این endpoint پاسخ `201 Created` می‌دهد. در مسیر همگام، S3 ابتدا `GET /api/v1/auth/me` و سپس `POST /api/v1/accounts/transfer-check` را از S1 فراخوانی می‌کند؛ هر دو Stub با تأخیر ۲۰ms پاسخ می‌دهند. درخواست ارزیابی S4 از طریق Transactional Outbox و پس از پاسخ HTTP ارسال می‌شود؛ پس ۵۰ms مربوط به S4 در p95 این POST نیست. مسیر پیش‌فرض S2 نیز Kafka است؛ Stub سی‌میلی‌ثانیه‌ای S2 REST برای تست Adapter در دسترس است ولی در مسیر همگام POST فعال نیست. بنابراین k6 اینجا زمان پاسخ ایجاد Transfer را می‌سنجد، نه زمان تکمیل Saga تا `SETTLED`؛ این دو معیار نباید یکی گزارش شوند.
+### معنای دقیق معیار
 
-Stub محلی S1/S4 از HTTP/1.1 با پشتیبانی صریح از `Content-Length` و `Transfer-Encoding: chunked` استفاده می‌کند و پاسخ‌ها را با `Connection: close` می‌بندد تا بدنهٔ درخواست قبلی روی اتصال پایدار باقی نماند. تست رگرسیون `stub/test_perf_stub.py` ارسال Chunked برای Risk endpoint را بررسی می‌کند. در CI، علاوه بر موفقیت POST، تخلیهٔ Outbox و نبود شمارنده‌های `UNMATCHED`، `INVALID_BODY` و `INVALID_JSON` نیز اجباری است.
+این benchmark زمان پاسخ HTTP برای پذیرش انتقال و ثبت اولیه را اندازه می‌گیرد. مسیر همگام شامل دو فراخوانی S1 یعنی `GET /api/v1/auth/me` و `POST /api/v1/accounts/transfer-check` است. ارسال ارزیابی S4 از طریق Transactional Outbox پس از پاسخ HTTP انجام می‌شود و مسیر پیش‌فرض S2 مبتنی بر Kafka است. بنابراین p95 گزارش‌شده، زمان تکمیل کل Saga تا `SETTLED` نیست.
 
-Prometheus از `/actuator/prometheus`، Histogram از `http_server_requests_seconds` و برچسب‌های `method`، `uri` (Route template) و `status` استفاده می‌کند. Bucketها شامل ۰٫۰۵، ۰٫۱، ۰٫۲، ۰٫۴، **۰٫۸**، ۱، ۲ و ۵ ثانیه هستند. داشبورد در `monitoring/grafana/dashboards/red-dashboard.json` قرار دارد؛ Prometheus در `http://localhost:9090/targets` و Grafana در `http://localhost:3001` قابل مشاهده‌اند. هر دو Target مربوط به `app` و `app-2` باید UP باشند.
+Stubهای محلی برای تست تکرارپذیر و ایزوله استفاده شده‌اند؛ این نتایج، به‌تنهایی تضمین‌کنندهٔ همین latency در حضور S1/S4 واقعی، شبکهٔ Production یا بار چندمستاجری نیستند.
 
-## ۲. خط مبنا (پیش از هر تغییر)
+## ۲. Baseline واقعی — سه اجرای ۲۰ RPS
 
-| متریک | اجرای ۱ | اجرای ۲ | اجرای ۳ | میانه |
+| شاخص | Run 1 | Run 2 | Run 3 | میانهٔ سه اجرا |
 |---|---:|---:|---:|---:|
-| p50 (ms) | ثبت‌نشده | ثبت‌نشده | ثبت‌نشده | — |
-| p95 (ms) | ثبت‌نشده | ثبت‌نشده | ثبت‌نشده | — |
-| p99 (ms) | ثبت‌نشده | ثبت‌نشده | ثبت‌نشده | — |
-| Throughput (req/s) | ثبت‌نشده | ثبت‌نشده | ثبت‌نشده | — |
-| نرخ خطا | ثبت‌نشده | ثبت‌نشده | ثبت‌نشده | — |
-| dropped_iterations | ثبت‌نشده | ثبت‌نشده | ثبت‌نشده | — |
+| p50 (ms) | 50.2 | 50.9 | 49.5 | **50.2** |
+| p95 (ms) | 60.4 | 59.0 | 56.0 | **59.0** |
+| p99 (ms) | 67.5 | 65.5 | 60.4 | **65.5** |
+| Max (ms) | 113.2 | 116.7 | 70.7 | — |
+| Throughput (req/s) | 20 | 20 | 20 | **20** |
+| نرخ خطای k6 | 0% | 0% | 0% | **0%** |
+| موفقیت Check پاسخ `201` | 100% | 100% | 100% | **100%** |
+| Dropped iterations | 0 | 0 | 0 | **0** |
+| PAY-NFR-01 | MET | MET | MET | **MET** |
 
-بعد از Seed، شناسه‌ها را از جدول بیرون بکشید و سه اجرا را با تنظیمات و ماشین ثابت انجام دهید. فایل JSON هر اجرا در `perf/results/` ذخیره می‌شود. اگر p95 در ۲۰ RPS الزام را رعایت کرد، نرخ را به ۴۰، سپس ۸۰ و به همین ترتیب افزایش دهید تا اولین نرخ شکست؛ مقدار «بیشترین نرخ موفق» را ثبت کنید و سنجش بعدی را در همان نرخ مشترک انجام دهید. تصویر قبل: `docs/perf/dashboard-before.png`.
+فایل‌های نتیجهٔ خام در [baseline-k6.json](perf/baseline-k6.json) نگهداری شده‌اند؛ فایل‌های JSON محلی هر اجرا نیز در `perf/results/` تولید شده‌اند.
 
-## ۳. فرضیه (پیش از تغییر عملکردی، در Commit جدا)
+**نتیجهٔ پذیرش Baseline:** هر سه اجرا ۲۰ RPS را با throughput کامل، بدون خطای k6 و بدون dropped iteration تحویل داده‌اند. میانهٔ p95 برابر ۵۹ms است؛ این مقدار حدود ۱۳٫۶ برابر پایین‌تر از سقف ۸۰۰ms است. این نتیجه فقط پذیرش NFR در بار ۲۰ RPS و شرایط آزمایش فوق را نشان می‌دهد؛ بیشینهٔ ظرفیت S3 هنوز اندازه‌گیری نشده است.
 
-- **فکر می‌کنیم زمان کجا می‌رود:** هنوز از روی اجرا داده‌ای به‌دست نیامده است. نامزد بررسی، انتظار شبکه برای دو فراخوانی همگام S1 در مسیر درخواست است.
-- **چرا (شاهد فعلی):** در کد، S1 Transfer-check از داخل متد `@Transactional` سرویس Transfer فراخوانی می‌شود؛ این مشاهده‌ی ایستا است و هنوز اثبات نمی‌کند که زمان انتظار شبکه یا نگه‌داشتن Connection گلوگاه اصلی است.
-- **اگر درست باشد، Profile و EXPLAIN چه نشان خواهند داد:** انتظار Thread در I/O شبکه/گرفتن اتصال یا اشغال طولانی Connection در Wall-clock/JFR، و در SQL زمان/تعداد فراخوانی‌های پایین‌تر از زمان کل درخواست. اگر این شواهد دیده نشوند، این فرضیه رد می‌شود.
+## ۳. JFR و JVM
 
-این فرضیه باید پس از baseline با اعداد و Profile واقعی بازنویسی و در Commit جداگانه ثبت شود؛ هیچ بهبود عملکردی پیش از آن اعمال نشده است.
+دو ضبط JFR پانزده‌دقیقه‌ای برای Replicaها در دسترس است. زمان ثبت‌شده در JSON k6 زمان پایان اجرای آن است؛ در نتیجه بازهٔ Load هر اجرا از `time - 180s` تا `time` محاسبه شده است. هر سه بازهٔ Load در هر دو فایل JFR قرار دارند؛ Warm-up از تحلیل Load جدا نگه داشته شده است.
 
-## ۴. شواهد
+| شاخص در پنجره‌های Load | App 1 | App 2 |
+|---|---:|---:|
+| Peak live Java threads | 47 | 46 |
+| Thread-start در سه پنجرهٔ Load | 16,151 | 16,259 |
+| CPU میانگین نسبت به سقف ۲ vCPU | 5.34% | 5.39% |
+| بیشینهٔ CPU در نمونه‌های ۳۰ثانیه‌ای | 7.56% | 8.49% |
+| GC pause events | 118 | 121 |
+| مجموع GC pause | 229.2ms | 221.8ms |
+| p95 مکث GC | 3.19ms | 3.03ms |
+| بیشترین مکث GC | 4.55ms | 3.30ms |
+| بیشترین memory usage ثبت‌شده در پنجره | 362.6 MiB | 365.4 MiB |
 
-- **Profile (Java):** از Runner محافظت‌شدهٔ `CONFIRM_DISPOSABLE_DB=YES bash perf/run-measurement.sh baseline` استفاده کنید. این Runner به‌طور پیش‌فرض JFR پانزده‌دقیقه‌ای را روی هر دو Replica فعال می‌کند تا تمام سه تکرار بارگیری و Warm-up پوشش داده شوند؛ فایل‌های خام در `docs/perf/profile-baseline-app-1.jfr` و `profile-baseline-app-2.jfr` ذخیره می‌شوند. آن‌ها را در JDK Mission Control بررسی کنید (Wall-clock، Threads و Socket I/O) و Flame Graph واقعی را در `docs/perf/profile-before.svg` ذخیره کنید. پس از یک تغییر عملکردی واحد، همین Runner را با آرگومان `after` اجرا و Profileها را به همان روش تحلیل کنید.
-- **EXPLAIN:** پرس‌وجوی واقعی را از `pg_stat_statements` انتخاب کنید؛ سپس `EXPLAIN (ANALYZE, BUFFERS)` را سه بار اجرا و خروجی آخر را ضمیمه کنید. `perf/sql-cheatsheet.sql` پرس‌وجوهای واقعی Repository و فرمان‌های کمکی را دارد؛ انتخاب Query نهایی باید مطابق workload واقعی باشد.
-- **پنج Query پرهزینه:** بعد از آزمون، پنج ردیف اول `pg_stat_statements` را در جدول زیر وارد کنید.
+### Thread churn
 
-| calls | total_ms | mean_ms | Query |
-|---:|---:|---:|---|
-| پس از اجرای واقعی ثبت شود | | | |
+در پنجره‌های Load، مجموعاً ۳۲٬۴۱۰ رخداد شروع Thread در دو Replica ثبت شده است. بخش عمدهٔ stackهای شروع Thread به این دو مسیر تعلق دارند:
 
-فرضیه درست بود؟ پس از مشاهده‌ی Profile، EXPLAIN و `pg_stat_statements` پاسخ داده شود؛ پیش از آن نتیجه‌گیری نشود.
+- `CompletableFuture$ThreadPerTaskExecutor` در JDK HttpClient
+- `SimpleAsyncTaskExecutor` در Spring، در مسیر `OutputStreamPublisher.subscribe`
 
-## ۵. بهبود (فقط یکی)
+کد `S1AccountClient` از `HttpClient` و `JdkClientHttpRequestFactory` استفاده می‌کند و Executor سفارشی صریحی به آن نمی‌دهد؛ بنابراین stackهای JFR با مسیر ارسال HTTP خروجی S1 سازگارند. این نرخ Thread creation یک موضوع مهم برای تست ظرفیت در بار بالاتر است، ولی در ۲۰ RPS، با peak زیر ۵۰ Thread فعال در هر Replica، به‌تنهایی اثبات‌کنندهٔ bottleneck، memory leak یا لزوم تغییر کد نیست.
 
-- **تغییر:** هنوز اعمال نشده است؛ باید با شواهد بخش ۴ انتخاب و فقط در یک PR پیاده‌سازی شود.
-- **چرا این و نه گزینه‌های دیگر:** بدون Profile/SQL نمی‌توان بین Index، مرز تراکنش، Pool یا هزینه‌ی همسایه تصمیم گرفت.
-- **هزینه و ریسک:** همراه تغییر واقعی ثبت شود؛ به‌خصوص هزینه‌ی Index روی INSERT/UPDATE یا اثر تغییر مرز تراکنش بر سازگاری و Idempotency.
-- **Cache:** این تغییر Cache اضافه نمی‌کند. وضعیت انتقال، تصمیم ریسک S4، سقف روزانه و تصمیمات مالی Cache نمی‌شوند. وضعیت حساب S1 تنها مورد مجاز برای Cache کوتاه‌مدت است و نیازمند invalidation روی `AccountStatusChanged` معتبر است؛ قرارداد/شاهد لازم هنوز برای این تمرین آماده نشده است.
+CPU sampled flame graphها از رخدادهای `jdk.ExecutionSample` برای هر سه پنجرهٔ Load تولید شده‌اند. این نمودارها پروفایل CPU مبتنی بر نمونه‌برداری‌اند، نه نمودار Wall-clock یا Off-CPU. هیچ متد CPU به‌تنهایی غالب نیست؛ قبل از تصمیم برای بهینه‌سازی باید بار بالاتر و Wall-clock/Socket wait نیز بررسی شود.
 
-## ۶. پیش و پس (همان اسکریپت، همان داده، همان ماشین و منابع)
+خلاصهٔ قابل‌ماشین‌خوانی: [jfr-summary-baseline.json](perf/jfr-summary-baseline.json). فایل‌های خام JFR در محیط محلی با نام `profile-baseline-app-1.jfr` و `profile-baseline-app-2.jfr` نگهداری شده‌اند.
 
-| متریک (میانه‌ی سه اجرا) | پیش | پس | تغییر |
-|---|---:|---:|---:|
-| p50 (ms) | ثبت‌نشده | ثبت‌نشده | — |
-| p95 (ms) | ثبت‌نشده | ثبت‌نشده | — |
-| p99 (ms) | ثبت‌نشده | ثبت‌نشده | — |
-| Throughput (req/s) | ثبت‌نشده | ثبت‌نشده | — |
-| نرخ خطا | ثبت‌نشده | ثبت‌نشده | — |
-| dropped_iterations | ثبت‌نشده | ثبت‌نشده | — |
+## ۴. PostgreSQL
 
-Profile/EXPLAIN پس از تغییر: `docs/perf/profile-after.svg` و خروجی SQL واقعی پس از انتخاب یک بهبود ثبت شوند. آزمون‌های هم‌زمانی جلسه ۱۰ باید روی همین PR اجرا و لینک اجرای سبز آن درج شود. تصویر پس از تغییر: `docs/perf/dashboard-after.png`.
+در فایل `pg-stat-statements-baseline.txt`، چهار عملیات مسیر انتقال در آخرین اجرا میانگین زمان SQL بین ۰٫۱۱۴ و ۰٫۲۸۷ میلی‌ثانیه داشته‌اند:
 
-## ۷. وضعیت الزام
+| Query | Calls | Mean execution |
+|---|---:|---:|
+| INSERT `transfer_events` | 12,603 | 0.114ms |
+| UPDATE تصمیم ریسک و وضعیت | 4,201 | 0.287ms |
+| UPDATE وضعیت انتقال | 4,201 | 0.254ms |
+| INSERT انتقال | 4,201 | 0.229ms |
 
-**هنوز قابل تأیید نیست.** اجرای واقعی سه‌باره‌ی baseline و after، نرخ خطا، dropped iterations و میانه‌ی p95 در محیط کنترل‌شده ثبت نشده‌اند. تا زمانی که p95 کمتر از ۸۰۰ms در حداقل ۲۰ RPS و محدودیت‌های خطا/دراپ برقرار نشده و شواهد قبل/بعد در دسترس نباشند، `PAY-NFR-01` را برآورده‌شده اعلام نمی‌کنیم.
+ردیف پنجم، `COUNT(*)` روی UNION حساب‌ها با ۵۸۶٫۳۳۵ms است؛ این پرس‌وجوی اعتبارسنجی Seed و خارج از بار k6 بوده است. در نسخهٔ Runner مربوط به Baseline، reset آمار PostgreSQL قبل از `validate_seed` انجام می‌شد و این Query پیش‌بار در آمار باقی ماند. در PR جاری، ترتیب اصلاح شده تا شمارنده‌ها پس از اعتبارسنجی و درست پیش از شروع k6 پاک شوند. آمار فعلی عمدتاً متعلق به آخرین اجراست، چون شمارنده‌ها قبل از هر تکرار پاک شده‌اند؛ این فایل را نباید جمع سه اجرا دانست.
 
-### راه‌اندازی محیط و Seed
+سه اجرای `EXPLAIN (ANALYZE, BUFFERS)` برای جست‌وجوی Idempotency با کلید ناموجود، از Index `uq_transfers_idempotency_key` استفاده کرده‌اند؛ زمان Execution بین ۰٫۰۶۶ و ۰٫۰۸۷ms و shared buffers hit برابر ۳ بوده است. این آزمایش فقط مسیر lookup miss را پوشش می‌دهد، نه همهٔ Queryهای POST یا lookup hit.
 
-```bash
-docker compose -f docker-compose.yml -f docker-compose.perf.yml --profile perf up -d --build app app-2 db kafka kafka-init neighbours perf-proxy prometheus grafana
-docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"' < perf/seed.sql
-mkdir -p perf/data perf/results
-docker compose -f docker-compose.yml -f docker-compose.perf.yml exec -T db sh -lc 'psql -U "$POSTGRES_USER" "$POSTGRES_DB" -At -c "SELECT DISTINCT source_account_number FROM transfers ORDER BY 1"' > perf/data/ids.txt
-```
+Snapshot مربوط به `pg_stat_activity` بعد از بارگیری گرفته شده است؛ بنابراین اثبات‌کنندهٔ نبودن contention در اوج بار نیست. Indexهای با scan صفر را نیز نباید بر اساس همین workload محدود حذف کرد؛ ممکن است Endpointهای دیگر به آن‌ها نیاز داشته باشند.
 
-قبل از k6 آمار را صفر کنید: `SELECT pg_stat_statements_reset();`. پس از اتمام، دستورات `perf/sql-cheatsheet.sql` را اجرا کنید. همه‌ی این دستورات فقط برای دیتابیس محلیِ قابل حذف هستند.
+## ۵. Grafana و تفسیر req/s
+
+پنل `Current request rate (last 1m)` نرخ یک دقیقهٔ اخیر را نشان می‌دهد. اگر k6 تمام شده باشد، صفر شدن Stat رفتار مورد انتظار است؛ نمودار تاریخی می‌تواند در همان زمان، نرخ حدود ۲۰ req/s را در پنجرهٔ اجرای تست نشان دهد. برای تحلیل گذشته، بازهٔ زمانی Grafana باید زمان اجرای k6 را در بر گیرد.
+
+داشبورد در این PR به‌روزرسانی می‌شود: مسیرهای `/actuator/**` از محاسبهٔ نرخ ترافیک برنامه کنار گذاشته می‌شوند و یک Stat مستقل برای بیشینهٔ نرخ درخواست در بازهٔ انتخابی اضافه می‌شود. p95 در Grafana با Histogram bucketهای ۵۰ و ۱۰۰ms تخمین زده می‌شود و ممکن است با p95 محاسبه‌شده از نمونه‌های خام k6 اختلاف داشته باشد؛ برای پذیرش PAY-NFR-01 معیار اصلی، k6 است.
+
+تصویر واقعی Baseline در خروجی‌های همراه این گزارش ارائه می‌شود؛ پنل Stat آن پس از پایان اجرا صفر است و نمودار پایین، نرخ تاریخی بار را نشان می‌دهد.
+
+## ۶. فرضیهٔ بهینه‌سازی و تصمیم فعلی
+
+نامزد اول برای بررسی، کاهش Thread churn مسیر HTTP خروجی S1 است. هنوز تغییری در کد Runtime اعمال نشده است؛ چون باید ابتدا مشخص شود این churn در ۴۰، ۸۰ RPS یا نرخ‌های بالاتر واقعاً به افزایش latency، dropped iterations، CPU، Thread count یا خطا منجر می‌شود یا خیر.
+
+هیچ Index یا Cache جدیدی صرفاً بر اساس این Baseline اضافه/حذف نمی‌شود. تغییر احتمالی Executor باید محدودیت هم‌زمانی، timeout، shutdown lifecycle، failure isolation و سازگاری تستی را حفظ کند و در PR مستقل با تست‌های unit/integration/compatibility بررسی شود.
+
+## ۷. کارهای باقیمانده برای تکمیل تمرین
+
+1. **Capacity sweep:** نرخ را مرحله‌ای از ۴۰ به ۸۰ و سپس بالاتر ببرید؛ هر مرحله یک اجرا با همان دیتاست/مدت/سقف p95 و بدون JFR کافی است تا اولین نرخ شکست مشخص شود. در اولین شکست متوقف شوید. آخرین نرخ موفق، ظرفیت فعلیِ مشاهده‌شده است؛ سپس آن نرخ را سه بار برای تثبیت تکرار کنید.
+2. **انتخاب یک بهینه‌سازی:** بر اساس شواهد capacity و JFR انتخاب شود؛ کد قبل/بعد و تست‌ها در PR مستقل.
+3. **After benchmark:** سه اجرای ۲۰ RPS با همان ۵۰۰k/1000 dataset، warm-up، مدت و منابع؛ JFR و SQL diagnostics دوباره جمع‌آوری شوند.
+4. **Before/After comparison:** میانهٔ p50/p95/p99، throughput، error rate، dropped iterations، CPU/GC/Thread churn و SQL مقایسه شود.
+5. **Machine metadata و داشبورد:** RAM میزبان، Docker Engine/Compose و تصویر Grafana حین بار ثبت شوند. تصویر فعلی Baseline پس از بار است؛ برای تصویر نمایندهٔ بار، dashboard را در پنجرهٔ اجرای بعدی باز و screenshot بگیرید.
+
+تا قبل از اجرای ظرفیت و After، فقط Baseline در ۲۰ RPS تأیید شده است؛ ادعای بهبود یا حداکثر ظرفیت نهایی مجاز نیست.

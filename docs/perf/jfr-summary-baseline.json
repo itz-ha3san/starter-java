@@ -1,0 +1,102 @@
+{
+  "recording_window": {
+    "app-1": {
+      "start_utc": "2026-12-20T20:11:28Z",
+      "duration_seconds": 900,
+      "end_utc": "2026-12-20T20:26:28Z"
+    },
+    "app-2": {
+      "start_utc": "2026-12-20T20:11:27Z",
+      "duration_seconds": 900,
+      "end_utc": "2026-12-20T20:26:27Z"
+    }
+  },
+  "measured_windows": [
+    {
+      "result_file": "baseline-20261220-201705.json",
+      "load_start_utc": "2026-12-20T20:14:05.647Z",
+      "load_end_utc": "2026-12-20T20:17:05.647Z"
+    },
+    {
+      "result_file": "baseline-20261220-202103.json",
+      "load_start_utc": "2026-12-20T20:18:03.110Z",
+      "load_end_utc": "2026-12-20T20:21:03.110Z"
+    },
+    {
+      "result_file": "baseline-20261220-202458.json",
+      "load_start_utc": "2026-12-20T20:21:58.870Z",
+      "load_end_utc": "2026-12-20T20:24:58.870Z"
+    }
+  ],
+  "replicas": {
+    "app-1": {
+      "jdk_execution_samples_in_measured_windows": 630,
+      "jdk_thread_start_all_recording": 18857,
+      "jdk_thread_end_all_recording": 18856,
+      "thread_start_measured_load_windows": 16151,
+      "measured_thread_start_categories": {
+        "JDK CompletableFuture ThreadPerTaskExecutor": 10767,
+        "Spring SimpleAsyncTaskExecutor / OutputStreamPublisher": 5383,
+        "JDK HttpClient worker/selector": 1
+      },
+      "peak_live_java_threads_in_measured_windows": 47,
+      "container_cpu_of_2_vcpu_measured": {
+        "intervals": 15,
+        "average_percent": 5.34,
+        "p95_percent": 7.4,
+        "max_percent": 7.56
+      },
+      "container_memory_mib_measured": {
+        "samples": 18,
+        "min": 304.15,
+        "max": 362.59
+      },
+      "gc_pause_measured": {
+        "events": 118,
+        "total_ms": 229.204,
+        "mean_ms": 1.942,
+        "p95_ms": 3.189,
+        "max_ms": 4.549
+      },
+      "cpu_flamegraph": "profile-before-app-1-cpu.svg"
+    },
+    "app-2": {
+      "jdk_execution_samples_in_measured_windows": 672,
+      "jdk_thread_start_all_recording": 18963,
+      "jdk_thread_end_all_recording": 18962,
+      "thread_start_measured_load_windows": 16259,
+      "measured_thread_start_categories": {
+        "JDK CompletableFuture ThreadPerTaskExecutor": 10837,
+        "Spring SimpleAsyncTaskExecutor / OutputStreamPublisher": 5419,
+        "JDK HttpClient worker/selector": 3
+      },
+      "peak_live_java_threads_in_measured_windows": 46,
+      "container_cpu_of_2_vcpu_measured": {
+        "intervals": 15,
+        "average_percent": 5.39,
+        "p95_percent": 7.49,
+        "max_percent": 8.49
+      },
+      "container_memory_mib_measured": {
+        "samples": 18,
+        "min": 298.08,
+        "max": 365.35
+      },
+      "gc_pause_measured": {
+        "events": 121,
+        "total_ms": 221.804,
+        "mean_ms": 1.833,
+        "p95_ms": 3.03,
+        "max_ms": 3.296
+      },
+      "cpu_flamegraph": "profile-before-app-2-cpu.svg"
+    }
+  },
+  "interpretation": {
+    "coverage": "The k6 JSON time field is emitted at the end of the run. Subtracting duration_s=180s gives the measured windows. All three measured windows are inside both 15-minute JFR recordings.",
+    "thread_churn": "ThreadStart stacks show high creation on JDK CompletableFuture ThreadPerTaskExecutor and Spring SimpleAsyncTaskExecutor / OutputStreamPublisher paths. S1AccountClient uses JDK HttpClient/JdkClientHttpRequestFactory without an explicit Executor; the stacks are consistent with that code path, but do not alone prove a bottleneck or a leak.",
+    "cpu_graphs": "CPU-sampled jdk.ExecutionSample flame graphs; not wall-clock or off-CPU profiles.",
+    "peak_scope": "Peak live Java threads, CPU, memory, and GC numbers above are filtered to the three measured k6 load windows; warm-up is excluded.",
+    "thread_end_note": "Almost all threads started over the entire 15-minute recording ended before the recording finished (one additional start than end in each recording); this is not evidence of an accumulating thread leak."
+  }
+}

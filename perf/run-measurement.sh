@@ -18,6 +18,7 @@ command -v curl >/dev/null || { echo "curl is required." >&2; exit 2; }
 source "$(dirname "$0")/lib/readiness.sh"
 
 rate=${RATE:-20}
+runs=${RUNS:-3}
 p95_ms=${P95_MS:-800}
 warmup=${WARMUP:-30s}
 duration=${DURATION:-3m}
@@ -29,8 +30,8 @@ jfr_wait_timeout=${JFR_WAIT_TIMEOUT_SECONDS:-900}
 capture_jfr=${CAPTURE_JFR:-1}
 compose=(docker compose -f docker-compose.yml -f docker-compose.perf.yml --profile perf)
 
-if [[ ! "$rate" =~ ^[1-9][0-9]*$ || ! "$p95_ms" =~ ^[1-9][0-9]*$ ]]; then
-  echo "RATE and P95_MS must be positive integers." >&2
+if [[ ! "$rate" =~ ^[1-9][0-9]*$ || ! "$runs" =~ ^[1-9][0-9]*$ || ! "$p95_ms" =~ ^[1-9][0-9]*$ ]]; then
+  echo "RATE, RUNS and P95_MS must be positive integers." >&2
   exit 2
 fi
 
@@ -102,10 +103,10 @@ if [[ ! "$startup_timeout" =~ ^[1-9][0-9]*$ || ! "$startup_poll" =~ ^[1-9][0-9]*
 fi
 perf_wait_for_stack "$startup_timeout" "$startup_poll" "${compose[@]}"
 
-echo "Starting three identical $name runs: RATE=$rate RPS, WARMUP=$warmup, DURATION=$duration, P95_MS=$p95_ms."
+echo "Starting $runs identical $name run(s): RATE=$rate RPS, WARMUP=$warmup, DURATION=$duration, P95_MS=$p95_ms."
 set +e
 EXPECTED_ROWS=500000 EXPECTED_ACCOUNT_NUMBERS=1000 \
-  bash perf/run.sh k6/post.js 3 \
+  bash perf/run.sh k6/post.js "$runs" \
     -e NAME="$name" \
     -e BASE_URL="$base_url" \
     -e PATH_TEMPLATE=/transfers \
