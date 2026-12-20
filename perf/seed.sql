@@ -2,6 +2,7 @@
 -- Exactly 500,000 historical internal transfers across 1,000 accounts.
 -- Uses S3's real transfers schema (V1 + owner_id from V6), not the generic exercise schema.
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+SELECT setseed(0.42);
 BEGIN;
 TRUNCATE TABLE transfers CASCADE;
 WITH source_rows AS (
