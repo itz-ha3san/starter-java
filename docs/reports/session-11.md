@@ -17,7 +17,13 @@
 
 ## ۴. نگهبان CI
 
-[اجرای نهایی پنج‌گانهٔ CI — Run #458](https://github.com/itz-ha3san/starter-java/actions/runs/50642792501) هر پنج Check را با موفقیت گذراند: Backend با ۵۰۴ تست و صفر Failure/Error/Skipped، API Contracts، Frontend، Docker/Lighthouse و Performance Smoke. نتیجهٔ k6 در Smoke: ۵ RPS به‌مدت ۳۰ ثانیه، ۱۵۰ POST موفق با p95 برابر ۶۲٫۸۸ms، نرخ خطا صفر، صفر Dropped Iterations و نرخ موفقیت Check برابر ۱۰۰٪. مهم‌تر اینکه Outbox کاملاً تخلیه شد و Stub پس از Drain تعداد ۱۵۰ درخواست S1 `auth/me`، ۱۵۰ Transfer-check، ۱۵۱ Risk assessment (شامل یک Preflight) و فقط ۳ Token (Preflight به‌علاوهٔ دو نمونهٔ S3) ثبت کرد. ۳۰۲ بدنهٔ Chunked بدون `INVALID_BODY`، `INVALID_JSON` یا مسیر `UNMATCHED` پردازش شدند؛ این شاهد، رفع Retry Storm قبلی در Stub HTTP/1.1 است. این Regression Smoke جایگزین پذیرش `PAY-NFR-01` در ۲۰ RPS، ۵۰۰٬۰۰۰ ردیف و سه اجرای مستقل نیست.
+[آخرین اجرای CI روی Commit نهایی PR — Run #459](https://github.com/itz-ha3san/starter-java/actions/runs/50644550380) هر پنج Job را با موفقیت گذرانده است: Backend، API Contracts، Frontend، Docker/Lighthouse و Performance Smoke. گزارش Surefire همین اجرا شامل ۵۰۴ تست در ۶۱ Test Suite است: صفر Failure، صفر Error و صفر Skipped.
+
+نتیجهٔ Performance Smoke در Run #459: بار پیشنهادی ۵ RPS به‌مدت ۳۰ ثانیه، p95 برابر ۷۲٫۴۹ms، نرخ خطا صفر، صفر Dropped Iterations و موفقیت Checkها برابر ۱۰۰٪. Artifact همین اجرا تخلیهٔ Outbox را تأیید می‌کند؛ شمارنده‌های نهایی Stub شامل ۱۵۱ درخواست S1 `auth/me`، ۱۵۱ درخواست S1 transfer-check، ۱۵۲ درخواست S4 risk-assessment، ۳ درخواست دریافت Token و ۳۰۴ بدنهٔ Chunked مصرف‌شده است؛ درخواست نامعتبر/مسیر unmatched ثبت نشده است.
+
+[Artifact Lighthouse Mobile و Network Waterfall در Run #459](https://github.com/itz-ha3san/starter-java/actions/runs/50644550380) نیز ثبت شده است: Performance=۱۰۰، Accessibility=۱۰۰، Best Practices=۱۰۰، SEO=۶۳؛ FCP/LCP=۷۵۳ms، TBT=۰ms، CLS=۰ و پنج درخواست در بارگذاری اولیه. حجم انتقالی JS برابر ۷۷٬۹۶۷ بایت و CSS برابر ۲٬۴۵۱ بایت است. در Snapshot قبلی CI پیش از اصلاح Gzip، این مقادیر به‌ترتیب ۲۴۸٬۸۹۶ و ۷٬۳۹۱ بایت بودند؛ مقایسهٔ CI نشان‌دهندهٔ کاهش تقریبی ۶۸٫۷٪ در JS و ۶۶٫۸٪ در CSS است.
+
+این نتایج فقط Regression Guard هستند: بار Smoke برابر ۵ RPS و دادهٔ کوچک CI است؛ بنابراین اثبات‌کنندهٔ پذیرش `PAY-NFR-01` در ۲۰ RPS و ۵۰۰٬۰۰۰ ردیف نیستند. اجرای کامل محلی سه‌بارهٔ Baseline و After، JFR/Flame Graph و SQL analysis همچنان باید جداگانه انجام شوند.
 
 ## ۵. فرانت‌اند
 
