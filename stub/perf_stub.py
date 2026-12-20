@@ -50,8 +50,54 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
+        # The local stub deliberately closes each response. This prevents a
+        # malformed/unconsumed request body from desynchronizing the next
+        # request on a persistent HTTP/1.1 connection.
+        self.send_header("Connection", "close")
+        self.close_connection = True
         self.end_headers()
         self.wfile.write(data)
+
+    def read_request_body(self):
+        transfer_encoding = (self.headers.get("Transfer-Encoding") or "").lower()
+        content_length = self.headers.get("Content-Length")
+        if transfer_encoding:
+            if "chunked" not in transfer_encoding or content_length is not None:
+                raise ValueError("unsupported or ambiguous request transfer encoding")
+            body = bytearray()
+            while True:
+                line = self.rfile.readline(128)
+                if not line.endswith(b"\\r\\n"):
+                    raise ValueError("malformed chunk-size line")
+                size_text = line[:-2].split(b";", 1)[0].strip()
+                try:
+                    size = int(size_text, 16)
+                except ValueError as exc:
+                    raise ValueError("invalid chunk size") from exc
+                if size == 0:
+                    # Consume optional trailer headers through the empty line.
+                    while True:
+                        trailer = self.rfile.readline(8192)
+                        if trailer in (b"\\r\\n", b"\\n", b""):
+                            break
+                    break
+                if size < 0 or size > 1024 * 1024 - len(body):
+                    raise ValueError("request body exceeds 1 MiB")
+                chunk = self.rfile.read(size)
+                if len(chunk) != size or self.rfile.read(2) != b"\\r\\n":
+                    raise ValueError("truncated chunked request body")
+                body.extend(chunk)
+            return bytes(body)
+
+        if content_length is None:
+            return b""
+        length = int(content_length)
+        if length < 0 or length > 1024 * 1024:
+            raise ValueError("request body exceeds 1 MiB")
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            raise ValueError("truncated request body")
+        return raw
     def handle_any(self):
         parsed = urlparse(self.path)
         if parsed.path == "/stub/stats" and self.command == "GET":
@@ -59,11 +105,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, dict(COUNTS))
         request_body = {}
         if self.command in ("POST", "PUT", "PATCH"):
-            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            try:
+                raw = self.read_request_body()
+            except (ValueError, EOFError) as exc:
+                with LOCK:
+                    COUNTS[f"INVALID_BODY {self.command} {parsed.path}"] += 1
+                print(f"stub_invalid_body method={self.command} path={parsed.path} reason={type(exc).__name__}", flush=True)
+                return self.send_json(400, {"title": "invalid request body framing", "status": 400})
+            body_mode = "CHUNKED" if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower() else "CONTENT_LENGTH"
+            with LOCK:
+                COUNTS[f"REQUEST_BODY_{body_mode}"] += 1
             if raw:
                 try:
                     request_body = json.loads(raw.decode("utf-8"))
                 except (UnicodeDecodeError, json.JSONDecodeError):
+                    with LOCK:
+                        COUNTS[f"INVALID_JSON {self.command} {parsed.path}"] += 1
                     return self.send_json(400, {"title": "invalid JSON", "status": 400})
         for route in ROUTES:
             match = route["_rx"].match(parsed.path)
