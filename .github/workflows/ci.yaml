@@ -67,7 +67,7 @@ jobs:
           cache-from: type=gha,scope=ci-kafka
           cache-to: type=gha,mode=max,scope=ci-kafka
       - name: Build, run tests and generate JaCoCo report
-        run: mvn -B verify
+        run: mvn -s .mvn-settings.xml -B -ntp verify
       - name: Upload Surefire test reports
         if: always()
         uses: actions/upload-artifact@v4
