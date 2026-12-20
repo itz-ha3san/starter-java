@@ -20,6 +20,12 @@ curl() {
         printf '%s\n__PERF_HTTP_STATUS__200' '{"status":"ok","dependencies":{"db":"up","kafka":"up"}}'
       fi
       ;;
+    http://127.0.0.1:8086/ready)
+      printf '%s\\n__PERF_HTTP_STATUS__200' '{"status":"ok","dependencies":{"db":"up","kafka":"up"}}'
+      ;;
+    http://127.0.0.1:9000/stub/stats)
+      printf '%s\\n__PERF_HTTP_STATUS__200' '{}'
+      ;;
     http://127.0.0.1:9090/-/healthy)
       printf '%s\n__PERF_HTTP_STATUS__200' 'Prometheus Server is Healthy.'
       ;;
