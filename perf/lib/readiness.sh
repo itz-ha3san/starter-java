@@ -161,7 +161,7 @@ perf_wait_for_stack() {
 
   while (( elapsed < timeout_seconds )); do
     attempt=$((attempt + 1))
-    perf_probe_stack
+    perf_probe_stack "${compose[@]}"
 
     if (( ${#perf_readiness_failures[@]} == 0 )); then
       echo "Stack ready: both S3 replicas report DB/Kafka up; Prometheus has 2 healthy targets; Grafana database is ok."
