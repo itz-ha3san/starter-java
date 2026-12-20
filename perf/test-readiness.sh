@@ -5,6 +5,7 @@ source "$(dirname "$0")/lib/readiness.sh"
 
 mock_mode="healthy"
 mock_kafka_state="Stable"
+mock_kafka_members=4
 docker() {
   if [[ "$mock_kafka_state" == "cli_error" ]]; then
     printf 'mock Kafka CLI failure\n' >&2
@@ -91,5 +92,11 @@ echo "PASS: transport failures are reported with their curl diagnostics"
 mock_mode="healthy"
 mock_kafka_state="PreparingRebalance"
 perf_probe_stack docker compose
-assert_contains "Kafka consumer group s3-payment-service is not Stable" "${perf_readiness_failures[*]}"
+assert_contains "Kafka consumer group s3-payment-service must be Stable with at least 4 members" "${perf_readiness_failures[*]}"
 echo "PASS: benchmark readiness waits for a stable Kafka consumer group"
+
+mock_kafka_state="Stable"
+mock_kafka_members=2
+perf_probe_stack docker compose
+assert_contains "Kafka consumer group s3-payment-service must be Stable with at least 4 members" "${perf_readiness_failures[*]}"
+echo "PASS: benchmark readiness requires all four expected Kafka consumers"
