@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="680" viewBox="0 0 1800 680">
+<rect width="100%" height="100%" fill="#101820"/>
+<text x="70" y="58" fill="#f2f5f7" font-family="DejaVu Sans" font-size="30" font-weight="bold">S3 baseline wall-clock wait profile</text>
+<text x="70" y="92" fill="#b9c5cf" font-family="DejaVu Sans" font-size="17">JFR jdk.SocketRead • neighbours:9000 • scheduling-1 • three 180s load windows (warm-up excluded)</text>
+<text x="70" y="145" fill="#f2f5f7" font-family="DejaVu Sans" font-size="22" font-weight="bold">APP-1 — 5,394 events | 272.99s cumulative | mean 50.61ms/event</text>
+<rect x="70" y="167" width="1660" height="35" rx="4" fill="#8e3b46"/><text x="85" y="190" fill="#111820" font-family="DejaVu Sans" font-size="17" font-weight="bold">scheduling-1 | serialized scheduled worker</text>
+<rect x="70" y="206" width="1660" height="35" rx="4" fill="#a44a4a"/><text x="85" y="229" fill="#111820" font-family="DejaVu Sans" font-size="17" font-weight="bold">neighbours:9000 | local neighbour stub</text>
+<rect x="70" y="245" width="1660" height="35" rx="4" fill="#bd5b47"/><text x="85" y="268" fill="#111820" font-family="DejaVu Sans" font-size="17" font-weight="bold">sun.net.www.http.HttpClient.parseHTTPHeader</text>
+<rect x="70" y="284" width="1660" height="35" rx="4" fill="#d0714d"/><text x="85" y="307" fill="#111820" font-family="DejaVu Sans" font-size="17" font-weight="bold">java.io.BufferedInputStream.read / read1 / fill</text>
+<rect x="70" y="323" width="1660" height="35" rx="4" fill="#e29b56"/><text x="85" y="346" fill="#111820" font-family="DejaVu Sans" font-size="17" font-weight="bold">java.net.Socket$SocketInputStream.read</text>
+<text x="70" y="405" fill="#f2f5f7" font-family="DejaVu Sans" font-size="22" font-weight="bold">APP-2 — 5,404 events | 273.47s cumulative | mean 50.60ms/event</text>
+<rect x="70" y="427" width="1660" height="35" rx="4" fill="#8e3b46"/><text x="85" y="450" fill="#111820" font-family="DejaVu Sans" font-size="17" font-weight="bold">scheduling-1 | serialized scheduled worker</text>
+<rect x="70" y="466" width="1660" height="35" rx="4" fill="#a44a4a"/><text x="85" y="489" fill="#111820" font-family="DejaVu Sans" font-size="17" font-weight="bold">neighbours:9000 | local neighbour stub</text>
+<rect x="70" y="505" width="1660" height="35" rx="4" fill="#bd5b47"/><text x="85" y="528" fill="#111820" font-family="DejaVu Sans" font-size="17" font-weight="bold">sun.net.www.http.HttpClient.parseHTTPHeader</text>
+<rect x="70" y="544" width="1660" height="35" rx="4" fill="#d0714d"/><text x="85" y="567" fill="#111820" font-family="DejaVu Sans" font-size="17" font-weight="bold">java.io.BufferedInputStream.read / read1 / fill</text>
+<rect x="70" y="583" width="1660" height="35" rx="4" fill="#e29b56"/><text x="85" y="606" fill="#111820" font-family="DejaVu Sans" font-size="17" font-weight="bold">java.net.Socket$SocketInputStream.read</text>
+<text x="70" y="652" fill="#bdc8d1" font-family="DejaVu Sans" font-size="15">Cumulative blocked-thread time; not CPU time. Replica totals are not additive elapsed request latency.</text>
+</svg>
