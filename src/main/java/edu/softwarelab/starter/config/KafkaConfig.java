@@ -17,7 +17,6 @@ import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
-import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.kafka.listener.ContainerProperties;
@@ -172,18 +171,4 @@ public class KafkaConfig {
         return factory;
     }
 
-    /* -----------------------------------------------------------------
-     * KafkaAdmin — used by HealthController for the readiness probe.
-     * In Spring Boot 4.x with spring-kafka 4.x, this bean is NOT
-     * auto-configured by default, so we declare it explicitly.
-     * ----------------------------------------------------------------- */
-    @Bean
-    public KafkaAdmin kafkaAdmin() {
-        Map<String, Object> configs = new HashMap<>();
-        configs.put(org.apache.kafka.clients.admin.AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG,
-                bootstrapServers);
-        KafkaAdmin admin = new KafkaAdmin(configs);
-        log.info("Kafka admin configured bootstrap={}", bootstrapServers);
-        return admin;
-    }
 }

@@ -46,6 +46,7 @@ public class S4RiskAssessmentClient {
     private final String username;
     private final String password;
     private final int maxAttempts;
+    private final boolean configured;
 
     private String accessToken;
     private String refreshToken;
@@ -67,7 +68,7 @@ public class S4RiskAssessmentClient {
     @Autowired
     public S4RiskAssessmentClient(
             RestClient.Builder builder,
-            @Value("${s4.rsk.base-url:http://risk:8084}") String baseUrl,
+            @Value("${s4.rsk.base-url:}") String baseUrl,
             @Value("${s4.rsk.username:}") String username,
             @Value("${s4.rsk.password:}") String password,
             @Value("${s4.rsk.connect-timeout-ms:500}") int connectTimeoutMs,
@@ -77,7 +78,10 @@ public class S4RiskAssessmentClient {
         if (connectTimeoutMs < 1 || readTimeoutMs < 1 || maxAttempts < 1 || maxAttempts > 3) {
             throw new IllegalArgumentException("S4 HTTP timeout/retry settings are outside safe bounds");
         }
-        URI endpoint = validateBaseUri(baseUrl, allowInsecureHttp);
+        boolean endpointConfigured = baseUrl != null && !baseUrl.isBlank();
+        URI endpoint = endpointConfigured
+                ? validateBaseUri(baseUrl, allowInsecureHttp)
+                : URI.create("https://s4-not-configured.invalid");
         log.info("s4_risk_endpoint scheme={} host={} port={}",
                 endpoint.getScheme(), endpoint.getHost(),
                 endpoint.getPort() < 0 ? ("https".equalsIgnoreCase(endpoint.getScheme()) ? 443 : 80) : endpoint.getPort());
@@ -85,9 +89,14 @@ public class S4RiskAssessmentClient {
         requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
         requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
         this.restClient = builder.requestFactory(requestFactory).baseUrl(endpoint.toString()).build();
-        this.username = username;
-        this.password = password;
+        this.username = username == null ? "" : username;
+        this.password = password == null ? "" : password;
         this.maxAttempts = maxAttempts;
+        this.configured = endpointConfigured
+                && !this.username.isBlank() && !this.password.isBlank();
+        if (!this.configured) {
+            log.warn("s4_risk_client state=disabled reason=configuration_missing");
+        }
     }
 
     private static URI validateBaseUri(String baseUrl, boolean allowInsecureHttp) {
@@ -107,11 +116,27 @@ public class S4RiskAssessmentClient {
         }
         boolean loopback = "localhost".equalsIgnoreCase(host)
                 || "127.0.0.1".equals(host) || "::1".equals(host);
-        if (!"https".equalsIgnoreCase(scheme) && !loopback && !allowInsecureHttp) {
+        boolean platformRiskService = "risk".equalsIgnoreCase(host)
+                && uri.getPort() == 8084;
+        boolean platformHostGateway = "host.docker.internal".equalsIgnoreCase(host)
+                && uri.getPort() == 8084;
+        if (!"https".equalsIgnoreCase(scheme) && !loopback
+                && !platformRiskService && !platformHostGateway && !allowInsecureHttp) {
             throw new IllegalArgumentException(
-                    "S4 must use HTTPS outside loopback; S4_RSK_ALLOW_INSECURE_HTTP is development-only");
+                    "S4 must use HTTPS outside loopback or the isolated risk:8084 endpoint; "
+                            + "S4_RSK_ALLOW_INSECURE_HTTP is development-only");
         }
         return uri;
+    }
+
+    public boolean isConfigured() {
+        return configured;
+    }
+
+    private void ensureConfigured() {
+        if (!configured) {
+            throw new S4ConfigurationException("S4 risk assessment is not configured");
+        }
     }
 
     /** Create an assessment; the same idempotency key must be reused on retries. */
@@ -123,6 +148,7 @@ public class S4RiskAssessmentClient {
         if (idempotencyKey == null) {
             throw new IllegalArgumentException("S4 Idempotency-Key UUID is required");
         }
+        ensureConfigured();
 
         for (int authAttempt = 0; authAttempt < 2; authAttempt++) {
             String token = accessToken(correlationId);
@@ -163,6 +189,7 @@ public class S4RiskAssessmentClient {
         if (decisionId == null) {
             throw new IllegalArgumentException("decision_id is required");
         }
+        ensureConfigured();
         for (int authAttempt = 0; authAttempt < 2; authAttempt++) {
             String token = accessToken(correlationId);
             try {

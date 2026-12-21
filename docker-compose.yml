@@ -90,10 +90,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      kafka:
-        condition: service_healthy
-      kafka-init:
-        condition: service_completed_successfully
     environment: &app-environment
       DB_HOST: db
       # DB_PORT in .env is the host-published port; container-to-container stays on 5432.
@@ -155,10 +151,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      kafka:
-        condition: service_healthy
-      kafka-init:
-        condition: service_completed_successfully
     environment: *app-environment
     extra_hosts:
       - "host.docker.internal:host-gateway"

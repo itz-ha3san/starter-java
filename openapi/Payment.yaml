@@ -39,11 +39,11 @@ paths:
   /ready:
     get:
       operationId: getReady
-      summary: Readiness probe (checks DB + Kafka)
+      summary: Readiness probe (checks S3 PostgreSQL only)
       tags: [health]
       responses:
         '200':
-          description: All dependencies ready
+          description: S3 PostgreSQL is ready; downstream provider and Kafka outages do not affect base readiness
           content:
             application/json:
               schema:
@@ -465,7 +465,7 @@ components:
       properties:
         status:
           type: string
-          enum: [ok]
+          enum: [ok, degraded]
         dependencies:
           type: object
           additionalProperties:
@@ -898,6 +898,7 @@ components:
             - IDEMPOTENCY_KEY_REUSED
             - SERVICE_UNAVAILABLE
             - UPSTREAM_TIMEOUT
+            - INTERNAL_ERROR
         detail:
           type: string
         correlation_id:

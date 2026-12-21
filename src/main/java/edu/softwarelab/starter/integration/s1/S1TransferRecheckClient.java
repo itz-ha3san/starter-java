@@ -42,7 +42,7 @@ public class S1TransferRecheckClient {
         }
         // The client is not used while revalidation is disabled. Internal Compose
         // HTTP service discovery is acceptable only in that inactive state.
-        if (enabled) validateBaseUrl(baseUrl);
+        if (enabled && baseUrl != null && !baseUrl.isBlank()) validateBaseUrl(baseUrl);
         var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory() {
             @Override
             protected void prepareConnection(HttpURLConnection connection, String httpMethod)
@@ -54,7 +54,9 @@ public class S1TransferRecheckClient {
         };
         factory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
         factory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
-        this.restClient = builder.baseUrl(baseUrl).requestFactory(factory).build();
+        String effectiveBaseUrl = baseUrl == null || baseUrl.isBlank()
+                ? "https://s1-not-configured.invalid" : baseUrl;
+        this.restClient = builder.baseUrl(effectiveBaseUrl).requestFactory(factory).build();
         this.tokenClient = tokenClient;
     }
 

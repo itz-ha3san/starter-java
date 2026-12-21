@@ -164,6 +164,60 @@ public class GlobalExceptionHandler {
                 "A required service is temporarily unavailable");
     }
 
+    @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4ConfigurationException.class)
+    public ResponseEntity<ProblemDetail> handleS4Configuration(
+            edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4ConfigurationException ignored) {
+        log.error("S4 risk assessment capability is not configured");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Risk assessment unavailable",
+                "The risk assessment dependency is not configured");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4UnavailableException.class)
+    public ResponseEntity<ProblemDetail> handleS4Unavailable(
+            edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4UnavailableException ignored) {
+        log.warn("S4 risk assessment dependency is unavailable");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Risk assessment unavailable",
+                "The risk assessment dependency is temporarily unavailable");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4AuthenticationException.class)
+    public ResponseEntity<ProblemDetail> handleS4Authentication(
+            edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4AuthenticationException ignored) {
+        log.error("S4 rejected the configured service credentials");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Risk assessment unavailable",
+                "The risk assessment dependency rejected its service identity");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4ForbiddenException.class)
+    public ResponseEntity<ProblemDetail> handleS4Forbidden(
+            edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4ForbiddenException ignored) {
+        log.error("S4 service identity is missing the required permission");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Risk assessment unavailable",
+                "The risk assessment dependency is not authorized for this operation");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4RequestRejectedException.class)
+    public ResponseEntity<ProblemDetail> handleS4RequestRejected(
+            edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4RequestRejectedException ignored) {
+        log.error("S4 rejected the risk assessment request");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Risk assessment unavailable",
+                "The risk assessment dependency could not process the request");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4NotFoundException.class)
+    public ResponseEntity<ProblemDetail> handleS4NotFound(
+            edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4NotFoundException ignored) {
+        return problem(HttpStatus.NOT_FOUND, "NOT_FOUND", "Risk assessment not found",
+                "The requested risk assessment was not found");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4ConflictException.class)
+    public ResponseEntity<ProblemDetail> handleS4Conflict(
+            edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4ConflictException ignored) {
+        return problem(HttpStatus.CONFLICT, "CONFLICT", "Risk assessment conflict",
+                "The risk assessment request conflicts with an existing idempotent operation");
+    }
+
     @ExceptionHandler(S1ServiceTokenClient.ConfigurationException.class)
     public ResponseEntity<ProblemDetail> handleS1RecheckConfiguration(
             S1ServiceTokenClient.ConfigurationException ignored) {
