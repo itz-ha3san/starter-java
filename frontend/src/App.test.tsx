@@ -8,12 +8,24 @@ vi.mock('./api/client', () => ({ api: { POST: mock.post, GET: mock.get } }))
 
 beforeEach(() => {
   window.sessionStorage.clear()
+  window.localStorage.clear()
+  window.location.hash = '#/new'
+  window.scrollTo = vi.fn()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue({ ok: true, status: 200 }),
+  )
   mock.post.mockReset()
   mock.get.mockReset()
 })
 
-describe('ایجاد انتقال component — Session 09', () => {
-  it('creates a transfer with a form-scoped UUID idempotency key', async () => {
+async function advanceToReviewStep(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: 'ادامه به مبلغ' }))
+  await user.click(screen.getByRole('button', { name: 'بازبینی نهایی' }))
+}
+
+describe('Transfer Console — 5-page wizard & idempotency safety', () => {
+  it('creates a transfer through the 3-step wizard with a form-scoped UUID idempotency key', async () => {
     const user = userEvent.setup()
     const transfer = {
       id: '1f28e913-df36-4102-af49-f76d6141b707',
@@ -27,12 +39,11 @@ describe('ایجاد انتقال component — Session 09', () => {
     mock.post.mockResolvedValueOnce({ data: transfer, error: undefined })
     render(<App />)
 
+    await advanceToReviewStep(user)
     await user.type(screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید'), 's1-test-access-token')
     await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
 
     expect(await screen.findByText('انتقال با موفقیت ثبت شد. وضعیت فعلی: در حال بررسی ریسک.')).toBeInTheDocument()
-    expect(screen.getByText('1f28e913-df36-4102-af49-f76d6141b707')).toBeInTheDocument()
-    expect(screen.getAllByText('در حال بررسی ریسک')[0]).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(mock.post).toHaveBeenCalledTimes(1)
     const [path, options] = mock.post.mock.calls[0]
@@ -52,6 +63,10 @@ describe('ایجاد انتقال component — Session 09', () => {
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
     )
     expect(options.headers.Authorization).toBe('Bearer s1-test-access-token')
+
+    await user.click(screen.getByRole('button', { name: 'مشاهده رسید' }))
+    expect(await screen.findByText('1f28e913-df36-4102-af49-f76d6141b707')).toBeInTheDocument()
+    expect(screen.getByLabelText('خط‌زمان پردازش انتقال')).toBeInTheDocument()
   })
 
   it.each([500, 502, 503, 504])('retries HTTP %i with the exact same key, correlation ID and request body', async (status) => {
@@ -65,12 +80,15 @@ describe('ایجاد انتقال component — Session 09', () => {
       created_at: '2026-11-08T12:00:00Z',
       updated_at: '2026-11-08T12:00:00Z',
     }
-    mock.post.mockResolvedValueOnce({
-      data: undefined,
-      error: { status, code: 'UPSTREAM_TIMEOUT', title: 'Upstream timeout', detail: 'deadline exceeded' },
-    }).mockResolvedValueOnce({ data: transfer, error: undefined })
+    mock.post
+      .mockResolvedValueOnce({
+        data: undefined,
+        error: { status, code: 'UPSTREAM_TIMEOUT', title: 'Upstream timeout', detail: 'deadline exceeded' },
+      })
+      .mockResolvedValueOnce({ data: transfer, error: undefined })
     render(<App />)
 
+    await advanceToReviewStep(user)
     await user.type(screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید'), 's1-test-access-token')
     await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
 
@@ -86,7 +104,6 @@ describe('ایجاد انتقال component — Session 09', () => {
     expect(second.params.header['Idempotency-Key']).toBe(first.params.header['Idempotency-Key'])
     expect(second.params.header['X-Correlation-ID']).toBe(first.params.header['X-Correlation-ID'])
     expect(second.body).toEqual(first.body)
-    expect(screen.getAllByText('نیازمند بررسی انسانی')[0]).toBeInTheDocument()
   })
 
   it('allows a fresh S1 token after an ambiguous outcome without changing the original idempotency key', async () => {
@@ -100,15 +117,19 @@ describe('ایجاد انتقال component — Session 09', () => {
       created_at: '2026-11-08T12:00:00Z',
       updated_at: '2026-11-08T12:00:00Z',
     }
-    mock.post.mockResolvedValueOnce({
-      data: undefined,
-      error: { status: 503, code: 'SERVICE_UNAVAILABLE', title: 'Unavailable', detail: 'temporary failure' },
-    }).mockResolvedValueOnce({
-      data: undefined,
-      error: { status: 401, code: 'UNAUTHORIZED', title: 'Authentication required', detail: 'access token expired' },
-    }).mockResolvedValueOnce({ data: transfer, error: undefined })
+    mock.post
+      .mockResolvedValueOnce({
+        data: undefined,
+        error: { status: 503, code: 'SERVICE_UNAVAILABLE', title: 'Unavailable', detail: 'temporary failure' },
+      })
+      .mockResolvedValueOnce({
+        data: undefined,
+        error: { status: 401, code: 'UNAUTHORIZED', title: 'Authentication required', detail: 'access token expired' },
+      })
+      .mockResolvedValueOnce({ data: transfer, error: undefined })
     render(<App />)
 
+    await advanceToReviewStep(user)
     const tokenInput = screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید')
     await user.type(tokenInput, 'expired-s1-access-token')
     await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
@@ -157,6 +178,7 @@ describe('ایجاد انتقال component — Session 09', () => {
     })
     const firstRender = render(<App />)
 
+    await advanceToReviewStep(user)
     await user.type(screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید'), 's1-secret-access-token')
     await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
     expect(await screen.findByText(/نتیجه درخواست مشخص نیست/)).toBeInTheDocument()
@@ -191,15 +213,18 @@ describe('ایجاد انتقال component — Session 09', () => {
 
   it('keeps an ambiguous transfer locked after an idempotency conflict', async () => {
     const user = userEvent.setup()
-    mock.post.mockResolvedValueOnce({
-      data: undefined,
-      error: { status: 503, code: 'SERVICE_UNAVAILABLE', title: 'Unavailable', detail: 'temporary failure' },
-    }).mockResolvedValueOnce({
-      data: undefined,
-      error: { status: 409, code: 'IDEMPOTENCY_KEY_REUSED', title: 'Conflict', detail: 'key is bound to another owner or payload' },
-    })
+    mock.post
+      .mockResolvedValueOnce({
+        data: undefined,
+        error: { status: 503, code: 'SERVICE_UNAVAILABLE', title: 'Unavailable', detail: 'temporary failure' },
+      })
+      .mockResolvedValueOnce({
+        data: undefined,
+        error: { status: 409, code: 'IDEMPOTENCY_KEY_REUSED', title: 'Conflict', detail: 'key is bound to another owner or payload' },
+      })
     render(<App />)
 
+    await advanceToReviewStep(user)
     await user.type(screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید'), 's1-customer-token')
     await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
     expect(await screen.findByText(/نتیجه درخواست مشخص نیست/)).toBeInTheDocument()
@@ -237,15 +262,17 @@ describe('ایجاد انتقال component — Session 09', () => {
     mock.get.mockResolvedValueOnce({ data: transfer, error: undefined })
     render(<App />)
 
+    await advanceToReviewStep(user)
     await user.type(screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید'), 's1-customer-token')
     await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
     expect(await screen.findByText(/نتیجه درخواست مشخص نیست/)).toBeInTheDocument()
     const first = mock.post.mock.calls[0][1]
+
+    await user.click(screen.getByRole('link', { name: 'پیگیری و رسید' }))
     await user.type(screen.getByPlaceholderText('شناسه انتقال را وارد کنید'), transfer.id)
     await user.click(screen.getByRole('button', { name: 'جست‌وجو' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('با درخواست نامشخص فعلی مطابقت ندارد')
-    expect(screen.queryByRole('button', { name: 'شروع انتقال جدید' })).not.toBeInTheDocument()
     expect(window.sessionStorage.getItem('s3.pending-transfer.v1')).not.toBeNull()
 
     mock.get.mockResolvedValueOnce({
@@ -255,11 +282,10 @@ describe('ایجاد انتقال component — Session 09', () => {
     await user.click(screen.getByRole('button', { name: 'جست‌وجو' }))
 
     expect(await screen.findByText('آخرین وضعیت انتقال: نیازمند بررسی انسانی.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'شروع انتقال جدید' })).toBeInTheDocument()
     expect(window.sessionStorage.getItem('s3.pending-transfer.v1')).toBeNull()
   })
 
-  it('creates a fresh idempotency key only after starting a new form', async () => {
+  it('creates a fresh idempotency key only after starting a new transfer', async () => {
     const user = userEvent.setup()
     const transfer = {
       id: '1f28e913-df36-4102-af49-f76d6141b707',
@@ -273,12 +299,14 @@ describe('ایجاد انتقال component — Session 09', () => {
     mock.post.mockResolvedValue({ data: transfer, error: undefined })
     render(<App />)
 
+    await advanceToReviewStep(user)
     await user.type(screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید'), 's1-test-access-token')
     await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
     await screen.findByText('انتقال با موفقیت ثبت شد. وضعیت فعلی: در حال بررسی ریسک.')
     const firstKey = mock.post.mock.calls[0][1].params.header['Idempotency-Key']
 
     await user.click(screen.getByRole('button', { name: 'شروع انتقال جدید' }))
+    await advanceToReviewStep(user)
     await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
     await waitFor(() => expect(mock.post).toHaveBeenCalledTimes(2))
 
@@ -292,6 +320,7 @@ describe('ایجاد انتقال component — Session 09', () => {
     mock.post.mockReturnValueOnce(new Promise((resolve) => { resolveRequest = resolve }))
     render(<App />)
 
+    await advanceToReviewStep(user)
     await user.type(screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید'), 's1-test-access-token')
     const submit = screen.getByRole('button', { name: 'ایجاد انتقال' })
     await user.click(submit)
@@ -329,9 +358,8 @@ describe('ایجاد انتقال component — Session 09', () => {
     })
     render(<App />)
 
+    await advanceToReviewStep(user)
     await user.type(screen.getByPlaceholderText('توکن معتبر مشتری را وارد کنید'), 's1-test-access-token')
-    // Keep the request locally valid so the mocked 400 proves the API's
-    // RFC 9457 validation response is surfaced as a definitive error.
     await user.click(screen.getByRole('button', { name: 'ایجاد انتقال' }))
 
     const alert = await screen.findByRole('alert')

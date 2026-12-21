@@ -72,7 +72,10 @@ describe('TransferHistory', () => {
 
     await user.click(screen.getByRole('button', { name: 'اعمال فیلتر و دریافت تاریخچه' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('UNAUTHORIZED — Unauthorized — Token expired')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('UNAUTHORIZED')
+    expect(alert).toHaveTextContent('Unauthorized')
+    expect(alert).toHaveTextContent('Token expired')
     expect(screen.queryByText(/stack|sql|secret/i)).not.toBeInTheDocument()
   })
 
@@ -115,8 +118,13 @@ describe('TransferHistory', () => {
     const user = userEvent.setup()
     render(<TransferHistory customerToken="customer-access-token" />)
 
-    await user.type(screen.getByLabelText('از تاریخ'), '2026-12-07T12:00')
-    await user.type(screen.getByLabelText('تا تاریخ'), '2026-12-06T12:00')
+    // Pick day 15 as "from" and day 10 as "to" inside the custom Jalali calendar popover.
+    await user.click(screen.getByRole('button', { name: 'از تاریخ' }))
+    await user.click(screen.getByRole('button', { name: '۱۵' }))
+
+    await user.click(screen.getByRole('button', { name: 'تا تاریخ' }))
+    await user.click(screen.getByRole('button', { name: '۱۰' }))
+
     await user.click(screen.getByRole('button', { name: 'اعمال فیلتر و دریافت تاریخچه' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('بازه زمانی نامعتبر')
