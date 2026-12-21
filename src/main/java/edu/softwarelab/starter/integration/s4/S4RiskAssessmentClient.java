@@ -107,9 +107,16 @@ public class S4RiskAssessmentClient {
         }
         boolean loopback = "localhost".equalsIgnoreCase(host)
                 || "127.0.0.1".equals(host) || "::1".equals(host);
-        if (!"https".equalsIgnoreCase(scheme) && !loopback && !allowInsecureHttp) {
+        // The labbank-platform verification stack reaches S4 through the isolated
+        // Docker Compose service DNS name `risk` on its declared port 8084.
+        // Keep this exception exact; arbitrary hosts and ports remain HTTPS-only.
+        boolean platformRiskService = "risk".equalsIgnoreCase(host)
+                && uri.getPort() == 8084;
+        if (!"https".equalsIgnoreCase(scheme) && !loopback
+                && !platformRiskService && !allowInsecureHttp) {
             throw new IllegalArgumentException(
-                    "S4 must use HTTPS outside loopback; S4_RSK_ALLOW_INSECURE_HTTP is development-only");
+                    "S4 must use HTTPS outside loopback or the isolated risk:8084 endpoint; "
+                            + "S4_RSK_ALLOW_INSECURE_HTTP is development-only");
         }
         return uri;
     }
