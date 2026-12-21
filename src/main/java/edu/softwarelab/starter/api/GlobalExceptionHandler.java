@@ -288,7 +288,7 @@ public class GlobalExceptionHandler {
                     "The operation conflicts with an existing resource or invariant");
         }
         if ("40001".equals(sqlState) || "40P01".equals(sqlState)) {
-            log.warn("Database transaction conflict exhausted retry boundary sql_state={}", sqlState, error);
+            log.warn("Database transaction conflict exhausted retry boundary sql_state={}", sqlState);
             return problem(HttpStatus.CONFLICT, "CONFLICT", "Concurrent transaction conflict",
                     "The transaction could not be completed because of concurrent database activity; retry the request");
         }
