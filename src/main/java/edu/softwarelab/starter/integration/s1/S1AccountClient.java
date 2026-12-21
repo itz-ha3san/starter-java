@@ -74,9 +74,16 @@ public class S1AccountClient {
         }
         boolean loopback = "localhost".equalsIgnoreCase(host)
                 || "127.0.0.1".equals(host) || "::1".equals(host);
-        if (!"https".equalsIgnoreCase(scheme) && !loopback && !allowInsecureHttp) {
+        // The labbank-platform verification stack reaches S1 through the isolated
+        // Docker Compose service DNS name `account` on its declared port 8081.
+        // Keep this exception exact; arbitrary hosts and ports remain HTTPS-only.
+        boolean platformAccountService = "account".equalsIgnoreCase(host)
+                && uri.getPort() == 8081;
+        if (!"https".equalsIgnoreCase(scheme) && !loopback
+                && !platformAccountService && !allowInsecureHttp) {
             throw new IllegalArgumentException(
-                    "S1 must use HTTPS outside loopback; S1_ALLOW_INSECURE_HTTP is development-only");
+                    "S1 must use HTTPS outside loopback or the isolated account:8081 endpoint; "
+                            + "S1_ALLOW_INSECURE_HTTP is development-only");
         }
         return uri;
     }

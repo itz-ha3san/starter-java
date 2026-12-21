@@ -41,7 +41,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ProblemDetail> handleIllegalArgument(IllegalArgumentException ex) {
-        log.debug("Rejected invalid request: {}", ex.getMessage());
+        log.debug("Rejected invalid request");
         return problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Invalid request",
                 "Request contains invalid or incomplete fields");
     }
@@ -82,7 +82,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(S1TransferAccountCheckService.TransferNotAllowedException.class)
     public ResponseEntity<ProblemDetail> handleTransferNotAllowed(
             S1TransferAccountCheckService.TransferNotAllowedException ex) {
-        log.info("Transfer rejected by account eligibility rules: {}", ex.getMessage());
+        log.info("Transfer rejected by account eligibility rules");
         return problem(HttpStatus.FORBIDDEN, "FORBIDDEN", "Transfer not allowed",
                 "The transfer is not allowed for the supplied accounts or amount");
     }
@@ -125,7 +125,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(S1AccountClient.S1AuthenticationException.class)
     public ResponseEntity<ProblemDetail> handleS1Authentication(S1AccountClient.S1AuthenticationException ex) {
-        log.warn("S1 rejected the customer authentication token", ex);
+        log.warn("S1 rejected the customer authentication token");
         return problem(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Authentication failed",
                 "The customer authentication token was rejected");
     }
@@ -137,14 +137,14 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(S1AccountClient.S1RequestRejectedException.class)
     public ResponseEntity<ProblemDetail> handleS1RequestRejected(S1AccountClient.S1RequestRejectedException ex) {
-        log.error("S1 rejected the transfer-check request", ex);
+        log.error("S1 rejected the transfer-check request");
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Upstream service unavailable",
                 "A required service could not process the request");
     }
 
     @ExceptionHandler(S1AccountClient.S1TimeoutException.class)
     public ResponseEntity<ProblemDetail> handleS1Timeout(S1AccountClient.S1TimeoutException ex) {
-        log.warn("S1 transfer-check exceeded the configured timeout", ex);
+        log.warn("S1 request exceeded the configured timeout");
         return problem(HttpStatus.GATEWAY_TIMEOUT, "UPSTREAM_TIMEOUT", "Upstream timeout",
                 "The account-check dependency did not respond before the deadline");
     }
@@ -152,14 +152,14 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4TimeoutException.class)
     public ResponseEntity<ProblemDetail> handleS4Timeout(
             edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4TimeoutException ex) {
-        log.warn("S4 risk assessment exceeded the configured timeout", ex);
+        log.warn("S4 risk assessment exceeded the configured timeout");
         return problem(HttpStatus.GATEWAY_TIMEOUT, "UPSTREAM_TIMEOUT", "Upstream timeout",
                 "The risk dependency did not respond before the deadline");
     }
 
     @ExceptionHandler(S1AccountClient.S1UnavailableException.class)
     public ResponseEntity<ProblemDetail> handleS1Unavailable(S1AccountClient.S1UnavailableException ex) {
-        log.error("S1 transfer-check dependency is unavailable", ex);
+        log.error("S1 transfer-check dependency is unavailable");
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Upstream service unavailable",
                 "A required service is temporarily unavailable");
     }
@@ -238,7 +238,9 @@ public class GlobalExceptionHandler {
             return problem(HttpStatus.CONFLICT, "CONFLICT", "Concurrent transaction conflict",
                     "The transaction could not be completed because of concurrent database activity; retry the request");
         }
-        log.error("Database operation failed sql_state={}", sqlState == null ? "-" : sqlState, error);
+        log.error("Database operation failed sql_state={} exception_type={}",
+                sqlState == null ? "-" : sqlState,
+                error == null ? "unknown" : error.getClass().getSimpleName());
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Service unavailable",
                 "The operation could not be durably committed; retry the identical request");
     }
@@ -259,8 +261,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ProblemDetail> handleGeneric(Exception ex, WebRequest req) {
-        log.error("Unhandled exception on {}", req.getDescription(false), ex);
-        return problem(HttpStatus.INTERNAL_SERVER_ERROR, "SERVICE_UNAVAILABLE", "Internal server error",
+        log.error("Unhandled exception type={}", ex.getClass().getSimpleName());
+        return problem(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Internal server error",
                 "An unexpected error occurred");
     }
 

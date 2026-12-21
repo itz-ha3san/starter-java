@@ -1,10 +1,13 @@
 package edu.softwarelab.starter.api;
 
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import edu.softwarelab.starter.config.CorrelationIdFilter;
 import edu.softwarelab.starter.integration.s1.S1AccountClient;
 import java.sql.SQLException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -19,12 +22,14 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 class GlobalExceptionHandlerTest {
+    private static final String TEST_CORRELATION_ID = "462f4cc8-a7de-4dee-8b4f-d3cd606f1123";
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders.standaloneSetup(new ExceptionTestController())
                 .setControllerAdvice(new GlobalExceptionHandler())
+                .addFilters(new CorrelationIdFilter())
                 .build();
     }
 
@@ -96,19 +101,24 @@ class GlobalExceptionHandlerTest {
 
     @Test
     void mapsUnexpectedExceptionToSafeGenericProblem() throws Exception {
-        expectProblem("/test/unexpected", 500, "SERVICE_UNAVAILABLE",
+        expectProblem("/test/unexpected", 500, "INTERNAL_ERROR",
                 "An unexpected error occurred");
     }
 
     private void expectProblem(String path, int statusCode, String code, String detail)
             throws Exception {
-        mockMvc.perform(get(path))
+        mockMvc.perform(get(path).header(CorrelationIdFilter.HEADER_NAME, TEST_CORRELATION_ID))
                 .andExpect(status().is(statusCode))
                 .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
                 .andExpect(jsonPath("$.status").value(statusCode))
                 .andExpect(jsonPath("$.code").value(code))
                 .andExpect(jsonPath("$.detail").value(detail))
-                .andExpect(jsonPath("$.correlation_id").isNotEmpty());
+                .andExpect(jsonPath("$.correlation_id").value(TEST_CORRELATION_ID))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string(CorrelationIdFilter.HEADER_NAME, TEST_CORRELATION_ID))
+                .andExpect(content().string(not(containsString("PRIVATE"))))
+                .andExpect(content().string(not(containsString("IllegalStateException"))))
+                .andExpect(content().string(not(containsString("SQLException"))));
     }
 
     @RestController
