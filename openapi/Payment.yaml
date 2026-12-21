@@ -55,7 +55,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: S3's own PostgreSQL is unavailable; the process remains live but is not ready for durable operations.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
   /webhooks/s5/settlement:
     post:
       operationId: receiveS5SettlementWebhook
