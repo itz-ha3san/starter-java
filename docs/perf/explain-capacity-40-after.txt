@@ -1,0 +1,35 @@
+-- EXPLAIN repetition 1
+                                                                QUERY PLAN
+-------------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using uq_transfers_idempotency_key on transfers  (cost=0.42..8.44 rows=1 width=1693) (actual time=0.035..0.037 rows=0 loops=1)
+   Index Cond: ((idempotency_key)::text = 's11-explain-miss-not-present'::text)
+   Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=268
+ Planning Time: 1.659 ms
+ Execution Time: 0.095 ms
+(7 rows)
+
+-- EXPLAIN repetition 2
+                                                                QUERY PLAN
+-------------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using uq_transfers_idempotency_key on transfers  (cost=0.42..8.44 rows=1 width=1693) (actual time=0.029..0.032 rows=0 loops=1)
+   Index Cond: ((idempotency_key)::text = 's11-explain-miss-not-present'::text)
+   Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=268
+ Planning Time: 1.395 ms
+ Execution Time: 0.071 ms
+(7 rows)
+
+-- EXPLAIN repetition 3
+                                                                QUERY PLAN
+-------------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using uq_transfers_idempotency_key on transfers  (cost=0.42..8.44 rows=1 width=1693) (actual time=0.029..0.031 rows=0 loops=1)
+   Index Cond: ((idempotency_key)::text = 's11-explain-miss-not-present'::text)
+   Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=268
+ Planning Time: 1.418 ms
+ Execution Time: 0.070 ms
+(7 rows)

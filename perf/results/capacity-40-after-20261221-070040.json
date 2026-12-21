@@ -1,0 +1,16 @@
+{
+  "name": "capacity-40-after",
+  "time": "2026-12-21T07:00:40.225Z",
+  "offered_rps": 40,
+  "duration_s": 180,
+  "p50_ms": 48.9,
+  "p95_ms": 58.3,
+  "p99_ms": 64.6,
+  "max_ms": 96.5,
+  "throughput_rps": 40,
+  "error_rate": 0,
+  "checks_pass_rate": 1,
+  "dropped_iterations": 0,
+  "nfr_p95_ms": 800,
+  "nfr_met": true
+}
