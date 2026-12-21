@@ -45,31 +45,17 @@ class S4RiskAssessmentClientTest {
     }
 
     @Test
-    void acceptsPlatformRiskDockerDnsOverHttpWithoutGlobalOverride() {
-        assertDoesNotThrow(() -> new S4RiskAssessmentClient(
-                RestClient.builder(), "http://risk:8084", "s3-payment", "test-password",
-                500, 2_000, 3, false));
-    }
-
-    @Test
-    void rejectsRiskDockerDnsOnUnexpectedPort() {
-        assertThrows(IllegalArgumentException.class,
-                () -> new S4RiskAssessmentClient(
-                        RestClient.builder(), "http://risk:8085", "s3-payment", "test-password"));
-    }
-
-    @Test
-    void rejectsArbitraryNonLoopbackHttpByDefault() {
+    void rejectsNonLoopbackHttpEndpointByDefault() {
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
                 () -> new S4RiskAssessmentClient(
-                        RestClient.builder(), "http://risk.example.test:8084", "s3-payment", "test-password"));
+                        RestClient.builder(), "http://risk:8084", "s3-payment", "test-password"));
         assertTrue(error.getMessage().contains("S4 must use HTTPS outside loopback"));
     }
 
     @Test
     void permitsNonLoopbackHttpOnlyWhenExplicitDevelopmentOverrideIsEnabled() {
         assertDoesNotThrow(() -> new S4RiskAssessmentClient(
-                RestClient.builder(), "http://risk.example.test:8084", "s3-payment", "test-password",
+                RestClient.builder(), "http://risk:8084", "s3-payment", "test-password",
                 500, 2_000, 3, true));
     }
 
