@@ -37,7 +37,7 @@ export async function checkServiceHealth(): Promise<ServiceHealth> {
       liveness: 'online',
       readiness: 'online',
       checkedAt,
-      detail: 'سرویس S3 و وابستگی‌های DB و Kafka آماده‌اند.',
+      detail: 'سرویس S3 و پایگاه‌داده PostgreSQL آماده‌اند.',
     }
   }
 

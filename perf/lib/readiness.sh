@@ -109,7 +109,9 @@ perf_probe_kafka_group() {
 
 perf_probe_stack() {
   local -a compose=("$@")
-  local ready_regex='"status"[[:space:]]*:[[:space:]]*"ok".*"db"[[:space:]]*:[[:space:]]*"up".*"kafka"[[:space:]]*:[[:space:]]*"up"'
+  # Base S3 readiness is PostgreSQL-only. Kafka is checked independently below
+  # via the consumer-group stability probe because benchmark traffic requires consumers.
+  local ready_regex='"status"[[:space:]]*:[[:space:]]*"ok".*"db"[[:space:]]*:[[:space:]]*"up"'
   local grafana_regex='"database"[[:space:]]*:[[:space:]]*"ok"'
 
   perf_readiness_failures=()
@@ -164,7 +166,7 @@ perf_wait_for_stack() {
     perf_probe_stack "${compose[@]}"
 
     if (( ${#perf_readiness_failures[@]} == 0 )); then
-      echo "Stack ready: both S3 replicas report DB/Kafka up; Prometheus has 2 healthy targets; Grafana database is ok."
+      echo "Stack ready: both S3 replicas report PostgreSQL readiness; Kafka group is stable; Prometheus has 2 healthy targets; Grafana database is ok."
       "${compose[@]}" ps
       return 0
     fi
