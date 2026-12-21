@@ -107,6 +107,19 @@ class S2RestHoldClientTest {
     }
 
     @Test
+    void missingS2EndpointDisablesOnlyHoldOperations() {
+        S2RestHoldClient unconfigured = new S2RestHoldClient(
+                "", 500, 1_000, 1, 900, "test-token");
+
+        S2RestHoldClient.S2HoldAuthenticationException error = assertThrows(
+                S2RestHoldClient.S2HoldAuthenticationException.class,
+                () -> unconfigured.createHold(ACCOUNT_ID, 2_500_000L, "IRR",
+                        TRANSFER_ID, CORRELATION_ID));
+
+        assertEquals(503, error.httpStatus());
+        s2Stub.verify(0, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH)));
+    }
+    @Test
     void refusesToSendServiceCredentialsOverNonLoopbackHttp() {
         assertThrows(IllegalArgumentException.class,
                 () -> new S2RestHoldClient("http://s2.internal:8082",

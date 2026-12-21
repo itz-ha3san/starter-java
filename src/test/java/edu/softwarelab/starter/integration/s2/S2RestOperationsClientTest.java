@@ -48,6 +48,18 @@ class S2RestOperationsClientTest {
     }
 
     @Test
+    void missingS2EndpointDisablesOnlyLedgerOperationRequests() {
+        S2RestOperationsClient unconfigured = new S2RestOperationsClient(
+                "", 500, 1_000, 1, "test-token");
+
+        S2RestOperationsClient.S2RestAuthenticationException error = assertThrows(
+                S2RestOperationsClient.S2RestAuthenticationException.class,
+                () -> unconfigured.getHold(HOLD_ID, CORRELATION_ID));
+
+        assertEquals(503, error.httpStatus());
+        s2Stub.verify(0, getRequestedFor(urlEqualTo(S2RestOperationsClient.HOLDS_PATH + "/" + HOLD_ID)));
+    }
+    @Test
     void releasesWithStableKeyAndAnOptionalEmptyBody() {
         s2Stub.stubFor(post(urlEqualTo(S2RestOperationsClient.HOLDS_PATH + "/" + HOLD_ID + "/release"))
                 .willReturn(okJson(holdResponse("RELEASED", null))));

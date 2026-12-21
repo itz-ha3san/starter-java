@@ -100,6 +100,24 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void mapsMissingS2HoldConfigurationToDependencyUnavailable() throws Exception {
+        expectProblem("/test/s2-hold-unavailable", 503, "SERVICE_UNAVAILABLE",
+                "The ledger Hold operation is temporarily unavailable");
+    }
+
+    @Test
+    void mapsMissingS2RestConfigurationToDependencyUnavailable() throws Exception {
+        expectProblem("/test/s2-rest-unavailable", 503, "SERVICE_UNAVAILABLE",
+                "The ledger operation is temporarily unavailable");
+    }
+
+    @Test
+    void mapsUnknownS2OutcomeToReconciliationRequired() throws Exception {
+        expectProblem("/test/s2-outcome-unknown", 503, "SERVICE_UNAVAILABLE",
+                "The ledger operation outcome could not be confirmed; reconcile the same idempotent operation before retrying");
+    }
+
+    @Test
     void mapsUnexpectedExceptionToSafeGenericProblem() throws Exception {
         expectProblem("/test/unexpected", 500, "INTERNAL_ERROR",
                 "An unexpected error occurred");
@@ -187,6 +205,23 @@ class GlobalExceptionHandlerTest {
                     new SQLException("commit outcome unknown", "08007"));
         }
 
+        @GetMapping("/test/s2-hold-unavailable")
+        void s2HoldUnavailable() {
+            throw new edu.softwarelab.starter.integration.s2.S2RestHoldClient.S2HoldAuthenticationException(
+                    503, new IllegalStateException("PRIVATE S2 credential detail"));
+        }
+
+        @GetMapping("/test/s2-rest-unavailable")
+        void s2RestUnavailable() {
+            throw new edu.softwarelab.starter.integration.s2.S2RestOperationsClient.S2RestAuthenticationException(
+                    503, new IllegalStateException("PRIVATE S2 credential detail"));
+        }
+
+        @GetMapping("/test/s2-outcome-unknown")
+        void s2OutcomeUnknown() {
+            throw new edu.softwarelab.starter.integration.s2.S2RestOperationsClient.S2RestOutcomeUnknownException(
+                    "PRIVATE S2 response detail");
+        }
         @GetMapping("/test/unexpected")
         void unexpected() {
             throw new IllegalStateException("PRIVATE stack or database detail");

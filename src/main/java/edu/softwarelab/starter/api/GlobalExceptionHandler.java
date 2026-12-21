@@ -218,6 +218,38 @@ public class GlobalExceptionHandler {
                 "The risk assessment request conflicts with an existing idempotent operation");
     }
 
+    @ExceptionHandler(edu.softwarelab.starter.integration.s2.S2RestHoldClient.S2HoldAuthenticationException.class)
+    public ResponseEntity<ProblemDetail> handleS2HoldAuthentication(
+            edu.softwarelab.starter.integration.s2.S2RestHoldClient.S2HoldAuthenticationException ignored) {
+        log.error("S2 REST Hold capability is not configured or its service identity was rejected");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Ledger unavailable",
+                "The ledger Hold operation is temporarily unavailable");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s2.S2RestOperationsClient.S2RestAuthenticationException.class)
+    public ResponseEntity<ProblemDetail> handleS2RestAuthentication(
+            edu.softwarelab.starter.integration.s2.S2RestOperationsClient.S2RestAuthenticationException ignored) {
+        log.error("S2 REST operation capability is not configured or its service identity was rejected");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Ledger unavailable",
+                "The ledger operation is temporarily unavailable");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s2.S2RestOperationsClient.S2RestOutcomeUnknownException.class)
+    public ResponseEntity<ProblemDetail> handleS2RestOutcomeUnknown(
+            edu.softwarelab.starter.integration.s2.S2RestOperationsClient.S2RestOutcomeUnknownException ignored) {
+        log.warn("S2 REST operation outcome could not be confirmed; reconciliation is required");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Ledger outcome unavailable",
+                "The ledger operation outcome could not be confirmed; reconcile the same idempotent operation before retrying");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s2.S2RestHoldClient.S2HoldOutcomeUnknownException.class)
+    public ResponseEntity<ProblemDetail> handleS2HoldOutcomeUnknown(
+            edu.softwarelab.starter.integration.s2.S2RestHoldClient.S2HoldOutcomeUnknownException ignored) {
+        log.warn("S2 REST Hold outcome could not be confirmed; reconciliation is required");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Ledger outcome unavailable",
+                "The ledger Hold outcome could not be confirmed; reconcile the same idempotent operation before retrying");
+    }
+
     @ExceptionHandler(S1ServiceTokenClient.ConfigurationException.class)
     public ResponseEntity<ProblemDetail> handleS1RecheckConfiguration(
             S1ServiceTokenClient.ConfigurationException ignored) {

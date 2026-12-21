@@ -38,25 +38,27 @@ public class S2RestOperationsClient {
     private final RestClient restClient;
     private final int maxAttempts;
     private final String serviceToken;
+    private final boolean configured;
 
     @Autowired
     public S2RestOperationsClient(
             RestClient.Builder builder,
-            @Value("${s2.rest.base-url:http://localhost:8082}") String baseUrl,
+            @Value("${s2.rest.base-url:}") String baseUrl,
             @Value("${s2.rest.connect-timeout-ms:500}") int connectTimeoutMs,
             @Value("${s2.rest.read-timeout-ms:2000}") int readTimeoutMs,
             @Value("${s2.rest.max-attempts:3}") int maxAttempts,
             @Value("${s2.rest.service-token:}") String serviceToken) {
-        if (baseUrl == null || baseUrl.isBlank()
-                || connectTimeoutMs < 1 || readTimeoutMs < 1
-                || maxAttempts < 1 || maxAttempts > 3) {
+        if (connectTimeoutMs < 1 || readTimeoutMs < 1 || maxAttempts < 1 || maxAttempts > 3) {
             throw new IllegalArgumentException("S2 REST client configuration is outside safe bounds");
         }
-        this.serviceToken = serviceToken == null ? "" : serviceToken;
+        boolean endpointConfigured = baseUrl != null && !baseUrl.isBlank();
+        String effectiveBaseUrl = endpointConfigured
+                ? baseUrl : "https://s2-not-configured.invalid";
+        this.serviceToken = serviceToken == null || serviceToken.isBlank() ? "" : serviceToken;
         if (!this.serviceToken.equals(this.serviceToken.trim())) {
             throw new IllegalArgumentException("S2 service token must not contain leading or trailing whitespace");
         }
-        URI endpoint = URI.create(baseUrl);
+        URI endpoint = URI.create(effectiveBaseUrl);
         String scheme = endpoint.getScheme();
         String host = endpoint.getHost();
         if (!endpoint.isAbsolute() || host == null || endpoint.getUserInfo() != null
@@ -81,8 +83,9 @@ public class S2RestOperationsClient {
                 .build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
-        this.restClient = builder.baseUrl(baseUrl).requestFactory(requestFactory).build();
+        this.restClient = builder.baseUrl(effectiveBaseUrl).requestFactory(requestFactory).build();
         this.maxAttempts = maxAttempts;
+        this.configured = endpointConfigured && !this.serviceToken.isBlank();
     }
 
     public S2RestOperationsClient(String baseUrl, int connectTimeoutMs, int readTimeoutMs,
@@ -413,9 +416,9 @@ public class S2RestOperationsClient {
     }
 
     private void requireServiceToken() {
-        if (serviceToken.isBlank()) {
-            throw new S2RestAuthenticationException(401,
-                    new IllegalStateException("S2 service token is not configured"));
+        if (!configured) {
+            throw new S2RestAuthenticationException(503,
+                    new IllegalStateException("S2 REST endpoint or service token is not configured"));
         }
     }
 
