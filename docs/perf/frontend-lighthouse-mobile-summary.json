@@ -1,0 +1,21 @@
+{
+  "source": "GitHub Actions Run #491 artifact s3-frontend-lighthouse-mobile",
+  "requested_url": "http://localhost:3000/",
+  "fetch_time_utc": "2026-12-20T20:15:21.946Z",
+  "mode": "Mobile",
+  "categories": {
+    "performance": 100,
+    "accessibility": 100,
+    "best_practices": 100,
+    "seo": 63
+  },
+  "metrics": {
+    "first_contentful_paint_ms": 750.911,
+    "largest_contentful_paint_ms": 750.911,
+    "total_blocking_time_ms": 0,
+    "cumulative_layout_shift": 0,
+    "speed_index_ms": 750.911
+  },
+  "request_count": 5,
+  "seo_note": "SEO score is reduced by the CI-local robots.txt Disallow: / setting. It is not a production SEO score."
+}

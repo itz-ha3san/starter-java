@@ -1,0 +1,42 @@
+[
+  {
+    "resource": "Document",
+    "status": 200,
+    "start_ms": 1.306,
+    "duration_ms": 1751,
+    "transfer_bytes": 929,
+    "resource_bytes": 691
+  },
+  {
+    "resource": "Main JavaScript",
+    "status": 200,
+    "start_ms": 34.167,
+    "duration_ms": 10038,
+    "transfer_bytes": 77967,
+    "resource_bytes": 248535
+  },
+  {
+    "resource": "Stylesheet",
+    "status": 200,
+    "start_ms": 34.516,
+    "duration_ms": 1571,
+    "transfer_bytes": 2451,
+    "resource_bytes": 7047
+  },
+  {
+    "resource": "Inline SVG",
+    "status": 200,
+    "start_ms": 81.245,
+    "duration_ms": 100,
+    "transfer_bytes": 0,
+    "resource_bytes": 266
+  },
+  {
+    "resource": "Favicon",
+    "status": 200,
+    "start_ms": 102.989,
+    "duration_ms": 1513,
+    "transfer_bytes": 1834,
+    "resource_bytes": 9522
+  }
+]
