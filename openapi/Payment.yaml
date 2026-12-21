@@ -898,6 +898,7 @@ components:
             - IDEMPOTENCY_KEY_REUSED
             - SERVICE_UNAVAILABLE
             - UPSTREAM_TIMEOUT
+            - INTERNAL_ERROR
         detail:
           type: string
         correlation_id:

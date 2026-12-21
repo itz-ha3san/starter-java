@@ -53,8 +53,7 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
             try {
                 UUID.fromString(correlationId);
             } catch (IllegalArgumentException ex) {
-                log.debug("Malformed X-Correlation-ID header '{}'; generating fresh id",
-                        correlationId);
+                log.debug("Malformed X-Correlation-ID header; generating fresh id");
                 correlationId = UUID.randomUUID().toString();
             }
         }
