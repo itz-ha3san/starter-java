@@ -1,0 +1,16 @@
+{
+  "name": "capacity-80-after",
+  "time": "2026-12-21T07:15:45.123Z",
+  "offered_rps": 80,
+  "duration_s": 180,
+  "p50_ms": 53,
+  "p95_ms": 66.9,
+  "p99_ms": 79.8,
+  "max_ms": 177.3,
+  "throughput_rps": 80,
+  "error_rate": 0,
+  "checks_pass_rate": 1,
+  "dropped_iterations": 0,
+  "nfr_p95_ms": 800,
+  "nfr_met": true
+}

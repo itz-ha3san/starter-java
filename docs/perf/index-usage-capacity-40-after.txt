@@ -1,0 +1,10 @@
+ table_name |           index_name            | idx_scan | index_size
+------------+---------------------------------+----------+------------
+ transfers  | idx_transfers_correlation       |        0 | 16 MB
+ transfers  | uq_transfers_external_reference |        0 | 8192 bytes
+ transfers  | idx_transfers_owner_history     |        0 | 48 MB
+ transfers  | idx_transfers_review_deadline   |    12944 | 352 kB
+ transfers  | uq_transfers_idempotency_key    |   268871 | 26 MB
+ transfers  | idx_transfers_status_created    |   373193 | 43 MB
+ transfers  | transfers_pkey                  |   666957 | 15 MB
+(7 rows)

@@ -1,0 +1,16 @@
+{
+  "name": "after-outbox-concurrency-20",
+  "time": "2026-12-21T06:40:45.744Z",
+  "offered_rps": 20,
+  "duration_s": 180,
+  "p50_ms": 48.8,
+  "p95_ms": 58.1,
+  "p99_ms": 62.7,
+  "max_ms": 77,
+  "throughput_rps": 20,
+  "error_rate": 0,
+  "checks_pass_rate": 1,
+  "dropped_iterations": 0,
+  "nfr_p95_ms": 800,
+  "nfr_met": true
+}

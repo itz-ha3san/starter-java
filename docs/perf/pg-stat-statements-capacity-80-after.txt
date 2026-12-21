@@ -1,0 +1,8 @@
+ calls | total_ms | mean_ms | rows  |                                                                                                                      query
+-------+----------+---------+-------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ 50403 |  6758.49 |   0.134 | 50403 | INSERT INTO transfer_events (id, transfer_id, event_type, payload, occurred_at) VALUES ($1, $2, $3, $4::jsonb, $5)
+ 16801 |  6175.42 |   0.368 | 16801 | UPDATE transfers SET risk_decision = $1, risk_decision_id = $2, status = $3, review_reason = $4, review_deadline_at = $5, failure_reason = $8 WHERE id = $6 AND status = $9 AND version = $7
+ 16801 |  5148.65 |   0.306 | 16801 | UPDATE transfers SET status = $1 WHERE id = $2 AND status NOT IN ($4,$5,$6,$7) AND version = $3
+ 16801 |  4234.27 |   0.252 | 16801 | INSERT INTO transfers ( id, source_account_number, dest_account_number, dest_iban, source_account_id, dest_account_id, amount, currency, status, is_internal, description, idempotency_key, correlation_id, risk_decision, risk_score, external_
+ 16801 |  2396.05 |   0.143 | 16801 | UPDATE outbox_messages SET first_attempted_at = COALESCE(first_attempted_at, clock_timestamp()) WHERE id = $1 AND status = $3 AND attempts = $2 AND locked_until >= now()
+(5 rows)
