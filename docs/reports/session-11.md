@@ -1,5 +1,6 @@
 # گزارش جلسهٔ ۱۱ — S3-PAY
 
+**تحویل‌دهنده: تیم S3**  
 **کارایی، پروفایلینگ و فرانت‌اند | ۲۱ دسامبر ۲۰۲۶**
 
 ## ۱. نتیجهٔ معیار عملکرد
@@ -32,7 +33,7 @@
 
 ## ۴. نگهبان کارایی CI
 
-[اجرای سبز CI شمارهٔ 491](https://github.com/itz-ha3san/starter-java/actions/runs/50673873813) — Backend، Frontend، API Contracts، Docker Build و Performance Smoke همگی موفق شدند. Smoke نگهبان سبک ۵ RPS و ۳۰ ثانیه با Seed کوچک است و جایگزین Benchmark کامل نیست.
+[اجرای سبز CI شمارهٔ 491](https://github.com/itz-ha3san/starter-java/actions/runs/50673873813) — اجرای مستقل قبلی که پنج Job آن موفق شدند. در آخرین بررسی PR #126، چهار Job از پنج Job (Backend، API Contracts، Frontend و Docker Build Check) موفق شده بودند و Performance Smoke هنوز در حال اجرا بود؛ بنابراین وضعیت نهایی همان Workflow تا پایان Job پنجم قطعی نیست. Smoke نگهبان سبک ۵ RPS و ۳۰ ثانیه با Seed کوچک است و جایگزین Benchmark کامل نیست.
 
 ## ۵. عددهای فرانت‌اند
 
