@@ -67,11 +67,15 @@ public class S1TransferRecheckClient {
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException("S1 transfer-recheck base URL is invalid", ex);
         }
-        boolean localHttp = "http".equalsIgnoreCase(uri.getScheme())
-                && uri.getHost() != null
-                && ("localhost".equalsIgnoreCase(uri.getHost())
-                    || "127.0.0.1".equals(uri.getHost())
-                    || "host.docker.internal".equalsIgnoreCase(uri.getHost()));
+        String host = uri.getHost();
+        boolean loopbackHttp = "http".equalsIgnoreCase(uri.getScheme())
+                && host != null
+                && ("localhost".equalsIgnoreCase(host)
+                    || "127.0.0.1".equals(host) || "::1".equals(host));
+        boolean platformAccountHttp = "http".equalsIgnoreCase(uri.getScheme())
+                && ("account".equalsIgnoreCase(host) || "host.docker.internal".equalsIgnoreCase(host))
+                && uri.getPort() == 8081;
+        boolean localHttp = loopbackHttp || platformAccountHttp;
         boolean https = "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null;
         if ((!https && !localHttp) || uri.getUserInfo() != null
                 || uri.getQuery() != null || uri.getFragment() != null) {

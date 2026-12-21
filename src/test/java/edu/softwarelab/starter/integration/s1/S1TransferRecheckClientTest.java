@@ -143,6 +143,18 @@ class S1TransferRecheckClientTest {
         assertDoesNotThrow(() -> new S1TransferRecheckClient(
                 RestClient.builder(), tokenClient, "http://account:8081", false, 500, 1000));
     }
+    @Test
+    void acceptsTheExactInternalComposeAccountEndpointWhenRecheckIsEnabled() {
+        S1ServiceTokenClient internalTokenClient = new S1ServiceTokenClient(
+                RestClient.builder(), "http://account:8081",
+                "s3-payment-service", "s3-service-secret-0123456789abcdef",
+                true, 500, 1000, Clock.systemUTC());
+
+        assertDoesNotThrow(() -> new S1TransferRecheckClient(
+                RestClient.builder(), internalTokenClient, "http://account:8081", true, 500, 1000));
+        assertThrows(IllegalArgumentException.class, () -> new S1TransferRecheckClient(
+                RestClient.builder(), internalTokenClient, "http://account:8082", true, 500, 1000));
+    }
 
     @Test
     void refusesToBuildRecheckRequestWithoutPersistedOwnerOrAccountIdentity() {
