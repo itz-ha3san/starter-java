@@ -1,0 +1,32 @@
+{
+  "source": [
+    "profile-baseline-app-1.jfr",
+    "profile-baseline-app-2.jfr"
+  ],
+  "method": "JFR jdk.SocketRead events filtered to the three measured k6 windows, host=neighbours, port=9000. Cumulative event durations are thread wait time, not CPU time and not unique elapsed system time.",
+  "measured_load_windows": 3,
+  "measured_seconds_per_replica": 540,
+  "replicas": {
+    "app-1": {
+      "event": "jdk.SocketRead",
+      "thread": "scheduling-1",
+      "remote_host": "neighbours",
+      "remote_port": 9000,
+      "events": 5394,
+      "cumulative_wait_seconds": 272.992,
+      "mean_wait_ms": 50.61,
+      "share_of_measured_window_percent": 50.55
+    },
+    "app-2": {
+      "event": "jdk.SocketRead",
+      "thread": "scheduling-1",
+      "remote_host": "neighbours",
+      "remote_port": 9000,
+      "events": 5404,
+      "cumulative_wait_seconds": 273.471,
+      "mean_wait_ms": 50.605,
+      "share_of_measured_window_percent": 50.64
+    }
+  },
+  "interpretation": "The scheduled worker is repeatedly blocked reading responses from the local neighbour stub for approximately 50 ms per event. This supports the serialized S4 Outbox dispatch diagnosis when combined with the pre-change Outbox backlog and the 50 ms S4 stub delay."
+}
