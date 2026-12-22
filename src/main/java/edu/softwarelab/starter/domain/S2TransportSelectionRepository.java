@@ -101,7 +101,22 @@ public class S2TransportSelectionRepository {
                               AND o.status = 'REJECTED'
                        )
                    )
-                 ORDER BY t.updated_at ASC, t.id ASC
+                   LEFT JOIN LATERAL (
+                       SELECT GREATEST(
+                           COALESCE((SELECT MAX(h.updated_at)
+                                       FROM s2_hold_operations h
+                                      WHERE h.transfer_id = t.id), t.updated_at),
+                           COALESCE((SELECT MAX(o.updated_at)
+                                       FROM s2_rest_operations o
+                                      WHERE o.transfer_id = t.id), t.updated_at),
+                           COALESCE((SELECT MAX(e.occurred_at)
+                                       FROM transfer_events e
+                                      WHERE e.transfer_id = t.id
+                                        AND e.event_type IN ('S2_RESULT_UNKNOWN', 'COMPENSATION_STUCK')),
+                                    t.updated_at)
+                       ) AS last_attempt_at
+                   ) recovery ON TRUE
+                 ORDER BY recovery.last_attempt_at ASC, t.updated_at ASC, t.id ASC
                  LIMIT ?
                 """, (rs, rowNum) -> rs.getObject(1, UUID.class), limit);
     }
