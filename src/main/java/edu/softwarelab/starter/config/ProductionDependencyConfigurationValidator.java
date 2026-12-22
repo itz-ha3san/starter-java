@@ -112,7 +112,7 @@ public final class ProductionDependencyConfigurationValidator {
 
         String transport = s2Transport == null ? "" : s2Transport.trim().toUpperCase(java.util.Locale.ROOT);
         switch (transport) {
-            case "KAFKA" -> requireNonBlank(kafkaBootstrapServers, "KAFKA_BOOTSTRAP_SERVERS");
+            case "KAFKA" -> requireRemoteKafkaBootstrapServers(kafkaBootstrapServers);
             case "REST" -> {
                 requireHttps(s2RestBaseUrl, "S2_REST_BASE_URL");
                 requireSecret(s2RestServiceToken, "S2_REST_SERVICE_TOKEN");
@@ -136,6 +136,44 @@ public final class ProductionDependencyConfigurationValidator {
                 || uri.getFragment() != null || uri.getQuery() != null) {
             throw new IllegalStateException(
                     propertyName + " must be an absolute HTTPS URL without credentials, query, or fragment");
+        }
+    }
+
+    private static void requireRemoteKafkaBootstrapServers(String value) {
+        requireNonBlank(value, "KAFKA_BOOTSTRAP_SERVERS");
+        for (String entry : value.split(",")) {
+            String server = entry.trim();
+            if (server.isEmpty() || server.chars().anyMatch(Character::isWhitespace)
+                    || server.contains("/") || server.contains("@")) {
+                throw new IllegalStateException(
+                        "KAFKA_BOOTSTRAP_SERVERS must contain comma-separated host:port entries");
+            }
+
+            final String host;
+            if (server.startsWith("[")) {
+                int closingBracket = server.indexOf(']');
+                if (closingBracket < 2 || closingBracket == server.length() - 1
+                        || server.charAt(closingBracket + 1) != ':') {
+                    throw new IllegalStateException(
+                            "KAFKA_BOOTSTRAP_SERVERS contains an invalid bracketed IPv6 endpoint");
+                }
+                host = server.substring(1, closingBracket);
+            } else {
+                int colon = server.lastIndexOf(':');
+                if (colon <= 0 || colon != server.indexOf(':')) {
+                    throw new IllegalStateException(
+                            "KAFKA_BOOTSTRAP_SERVERS entries must use host:port (bracket IPv6 addresses)");
+                }
+                host = server.substring(0, colon);
+            }
+
+            String normalizedHost = host.toLowerCase(java.util.Locale.ROOT);
+            if (normalizedHost.equals("localhost") || normalizedHost.endsWith(".localhost")
+                    || normalizedHost.equals("::1") || normalizedHost.equals("0.0.0.0")
+                    || normalizedHost.startsWith("127.")) {
+                throw new IllegalStateException(
+                        "Production KAFKA_BOOTSTRAP_SERVERS must not point to loopback or wildcard addresses");
+            }
         }
     }
 
