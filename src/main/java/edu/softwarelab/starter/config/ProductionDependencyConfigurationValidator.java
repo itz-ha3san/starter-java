@@ -25,6 +25,7 @@ public final class ProductionDependencyConfigurationValidator {
             @Value("${spring.kafka.bootstrap-servers:}") String kafkaBootstrapServers,
             @Value("${s2.rest.base-url:}") String s2RestBaseUrl,
             @Value("${s2.rest.service-token:}") String s2RestServiceToken,
+            @Value("${s2.rest.clearing-account-id:}") String s2RestClearingAccountId,
             @Value("${s4.rsk.base-url:}") String s4BaseUrl,
             @Value("${s4.rsk.allow-insecure-http:false}") boolean s4AllowInsecureHttp,
             @Value("${s4.rsk.username:}") String s4Username,
@@ -35,7 +36,7 @@ public final class ProductionDependencyConfigurationValidator {
             @Value("${s3.neighbor.status-bearer-token:}") String neighborStatusBearerToken) {
         validate(s1BaseUrl, s1AllowInsecureHttp, s1OwnerJwksUri, ownerJwtAuthenticationEnabled,
                 s2Transport, kafkaBootstrapServers, s2RestBaseUrl, s2RestServiceToken,
-                s4BaseUrl, s4AllowInsecureHttp, s4Username, s4Password, s4CallbackJwksUri,
+                s2RestClearingAccountId, s4BaseUrl, s4AllowInsecureHttp, s4Username, s4Password, s4CallbackJwksUri,
                 s4CallbackJwtVerifier != null && s4CallbackJwtVerifier.isConfigured(),
                 s5WebhookBearerToken, neighborStatusBearerToken);
     }
@@ -50,6 +51,7 @@ public final class ProductionDependencyConfigurationValidator {
             String kafkaBootstrapServers,
             String s2RestBaseUrl,
             String s2RestServiceToken,
+            String s2RestClearingAccountId,
             String s4BaseUrl,
             boolean s4AllowInsecureHttp,
             String s4Username,
@@ -58,7 +60,7 @@ public final class ProductionDependencyConfigurationValidator {
             String s5WebhookBearerToken,
             String neighborStatusBearerToken) {
         validate(s1BaseUrl, s1AllowInsecureHttp, s1OwnerJwksUri, ownerJwtAuthenticationEnabled,
-                s2Transport, kafkaBootstrapServers, s2RestBaseUrl, s2RestServiceToken,
+                s2Transport, kafkaBootstrapServers, s2RestBaseUrl, s2RestServiceToken, "",
                 s4BaseUrl, s4AllowInsecureHttp, s4Username, s4Password, s4CallbackJwksUri,
                 true, s5WebhookBearerToken, neighborStatusBearerToken);
     }
@@ -116,6 +118,7 @@ public final class ProductionDependencyConfigurationValidator {
             case "REST" -> {
                 requireHttps(s2RestBaseUrl, "S2_REST_BASE_URL");
                 requireSecret(s2RestServiceToken, "S2_REST_SERVICE_TOKEN");
+                requireCanonicalUuid(s2RestClearingAccountId, "S2_REST_CLEARING_ACCOUNT_ID");
             }
             default -> throw new IllegalStateException("S2_TRANSPORT must be KAFKA or REST in production");
         }
@@ -174,6 +177,20 @@ public final class ProductionDependencyConfigurationValidator {
                 throw new IllegalStateException(
                         "Production KAFKA_BOOTSTRAP_SERVERS must not point to loopback or wildcard addresses");
             }
+        }
+    }
+
+    private static void requireCanonicalUuid(String value, String propertyName) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalStateException(propertyName + " is required when S2_TRANSPORT=REST");
+        }
+        try {
+            java.util.UUID parsed = java.util.UUID.fromString(value);
+            if (!parsed.toString().equals(value)) {
+                throw new IllegalStateException(propertyName + " must be a canonical UUID");
+            }
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalStateException(propertyName + " must be a canonical UUID", ex);
         }
     }
 
