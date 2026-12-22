@@ -151,12 +151,16 @@ public class S2SettlementResultService {
                     transferId, envelope.getMessageId());
             return;
         }
+        String appliedDataStatus = null;
         if ("APPLIED".equals(outcome)) {
             String requiredStatus = expectedDataStatus(envelope.getMessageType());
-            if (requiredStatus != null && !requiredStatus.equals(dataStatus(envelope))) {
-                log.warn("Ignoring S2 APPLIED result with unexpected data status type={} message_id={}",
-                        envelope.getMessageType(), envelope.getMessageId());
-                return;
+            if (requiredStatus != null) {
+                appliedDataStatus = dataStatus(envelope);
+                if (!requiredStatus.equals(appliedDataStatus)) {
+                    log.warn("Ignoring S2 APPLIED result with unexpected data status type={} message_id={}",
+                            envelope.getMessageType(), envelope.getMessageId());
+                    return;
+                }
             }
         }
         String resultJson;
@@ -217,7 +221,7 @@ public class S2SettlementResultService {
                     Map.of("reason", "result recorded; no transfer-state transition is defined for this operation"));
             return;
         }
-        String status = dataStatus(envelope);
+        String status = appliedDataStatus != null ? appliedDataStatus : dataStatus(envelope);
         switch (envelope.getMessageType()) {
             case "HoldFundsResult.v3" -> handleHoldApplied(transfer, envelope, status);
             case "ExecuteInternalTransferResult.v3" ->
@@ -422,8 +426,12 @@ public class S2SettlementResultService {
         }
         Map<String, Object> data = objectMapper.convertValue(envelope.getData(),
                 new TypeReference<Map<String, Object>>() { });
-        Object value = data.get("status");
-        return value instanceof String text ? text : null;
+        if (data == null || data.size() != 1 || !data.containsKey("status")
+                || !(data.get("status") instanceof String status) || status.isBlank()) {
+            throw new IllegalArgumentException(
+                    "S2 result data must match the closed schema containing only a non-blank status field");
+        }
+        return status;
     }
 
     private static String sha256(String value) {
