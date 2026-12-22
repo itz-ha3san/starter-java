@@ -194,6 +194,8 @@ class S5SettlementResultServiceTest {
                 OffsetDateTime.parse("2026-12-05T12:00:00Z"),
                 OffsetDateTime.parse("2026-12-05T12:00:01Z"), 4L);
         when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
+        when(transfers.registerProcessedEvent(eq("S5"), eq(EVENT_ID), eq(TRANSFER_ID), anyString()))
+                .thenReturn(true);
 
         assertThrows(IllegalArgumentException.class,
                 () -> service.receive(EVENT_ID, envelope("APPLIED", "SETTLED",
