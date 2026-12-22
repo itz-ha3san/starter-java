@@ -62,6 +62,7 @@ Seed با استفاده از PostgreSQL و دادهٔ تکرارپذیر تول
 
 ### ۳.۲ Wall-clock و انتظار شبکه
 
+
 با توجه به فرضیهٔ I/O، رخدادهای jdk.SocketRead در دو JFR و فقط در سه پنجرهٔ اندازه‌گیری 180ثانیه‌ای تحلیل شدند؛ Warm-up از تحلیل حذف شد. رخدادهای مرتبط با neighbours:9000 روی Thread با نام scheduling-1 چنین بودند:
 
 | Replica | رخداد SocketRead | زمان تجمعی انتظار | میانگین هر رخداد |
@@ -130,10 +131,13 @@ PR #123 مسیر S4 را از Dispatcher ترتیبی Kafka جدا کرد و ب�
 
 | شاخص | اندازه / امتیاز |
 |---|---:|
-| JavaScript اصلی | 248.54 kB خام / 77.02 kB gzip |
-| CSS | 7.05 kB خام / 2.10 kB gzip |
-| HTML | 0.69 kB خام / 0.43 kB gzip |
-| Lighthouse Performance | 100 |
+rmance | 100 |
+=======
+| JavaScript اصلی | 248.54 kB خام / 77.02 kB gzip (پیش از `#124`) → **313.22 kB خام / 93.93 kB gzip (فعلی)** |
+| CSS | 7.05 kB خام / 2.10 kB gzip (پیش از `#124`) → **46.85 kB خام / 9.64 kB gzip (فعلی)** |
+| HTML | 0.69 kB خام / 0.43 kB gzip → 0.72 kB خام / 0.46 kB gzip |
+| Lighthouse Performance | 100 (اندازه‌گیری ۲۰ دسامبر؛ پیش از تغییر UI در `#124`) |
+
 | Accessibility | 100 |
 | Best Practices | 100 |
 | SEO | 63 |
@@ -142,7 +146,8 @@ PR #123 مسیر S4 را از Dispatcher ترتیبی Kafka جدا کرد و ب�
 | CLS | 0 |
 | تعداد درخواست در Capture موجود | 5 |
 
-امتیاز SEO برابر 63 به‌علت Disallow: / در robots.txt محیط CI است و امتیاز SEO Production محسوب نمی‌شود. Capture موجود پنج درخواست اولیه دارد و در آن XHR/Fetch زنجیره‌ای ثبت نشده است.
+
+امتیاز SEO برابر 63 به‌علت Disallow: / در robots.txt محیط CI است و امتیاز SEO Production محسوب نمی‌شود. Capture موجود پنج درخواست اولیه دارد و در آن XHR/Fetch زنجیره‌ای ثبت نشده است. عددهای Lighthouse و Waterfall فعلی مربوط به بستهٔ پیش از `#124` بوده و روی بستهٔ فعلی بازاندازی نشده‌اند؛ CI در هر Run آزمون Lighthouse Mobile و Waterfall را اجرا و Artifact `s3-frontend-lighthouse-mobile` را منتشر می‌کند.
 
 صفحهٔ تاریخچه در frontend/src/pages/HistoryPage.tsx از limit=20، cursor و next_cursor و دکمهٔ «نمایش موارد بیشتر» استفاده می‌کند و OFFSET ندارد. دو Health probe صفحهٔ اصلی در frontend/src/lib/health.ts با Promise.all هم‌زمان اجرا می‌شوند.
 
@@ -172,3 +177,24 @@ Release: https://github.com/itz-ha3san/starter-java/actions/runs/51094970553
 - docs/perf/dashboard-baseline2.png
 - docs/perf/dashboard-capacity-80-after.png
 - monitoring/grafana/dashboards/red-dashboard.json
+
+## ۹. بازبینی رگرسیون لودتست ۲۲ دسامبر و اصلاح پایداری
+
+پس از ادغام تغییرات مربوط به استقلال Startup/Readiness در `#129` تا `#133`، اجرای لودتست ۲۰ RPS روی محیط محلی تیم به‌درستی تکمیل نمی‌شد، در حالی‌که CI Performance Smoke (۵ RPS / ۳۰ ثانیه) سبز بود. فرضیهٔ این رگرسیون **پیش از هر تغییر کد** در [`docs/perf/load-regression-hypothesis.md`](perf/load-regression-hypothesis.md) ثبت شد و سپس اصلاحات زیر پیاده‌سازی شدند:
+
+| ریشهٔ شناسایی‌شده | شاهد در کد/اسکریپت | اصلاح |
+|---|---|---|
+| Topicهای Kafka که پیش از `kafka-init` با ۱ Partition ساخته شده بودند توسط `--if-not-exists` اصلاح نمی‌شدند، در حالی‌که `#133` دقیقاً ۳ Partition را شرط Ready می‌دانست | `docker-compose.yml` (`kafka-init`) در برابر `perf_probe_kafka_topics` | `KAFKA_NUM_PARTITIONS=3` روی Broker و ارتقای `kafka-init` به `--alter --partitions 3` برای Topicهای موجود با Partition کمتر از ۳ |
+| کاهش استخر زمان‌بند عمومی از ۶ به ۱ و اشتراک Pollerهای Kafka و S4 روی یک استخر ۲تایی | `SchedulingConfiguration` و `@Scheduled` در `OutboxDispatcher` | تفکیک به `taskScheduler` (۴ thread برای چهار کار دوره‌ای)، `outboxTaskScheduler` (۲ thread برای Kafka) و `s4OutboxTaskScheduler` (۲ thread مستقل برای S4) |
+| رشد نامحدود کش Idempotency در Stub و شکنندگی `/stub/stats/reset` هنگام وجود درخواست در حال پردازش | `stub/perf_stub.py` و `perf/run.sh` | سقف ۵۰٬۰۰۰ ورودی برای کش، تست رگرسیون مربوطه، و ۵ تلاش مجدد با فاصلهٔ ۱ ثانیه برای Reset |
+
+**وضعیت شواهد:** نتایج عددی بخش‌های ۲ تا ۸ مربوط به اجراهای محلی ۲۰/۲۱ دسامبر و نسخهٔ کد همان زمان معتبرند. اصلاحات ۲۲ دسامبر بر اساس تحلیل ریشه و تست‌های خودکار مربوطه تأیید شده‌اند، اما **سه اجرای ۲۰ RPS / ۵۰۰٬۰۰۰ رکوردی و آزمون ظرفیت روی Commit نهایی هنوز روی لپتاپ تیم تکرار نشده‌اند** و نباید به‌عنوان Benchmark تکرارشده روی Image نهایی معرفی شوند:
+
+```bash
+CONFIRM_DISPOSABLE_DB=YES RATE=20 RUNS=3 CAPTURE_JFR=0 bash perf/run-measurement.sh after
+```
+
+**موارد باقی‌مانده برای تکمیل رسمی:** تکرار سه اجرای ۲۰ RPS و تأیید تخلیهٔ Outbox روی Commit نهایی، ضبط JFR After، اجرای `EXPLAIN (ANALYZE, BUFFERS)` برای `lockTimedOutRiskChecks` روی دیتاست نماینده، مقایسهٔ Waterfall پیش/پس فرانت‌اند در صورت بازیابی Capture قدیمی، انتشار Image نهایی و به‌روزرسانی خط `PAYMENT_IMAGE` در `labbank-platform` با Verify سبز، دریافت تأیید تدریس‌یار و زدن تگ `s11` روی `main`.
+
+**وضعیت الزام (`PAY-NFR-01`):** در همهٔ اجراهای ثبت‌شدهٔ ۲۰، ۴۰ و ۸۰ RPS برآورده شده است (`p95` میانهٔ ۵۸٫۱ ms در ۲۰ RPS در برابر آستانهٔ ۸۰۰ ms)؛ بااین‌حال پس از اصلاحات ۲۲ دسامبر، تأیید نهایی با سه اجرای تکرارشده روی Commit نهایی الزامی است.
+

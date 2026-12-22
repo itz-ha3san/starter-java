@@ -1,0 +1,16 @@
+{
+  "result_time_utc": "2026-12-20T20:24:58.870Z",
+  "p50_ms": 49.5,
+  "p95_ms": 56,
+  "p99_ms": 60.4,
+  "max_ms": 70.7,
+  "throughput_rps": 20,
+  "error_rate": 0,
+  "checks_pass_rate": 1,
+  "dropped_iterations": 0,
+  "nfr_p95_ms": 800,
+  "nfr_met": true,
+  "name": "baseline-20261220",
+  "offered_rps": 20,
+  "duration_s": 180
+}

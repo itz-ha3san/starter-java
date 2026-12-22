@@ -20,6 +20,9 @@ LOCK = threading.Lock()
 # The local fixture must model that behavior rather than generating a new decision UUID.
 IDEMPOTENCY_RESPONSES = {}
 IDEMPOTENCY_IN_PROGRESS = {}
+# Bound the run-local idempotency cache so repeated 500k-row benchmark runs
+# cannot grow the stub heap without limit between /stub/stats/reset calls.
+MAX_IDEMPOTENCY_CACHE = 50_000
 
 def body_value(path, request_body):
     value = request_body
@@ -116,6 +119,9 @@ class Handler(BaseHTTPRequestHandler):
                     response_body = fill(route["body"], groups, request_body)
                     response_status = route.get("status", 200)
                     with LOCK:
+                        if len(IDEMPOTENCY_RESPONSES) >= MAX_IDEMPOTENCY_CACHE:
+                            # dict keeps insertion order; evict the oldest entry.
+                            IDEMPOTENCY_RESPONSES.pop(next(iter(IDEMPOTENCY_RESPONSES)))
                         IDEMPOTENCY_RESPONSES[idempotency_key] = {
                             "fingerprint": fingerprint,
                             "status": response_status,

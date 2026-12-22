@@ -5,25 +5,36 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 /**
- * Keep business deadline/inquiry polling isolated from outbox delivery.
+ * Isolate periodic business scans from outbound delivery.
  *
- * <p>The default scheduler deliberately stays single-threaded, matching the
- * service's pre-outbox-tuning scheduling behavior. The two outbox pollers get
- * a separate two-thread scheduler so a slow synchronous Kafka send cannot
- * block S4 claim polling, while increasing the global scheduler pool does not
- * cause every periodic database scan to execute concurrently on every replica.
+ * <p>Four independent database-driven schedulers (Saga driver, transfer saga,
+ * S5 inquiry and risk-deadline enforcement) share the {@code taskScheduler}
+ * with a bounded four-thread pool: a single slow scan can no longer serialize
+ * every other periodic job on a replica. Each outbox delivery path gets its
+ * own scheduler so a blocking synchronous Kafka send (up to 12 s) cannot
+ * starve S4 REST claim polling, and vice versa. This restores the scheduling
+ * isolation lost when the global pool was reduced to one thread, without
+ * letting every periodic scan run concurrently on every replica.
  */
 @Configuration(proxyBeanMethods = false)
 public class SchedulingConfiguration {
 
     @Bean(name = "taskScheduler")
     public ThreadPoolTaskScheduler taskScheduler() {
-        return scheduler(1, "s3-scheduling-");
+        return scheduler(4, "s3-scheduling-");
     }
 
     @Bean(name = "outboxTaskScheduler")
     public ThreadPoolTaskScheduler outboxTaskScheduler() {
+        // Kafka outbox dispatch remains serial (fixedDelay 500 ms) on this pool.
         return scheduler(2, "s3-outbox-scheduling-");
+    }
+
+    @Bean(name = "s4OutboxTaskScheduler")
+    public ThreadPoolTaskScheduler s4OutboxTaskScheduler() {
+        // S4 REST claim polling (fixedDelay 50 ms) must never wait behind a
+        // blocked Kafka producer future on outboxTaskScheduler.
+        return scheduler(2, "s3-outbox-s4-scheduling-");
     }
 
     @Bean(name = "s2RestRecoveryScheduler")
