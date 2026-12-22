@@ -28,7 +28,7 @@ public final class ProductionDependencyConfigurationValidator {
             @Value("${s2.rest.base-url:}") String s2RestBaseUrl,
             @Value("${s2.rest.service-token:}") String s2RestServiceToken,
             @Value("${s2.rest.clearing-account-id:}") String s2RestClearingAccountId,
-            @Value("${s2.rest.hold-ttl-seconds:900}") long s2RestHoldTtlSeconds,
+            @Value("${s2.rest.hold-ttl-seconds:10800}") long s2RestHoldTtlSeconds,
             @Value("${s4.rsk.base-url:}") String s4BaseUrl,
             @Value("${s4.rsk.allow-insecure-http:false}") boolean s4AllowInsecureHttp,
             @Value("${s4.rsk.username:}") String s4Username,
