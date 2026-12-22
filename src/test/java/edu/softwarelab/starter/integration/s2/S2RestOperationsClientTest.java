@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 class S2RestOperationsClientTest {
     private static final UUID ACCOUNT_ID = UUID.fromString("0192a7d1-0001-7000-8000-00000000a001");
     private static final UUID DESTINATION_ID = UUID.fromString("0192a7d1-0002-7000-8000-00000000a002");
+    private static final UUID CLEARING_ACCOUNT_ID = UUID.fromString("0192a7d1-0003-7000-8000-00000000a003");
     private static final UUID TRANSFER_ID = UUID.fromString("0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11");
     private static final UUID CORRELATION_ID = UUID.fromString("0192a7e5-3b0d-7c55-9a51-0c7e2b1d8f40");
     private static final UUID HOLD_ID = UUID.fromString("0192a7e5-9c40-7a12-8d33-5b6f1e2a4c77");
