@@ -100,6 +100,36 @@ class ChunkedRequestBodyTest(unittest.TestCase):
         self.assertEqual(second_status, 409)
         self.assertEqual(body["code"], "IDEMPOTENCY_KEY_REUSED")
 
+    def test_stats_reset_starts_a_new_run_and_clears_cached_stub_decisions(self):
+        transaction_id = "11111111-2222-4333-8444-555555555560"
+        key = "s4-idempotency-reset-test"
+        first_status, first_body = self._post_risk_assessment(transaction_id, key)
+        self.assertEqual(first_status, 201)
+
+        connection = http.client.HTTPConnection(self.host, self.port, timeout=3)
+        connection.request("POST", "/stub/stats/reset")
+        response = connection.getresponse()
+        reset_body = json.loads(response.read().decode("utf-8"))
+        connection.close()
+
+        self.assertEqual(response.status, 200)
+        self.assertEqual(reset_body["status"], "reset")
+
+        second_status, second_body = self._post_risk_assessment(transaction_id, key)
+        self.assertEqual(second_status, 201)
+        self.assertNotEqual(
+            second_body["decision_id"],
+            first_body["decision_id"],
+            "reset must clear the prior run's idempotency response cache",
+        )
+
+        connection = http.client.HTTPConnection(self.host, self.port, timeout=3)
+        connection.request("GET", "/stub/stats")
+        response = connection.getresponse()
+        counts = json.loads(response.read().decode("utf-8"))
+        connection.close()
+        self.assertEqual(counts["POST /api/v1/risk-assessments"], 1)
+
     def test_chunked_risk_assessment_body_is_consumed_and_echoed(self):
         transaction_id = "11111111-2222-4333-8444-555555555555"
         chunks = iter([

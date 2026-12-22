@@ -372,6 +372,22 @@ class S2SettlementResultServiceTest {
         }
     }
 
+    @Test
+    void appliedS2ResultRejectsAdditionalFieldsBeforeInboxOrSagaMutation() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
+
+        MessageEnvelope malformed = envelope("HoldFundsResult.v3", "s2-hold", "APPLIED", "HELD");
+        malformed.setData(Map.of("status", "HELD", "unexpected", "must-not-be-ignored"));
+
+        assertThrows(IllegalArgumentException.class, () -> service.apply(malformed));
+
+        verify(transfers, never()).registerS2ResultMessage(any(), any(), any(), anyString());
+        verify(steps, never()).recordResult(any(), anyString(), anyString(), anyString());
+        verify(transfers, never()).updateStatus(any(), any(), anyLong());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+    }
+
     private MessageEnvelope envelope(String messageType, String step, String outcome, String ledgerStatus) {
         Object data = ledgerStatus == null ? null : Map.of("status", ledgerStatus);
         String commandType = switch (messageType) {
@@ -397,8 +413,71 @@ class S2SettlementResultServiceTest {
                 .causationId(commands.messageId(step, TRANSFER_ID))
                 .data(data).outcome(outcome)
                 .error(("REJECTED".equals(outcome) || "UNKNOWN".equals(outcome))
-                        ? Map.of("code", "LEDGER_UNCERTAIN", "message", "ledger result is not definitive") : null)
+                        ? operationError("LEDGER_UNCERTAIN", CORRELATION_ID) : null)
                 .build();
+    }
+
+    private static Map<String, Object> operationError(String code, UUID correlationId) {
+        return Map.of(
+                "code", code,
+                "retryable", true,
+                "public_message", "Ledger operation remains unresolved",
+                "problem", Map.of(
+                        "type", "https://errors.labbank.example/ledger-uncertain",
+                        "title", "Ledger operation unresolved",
+                        "status", 503,
+                        "code", code,
+                        "detail", "The ledger has not confirmed a definitive operation result",
+                        "correlation_id", correlationId.toString()));
+    }
+
+    @Test
+    void malformedRejectedErrorIsStoredAsUnknownAndCannotTriggerCompensation() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.FUNDS_RESERVED, true)));
+        when(transfers.registerS2ResultMessage(eq(MESSAGE_ID), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
+
+        MessageEnvelope rejected = envelope(
+                "ExecuteInternalTransferResult.v3", "s2-internal-transfer", "REJECTED", null);
+        rejected.setError(Map.of(
+                "code", "ACCOUNT_BLOCKED",
+                "retryable", false,
+                "public_message", "The account is blocked",
+                "problem", Map.of(
+                        "type", "https://errors.labbank.example/account-blocked",
+                        "title", "Account blocked",
+                        "status", 422,
+                        "code", "DIFFERENT_PROBLEM_CODE",
+                        "detail", "The account cannot accept the transfer",
+                        "correlation_id", CORRELATION_ID.toString())));
+
+        service.apply(rejected);
+
+        verify(steps).recordResult(eq(TRANSFER_ID), eq("s2-internal-transfer"), eq("UNKNOWN"), anyString());
+        verify(steps, never()).recordResult(eq(TRANSFER_ID), eq("s2-internal-transfer"), eq("REJECTED"), anyString());
+        verify(transfers, never()).updateStatus(any(), any(), anyLong());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+        verify(transfers).saveEvent(argThat(event ->
+                event.eventType() == edu.softwarelab.starter.domain.TransferEventType.S2_RESULT_UNKNOWN));
+    }
+
+    @Test
+    void rejectedErrorWithWrongProblemCorrelationIsNotTrusted() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
+        when(transfers.registerS2ResultMessage(any(UUID.class), any(UUID.class), eq(TRANSFER_ID), anyString()))
+                .thenReturn(TransferRepository.S2ResultInboxRegistration.NEW);
+
+        MessageEnvelope rejected = envelope("HoldFundsResult.v3", "s2-hold", "REJECTED", null);
+        rejected.setMessageId(UUID.randomUUID());
+        rejected.setError(operationError("ACCOUNT_BLOCKED", UUID.randomUUID()));
+
+        service.apply(rejected);
+
+        verify(steps).recordResult(eq(TRANSFER_ID), eq("s2-hold"), eq("UNKNOWN"), anyString());
+        verify(transfers, never()).updateStatus(any(), any(), anyLong());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
     }
 
     private static Transfer transfer(TransferStatus status, boolean internal) {

@@ -2,6 +2,7 @@ package edu.softwarelab.starter.api;
 
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -18,12 +19,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
+import edu.softwarelab.starter.security.ServiceTokenValidator;
 
 /**
  * Section 7 — Provider-side API tests for the neighbor-facing endpoint
@@ -36,7 +39,11 @@ import edu.softwarelab.starter.domain.TransferStatus;
  */
 @WebMvcTest(controllers = NeighborTransferStatusController.class)
 @AutoConfigureMockMvc(addFilters = false)
-@Import(GlobalExceptionHandler.class)
+@Import({GlobalExceptionHandler.class, ServiceTokenValidator.class})
+@TestPropertySource(properties = {
+        "s5.webhook.bearer-token=test-s5-webhook-service-token-012345",
+        "s3.neighbor.status-bearer-token=neighbor-status-service-token-tests-123456"
+})
 class NeighborTransferStatusControllerMvcTest {
 
     @Autowired
@@ -50,6 +57,18 @@ class NeighborTransferStatusControllerMvcTest {
             UUID.fromString("0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11");
     private static final UUID UNKNOWN_TRANSFER_ID =
             UUID.fromString("00000000-0000-4000-8000-000000000000");
+    private static final String AUTHORIZATION =
+            "Bearer neighbor-status-service-token-tests-123456";
+
+    @Test
+    @DisplayName("security: GET /api/v1/transfers/{id}/status rejects missing service token")
+    void getTransferStatusRejectsMissingServiceTokenBeforeDatabaseAccess() throws Exception {
+        mockMvc.perform(get("/api/v1/transfers/{id}/status", SEED_SETTLED_INTERNAL))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+        verifyNoInteractions(transferRepository);
+    }
 
     @Test
     @DisplayName("success: GET /api/v1/transfers/{id}/status returns 200 with minimal status snapshot")
@@ -80,7 +99,8 @@ class NeighborTransferStatusControllerMvcTest {
         when(transferRepository.findById(eq(SEED_SETTLED_INTERNAL)))
                 .thenReturn(Optional.of(seeded));
 
-        mockMvc.perform(get("/api/v1/transfers/{id}/status", SEED_SETTLED_INTERNAL))
+        mockMvc.perform(get("/api/v1/transfers/{id}/status", SEED_SETTLED_INTERNAL)
+                        .header("Authorization", AUTHORIZATION))
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith("application/json"))
                 .andExpect(jsonPath("$.id").value(SEED_SETTLED_INTERNAL.toString()))
@@ -97,7 +117,8 @@ class NeighborTransferStatusControllerMvcTest {
         when(transferRepository.findById(eq(UNKNOWN_TRANSFER_ID)))
                 .thenThrow(new NoSuchElementException("Transfer not found: " + UNKNOWN_TRANSFER_ID));
 
-        mockMvc.perform(get("/api/v1/transfers/{id}/status", UNKNOWN_TRANSFER_ID))
+        mockMvc.perform(get("/api/v1/transfers/{id}/status", UNKNOWN_TRANSFER_ID)
+                        .header("Authorization", AUTHORIZATION))
                 .andExpect(status().isNotFound())
                 .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"))

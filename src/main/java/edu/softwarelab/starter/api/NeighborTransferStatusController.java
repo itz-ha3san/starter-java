@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferRepository;
+import edu.softwarelab.starter.security.ServiceTokenValidator;
 
 /**
  * Neighbor-facing REST endpoint (Provider side, Section 7).
@@ -35,9 +36,8 @@ import edu.softwarelab.starter.domain.TransferRepository;
  *       transfer does not exist (handled by {@link GlobalExceptionHandler}).</li>
  * </ul>
  *
- * <p>The endpoint is REST, stateless, and available as soon as
- * {@code docker compose up --build -d} has started the {@code app} container
- * with PostgreSQL and the Flyway seed migration (V2) applied.
+ * <p>The endpoint requires the dedicated S3_NEIGHBOR_STATUS_BEARER_TOKEN.
+ * It is read-only, but its financial metadata must not be exposed anonymously.
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -46,9 +46,12 @@ public class NeighborTransferStatusController {
     private static final Logger log = LoggerFactory.getLogger(NeighborTransferStatusController.class);
 
     private final TransferRepository transferRepository;
+    private final ServiceTokenValidator serviceTokenValidator;
 
-    public NeighborTransferStatusController(TransferRepository transferRepository) {
+    public NeighborTransferStatusController(TransferRepository transferRepository,
+                                             ServiceTokenValidator serviceTokenValidator) {
         this.transferRepository = transferRepository;
+        this.serviceTokenValidator = serviceTokenValidator;
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -76,7 +79,11 @@ public class NeighborTransferStatusController {
     }
 
     @GetMapping("/transfers/{id}/status")
-    public ResponseEntity<TransferStatusDto> getTransferStatus(@PathVariable UUID id) {
+    public ResponseEntity<TransferStatusDto> getTransferStatus(
+            @PathVariable UUID id,
+            @org.springframework.web.bind.annotation.RequestHeader(
+                    value = "Authorization", required = false) String authorization) {
+        serviceTokenValidator.requireNeighborStatusToken(authorization);
         log.info("GET /api/v1/transfers/{}/status (neighbor)", id);
         Transfer transfer = transferRepository.findById(id)
                 .orElseThrow(() -> new NoSuchElementException("Transfer not found: " + id));

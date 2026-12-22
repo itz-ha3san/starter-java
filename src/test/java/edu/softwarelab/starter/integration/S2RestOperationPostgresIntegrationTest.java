@@ -100,6 +100,24 @@ class S2RestOperationPostgresIntegrationTest extends TestcontainersSupport {
     }
 
     @Test
+    void definitiveRestRejectionCodeCannotBeRewritten() {
+        String key = transferId + ":release";
+        operations.prepare(transferId, correlationId, "RELEASE", key, resourceId, "");
+        operations.markUnknown(transferId, "RELEASE", "OUTCOME_UNKNOWN");
+
+        var rejected = operations.markRejected(transferId, "RELEASE", "409:HOLD_ALREADY_CAPTURED");
+        assertEquals("REJECTED", rejected.status());
+        assertEquals("409:HOLD_ALREADY_CAPTURED", rejected.lastError());
+
+        assertEquals(rejected,
+                operations.markRejected(transferId, "RELEASE", "409:HOLD_ALREADY_CAPTURED"));
+        assertThrows(IllegalStateException.class,
+                () -> operations.markRejected(transferId, "RELEASE", "409:DIFFERENT_CONFLICT"));
+        assertEquals("409:HOLD_ALREADY_CAPTURED",
+                operations.find(transferId, "RELEASE").orElseThrow().lastError());
+    }
+
+    @Test
     void captureOperationPersistsExactIdentityAndImmutableResult() {
         UUID holdId = UUID.randomUUID();
         UUID captureEntryId = UUID.randomUUID();

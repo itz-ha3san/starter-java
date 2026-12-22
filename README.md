@@ -19,7 +19,7 @@ S3 Payment (Spring Boot) ──┬── REST → S1 (auth/me + transfer-check)
     │  PostgreSQL           ├── REST → S4 (risk + signed callback)
     │                       ├── Kafka → S2 (Ledger; default transport)
     │                       └── Kafka → S5 (external settlement)
-                               (S5 settlement webhook is also supported)
+                               (S5 settlement webhook is also supported with its own service Bearer token)
 ```
 
 ## پورت‌ها
@@ -35,6 +35,8 @@ S3 Payment (Spring Boot) ──┬── REST → S1 (auth/me + transfer-check)
 ## پیکربندی محیطی
 
 فایل `env.example` قالب متغیرهای محیطی است؛ آن را به `.env` کپی کنید و مقادیر واقعی را فقط در محیط محلی یا secret store قرار دهید. هیچ secret واقعی نباید commit شود.
+
+برای webhook ورودی S5 و endpoint وضعیت همسایه، دو secret مستقل و حداقل ۳۲ کاراکتری تنظیم کنید: `S5_WEBHOOK_BEARER_TOKEN` و `S3_NEIGHBOR_STATUS_BEARER_TOKEN`. secret مربوط به webhook باید از مسیر امن با تیم S5 مشترک شود. این مقادیر را در Git یا issue قرار ندهید. مقدارها باید متفاوت باشند؛ endpointها در صورت نبود secret با پاسخ 503 fail-closed می‌شوند و token نامعتبر 401 می‌گیرد.
 
 | متغیر | مقدار نمونه | کاربرد و محدودیت |
 |---|---|---|
@@ -53,14 +55,17 @@ S3 Payment (Spring Boot) ──┬── REST → S1 (auth/me + transfer-check)
 | `S3_REVIEW_TIMEOUT_BATCH_SIZE` | `50` | حداکثر تعداد انتقال‌های بررسی‌شده در هر sweep. |
 | `S3_RISK_ASSESSMENT_TIMEOUT_SECONDS` | `10` | مهلت پاسخ ارزیابی ریسک S4. |
 | `S2_TRANSPORT` | `KAFKA` | transport یکپارچه Saga؛ Kafka پیش‌فرض می‌ماند تا پذیرش مشترک REST انجام شود. |
+| `S2_REST_CONTRACT_ACCEPTED` | `false` | در production مسیر REST تا دریافت قرارداد کامل v3 و پذیرش end-to-end توسط S2/S3/S6 قفل است؛ فقط پس از پذیرش رسمی `true` شود. |
 | `S2_REST_SERVICE_TOKEN` | خالی | توکن opaque سرویس S3؛ فقط secret store؛ scopeهای لازم ledger.holds و ledger.read؛ هرگز ledger.reverse ندهید. |
+| `S2_REST_CLEARING_ACCOUNT_ID` | خالی | فقط در `S2_TRANSPORT=REST` اجباری است؛ UUID canonical حساب سیستمی CLEARING که S2 برای credit انتقال خارجی استفاده می‌کند. مقدار رسمی را از S2 بگیرید؛ حدس نزنید. |
+| `S2_REST_HOLD_TTL_SECONDS` | `10800` | مسیر REST باید Hold را حداقل تا پایان پنجره‌ی ۲ ساعته‌ی Inquiry و حاشیه‌ی ۱ ساعته‌ی recovery فعال نگه دارد. |
 
 ### قرارداد S2/S3 نسخه 3.0.0 و مرز Reverse با S6
 
 S2 برای S3 یک service token تصادفی و opaque صادر می‌کند؛ JWT/OAuth نیست. توکن فقط در secret store نگهداری و روی HTTPS به S2 ارسال می‌شود. S3 برای Hold/Capture/Release به ledger.holds و برای Inquiry به ledger.read نیاز دارد؛ scope مربوط به ledger.reverse فقط برای هویت S6 است.
 
 
-فایل کامل machine-readable OpenAPI v3.0.0 هنوز از Provider دریافت نشده؛ تا زمان دریافت، S3 فقط transfer_id و state مستندشده را parse می‌کند. جزئیات و شروط deployment در [قرارداد مصرف‌کننده S2 v3](docs/contracts/S2-v3-consumer-contract.md) ثبت شده‌اند. موفقیت تست محلی به معنی پذیرش S2/S6 یا آمادگی Production نیست.
+قرارداد رسمی موجود در `docs/contracts/source/OpenApi_LedgerAndInventory.yaml` نسخهٔ ۱٫۰٫۰ است؛ احراز هویت service-token و endpointهای operation-receipt که recovery مسیر REST به آن‌ها متکی است در آن تعریف نشده‌اند. بنابراین `S2_REST_CONTRACT_ACCEPTED=false` باید باقی بماند و Production با `S2_TRANSPORT=REST` تا دریافت قرارداد کامل v3 و پذیرش end-to-end توسط S2/S3/S6 بالا نمی‌آید. Kafka مسیر production فعلی و پیش‌فرض است. جزئیات و شروط پذیرش در [قرارداد مصرف‌کننده S2 v3](docs/contracts/S2-v3-consumer-contract.md) ثبت شده‌اند. موفقیت تست محلی به معنی پذیرش S2/S6 یا آمادگی Production نیست.
 
 در قرارداد فعال S1↔S3، فقط Customer Access Token صادرشده توسط S1 استفاده می‌شود. کلاینت همان توکن را با `Authorization: Bearer` به S3 می‌فرستد؛ S3 آن را برای `GET /api/v1/auth/me` به S1 forward می‌کند و UUID canonical کاربر را می‌گیرد. در ساخت انتقال، همان توکن بدون decode/verify یا ذخیره‌سازی به `POST /api/v1/accounts/transfer-check` forward می‌شود؛ پیش از ثبت Transfer و Outbox، مقدار `source.owner_id` باید با شناسه کاربر بازگشتی از `/auth/me` برابر باشد. توکن Customer Access در S3 ذخیره یا log نمی‌شود. شرح اجرایی در [docs/contracts/S1-transfer-check-alignment.md](docs/contracts/S1-transfer-check-alignment.md) است؛ سند قدیمی Owner JWT صرفاً سابقه طراحی superseded است. احراز هویت callback مربوط به S4 مستقل می‌ماند: S4 کلید خصوصی RS256 را نگه می‌دارد و JWKS اختصاصی callback را منتشر می‌کند؛ S3 فقط issuer، audience، subject و token-use قراردادی callback S4 را می‌پذیرد.
 
@@ -172,14 +177,14 @@ npx @redocly/cli lint openapi/Payment.yaml
 
 ## برای تیم همسایه (For the neighbor team — Provider side, Section 7)
 
-> این بخش برای تیم‌های همسایه‌ای است که می‌خواهند وضعیت یک انتقال را از S3
-> بخوانند. این Endpoint فقط‌خواندنی، REST و بدون احراز هویت داخلی است و در
-> شاخه `main` مرج شده. بعد از `docker compose up --build -d` روی پورت 8083
-> در دسترس است.
+> این endpoint فقط‌خواندنی است، اما چون metadata مالی انتقال را برمی‌گرداند
+> با Bearer token مستقل سرویس همسایه محافظت می‌شود. مقدار
+> `S3_NEIGHBOR_STATUS_BEARER_TOKEN` را از secret manager به مصرف‌کننده بدهید؛
+> از JWT مشتری یا token سرویس دیگری استفاده نکنید.
 >
-> This section is for neighbor teams that need to query the status of a
-> transfer from S3. The endpoint is read-only, REST, available on `main`, and
-> reachable on port **8083** after `docker compose up --build -d`.
+> This read-only endpoint exposes financial transfer metadata and therefore
+> requires its dedicated `S3_NEIGHBOR_STATUS_BEARER_TOKEN`. Provision the same
+> secret to the authorized neighbor through the secret manager.
 
 ### Endpoint
 
@@ -190,7 +195,8 @@ npx @redocly/cli lint openapi/Payment.yaml
 ### Request
 
 - Path parameter `id` — UUID of the transfer (one of the seed identifiers below).
-- No headers required. `X-Correlation-ID` is optional and propagated to logs.
+- Required: `Authorization: Bearer $S3_NEIGHBOR_STATUS_BEARER_TOKEN`.
+- Optional: `X-Correlation-ID` is propagated to logs.
 
 ### Responses
 
@@ -208,6 +214,8 @@ npx @redocly/cli lint openapi/Payment.yaml
   }
   ```
 
+- `401 UNAUTHORIZED` — missing or invalid neighbor service Bearer token; rejected before reading transfer data.
+- `503 SERVICE_UNAVAILABLE` — the neighbor service credential is not configured on S3; configure `S3_NEIGHBOR_STATUS_BEARER_TOKEN` through the secret manager.
 - `404 NOT_FOUND` — `application/problem+json`:
 
   ```json
@@ -216,7 +224,7 @@ npx @redocly/cli lint openapi/Payment.yaml
     "title": "Resource not found",
     "status": 404,
     "code": "NOT_FOUND",
-    "detail": "Transfer not found: <uuid>",
+    "detail": "The requested resource was not found",
     "correlation_id": "<uuid>"
   }
   ```
@@ -238,25 +246,22 @@ present and can be hard-coded in the neighbor team's tests:
 
 ```bash
 # Success
-curl -sS http://localhost:8083/api/v1/transfers/0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11/status
+curl -sS -H "Authorization: Bearer $S3_NEIGHBOR_STATUS_BEARER_TOKEN" http://localhost:8083/api/v1/transfers/0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11/status
 
 # Error: unknown id → 404 problem+json
-curl -sS -i http://localhost:8083/api/v1/transfers/00000000-0000-4000-8000-000000000000/status
+curl -sS -i -H "Authorization: Bearer $S3_NEIGHBOR_STATUS_BEARER_TOKEN" http://localhost:8083/api/v1/transfers/00000000-0000-4000-8000-000000000000/status
 ```
 
 ### Provider-side API tests (committed to `main`)
 
-Class: `edu.softwarelab.starter.api.NeighborTransferStatusControllerMvcTest`
+Classes:
+- `edu.softwarelab.starter.api.NeighborTransferStatusControllerMvcTest` — HTTP binding, service-token authentication, 401 before DB access, and minimal 200/404 responses.
+- `edu.softwarelab.starter.api.NeighborTransferStatusControllerTest` — direct controller behavior with a valid and invalid service token.
 
-| Test name | Path | Expected |
-|-----------|------|----------|
-| `getTransferStatusReturns200WithMinimalSnapshotForSeededTransfer` (success) | `GET /api/v1/transfers/{id}/status` | `200 OK` with `{id, status, is_internal, amount, currency, external_reference, updated_at}` |
-| `getTransferStatusReturns404ProblemForUnknownId` (error) | `GET /api/v1/transfers/{id}/status` | `404 NOT_FOUND` with `application/problem+json` and `code=NOT_FOUND` |
-
-Run them with:
+Run both with:
 
 ```bash
-mvn -Dtest=NeighborTransferStatusControllerMvcTest test
+mvn -Dtest=NeighborTransferStatusControllerMvcTest,NeighborTransferStatusControllerTest test
 ```
 
 ### OpenAPI

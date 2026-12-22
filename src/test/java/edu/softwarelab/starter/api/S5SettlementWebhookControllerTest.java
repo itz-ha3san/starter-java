@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import edu.softwarelab.starter.messaging.MessageEnvelope;
 import edu.softwarelab.starter.service.S5SettlementResultService;
+import edu.softwarelab.starter.security.ServiceTokenValidator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -16,6 +17,9 @@ class S5SettlementWebhookControllerTest {
             UUID.fromString("0192f5a0-8a11-7b6c-8e4d-1a2b3c4d5e6f");
     private static final UUID CORRELATION_ID =
             UUID.fromString("f18c2e22-80c8-4e1f-bc73-1ccfc21d1c9f");
+    private static final String S5_SECRET = "test-s5-webhook-service-token-0123456789";
+    private static final String NEIGHBOR_SECRET = "test-neighbor-service-token-0123456789";
+    private static final String AUTHORIZATION = "Bearer " + S5_SECRET;
 
     private S5SettlementResultService results;
     private S5SettlementWebhookController controller;
@@ -23,7 +27,8 @@ class S5SettlementWebhookControllerTest {
     @BeforeEach
     void setUp() {
         results = mock(S5SettlementResultService.class);
-        controller = new S5SettlementWebhookController(results);
+        controller = new S5SettlementWebhookController(results,
+                new ServiceTokenValidator(S5_SECRET, NEIGHBOR_SECRET));
     }
 
     @Test
@@ -33,7 +38,7 @@ class S5SettlementWebhookControllerTest {
                 .thenReturn(S5SettlementResultService.Outcome.APPLIED);
 
         var response = controller.receiveSettlement(
-                EVENT_ID, CORRELATION_ID.toString(), envelope);
+                EVENT_ID, CORRELATION_ID.toString(), AUTHORIZATION, envelope);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertNotNull(response.getBody());
@@ -50,7 +55,7 @@ class S5SettlementWebhookControllerTest {
                 .thenReturn(S5SettlementResultService.Outcome.DUPLICATE);
 
         var response = controller.receiveSettlement(
-                EVENT_ID, CORRELATION_ID.toString(), envelope);
+                EVENT_ID, CORRELATION_ID.toString(), AUTHORIZATION, envelope);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals("DUPLICATE", response.getBody().result());
@@ -62,7 +67,7 @@ class S5SettlementWebhookControllerTest {
         MessageEnvelope envelope = envelope();
 
         assertThrows(IllegalArgumentException.class,
-                () -> controller.receiveSettlement(EVENT_ID, UUID.randomUUID().toString(), envelope));
+                () -> controller.receiveSettlement(EVENT_ID, UUID.randomUUID().toString(), AUTHORIZATION, envelope));
 
         verifyNoInteractions(results);
     }
@@ -70,7 +75,20 @@ class S5SettlementWebhookControllerTest {
     @Test
     void requiresAnEnvelopeBody() {
         assertThrows(IllegalArgumentException.class,
-                () -> controller.receiveSettlement(EVENT_ID, null, null));
+                () -> controller.receiveSettlement(EVENT_ID, null, AUTHORIZATION, null));
+        verifyNoInteractions(results);
+    }
+
+    @Test
+    void rejectsMissingOrInvalidServiceTokenBeforeProcessingTheEvent() {
+        MessageEnvelope envelope = envelope();
+
+        assertThrows(ServiceTokenValidator.UnauthorizedServiceTokenException.class,
+                () -> controller.receiveSettlement(EVENT_ID, CORRELATION_ID.toString(), null, envelope));
+        assertThrows(ServiceTokenValidator.UnauthorizedServiceTokenException.class,
+                () -> controller.receiveSettlement(EVENT_ID, CORRELATION_ID.toString(),
+                        "Bearer wrong-service-token-0123456789abcdef", envelope));
+
         verifyNoInteractions(results);
     }
 

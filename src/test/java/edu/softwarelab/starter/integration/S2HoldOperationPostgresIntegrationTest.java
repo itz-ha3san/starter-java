@@ -91,11 +91,39 @@ class S2HoldOperationPostgresIntegrationTest extends TestcontainersSupport {
         assertTrue(operations.findRecoverableTransferIds(
                 OffsetDateTime.now(ZoneOffset.UTC).plusSeconds(5), 10).isEmpty());
 
+        String immutableResponse = applied.responseBody();
+        assertEquals(applied, operations.markApplied(transferId, holdId, immutableResponse),
+                "an identical duplicate receipt must be idempotent");
+        assertThrows(IllegalStateException.class,
+                () -> operations.markApplied(transferId, holdId, "{\"hold_id\":\"" + holdId
+                        + "\",\"status\":\"DIFFERENT\"}"));
+        assertThrows(IllegalStateException.class,
+                () -> operations.markApplied(transferId, UUID.randomUUID(), immutableResponse));
+        assertEquals(immutableResponse, operations.findByTransferId(transferId).orElseThrow().responseBody(),
+                "a committed Hold response must never be overwritten by a later response");
+
         assertThrows(IllegalStateException.class,
                 () -> operations.prepare(transferId, key, body + " "));
         assertEquals("APPLIED", operations.markRejected(
                 transferId, "INSUFFICIENT_FUNDS").status(),
                 "a late rejection must not overwrite an already confirmed Hold");
+    }
+
+    @Test
+    void definitiveHoldRejectionCodeCannotBeRewritten() {
+        String key = transferId + ":hold";
+        String body = "{\"transfer_id\":\"" + transferId + "\"}";
+        operations.prepare(transferId, key, body);
+
+        var rejected = operations.markRejected(transferId, "INSUFFICIENT_FUNDS");
+        assertEquals("REJECTED", rejected.status());
+        assertEquals("INSUFFICIENT_FUNDS", rejected.lastError());
+
+        assertEquals(rejected, operations.markRejected(transferId, "INSUFFICIENT_FUNDS"));
+        assertThrows(IllegalStateException.class,
+                () -> operations.markRejected(transferId, "ACCOUNT_BLOCKED"));
+        assertEquals("INSUFFICIENT_FUNDS",
+                operations.findByTransferId(transferId).orElseThrow().lastError());
     }
 
     @Test

@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 class S2RestOperationsClientTest {
     private static final UUID ACCOUNT_ID = UUID.fromString("0192a7d1-0001-7000-8000-00000000a001");
     private static final UUID DESTINATION_ID = UUID.fromString("0192a7d1-0002-7000-8000-00000000a002");
+    private static final UUID CLEARING_ACCOUNT_ID = UUID.fromString("0192a7d1-0003-7000-8000-00000000a003");
     private static final UUID TRANSFER_ID = UUID.fromString("0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11");
     private static final UUID CORRELATION_ID = UUID.fromString("0192a7e5-3b0d-7c55-9a51-0c7e2b1d8f40");
     private static final UUID HOLD_ID = UUID.fromString("0192a7e5-9c40-7a12-8d33-5b6f1e2a4c77");
@@ -160,6 +161,179 @@ class S2RestOperationsClientTest {
 
         assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
                 () -> client.capture(command, CORRELATION_ID));
+    }
+
+    @Test
+    void releaseReceiptMustMatchThePersistedSourceAccountAndAmount() {
+        var response = new S2RestOperationsClient.HoldResponse(
+                HOLD_ID, ACCOUNT_ID, new S2RestOperationsClient.Money(2_500_000L, "IRR"),
+                "RELEASED", TRANSFER_ID,
+                java.time.OffsetDateTime.parse("2026-12-12T12:15:00Z"), null,
+                java.time.OffsetDateTime.parse("2026-12-12T12:00:00Z"),
+                java.time.OffsetDateTime.parse("2026-12-12T12:01:00Z"));
+
+        assertDoesNotThrow(() -> client.validateReleaseResponse(
+                response, TRANSFER_ID, HOLD_ID, ACCOUNT_ID, 2_500_000L));
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.validateReleaseResponse(
+                        response, TRANSFER_ID, HOLD_ID, DESTINATION_ID, 2_500_000L));
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.validateReleaseResponse(
+                        response, TRANSFER_ID, HOLD_ID, ACCOUNT_ID, 2_500_001L));
+    }
+
+    @Test
+    void captureReceiptMustMatchThePersistedSourceAccountAndAmount() {
+        var response = new S2RestOperationsClient.CaptureResponse(
+                new S2RestOperationsClient.HoldResponse(
+                        HOLD_ID, ACCOUNT_ID, new S2RestOperationsClient.Money(2_500_000L, "IRR"),
+                        "CAPTURED", TRANSFER_ID,
+                        java.time.OffsetDateTime.parse("2026-12-12T12:15:00Z"), ENTRY_ID,
+                        java.time.OffsetDateTime.parse("2026-12-12T12:00:00Z"),
+                        java.time.OffsetDateTime.parse("2026-12-12T12:01:00Z")),
+                new S2RestOperationsClient.JournalEntryResponse(
+                        ENTRY_ID, 123L, "TRANSFER_INTERNAL", "TRANSFER", TRANSFER_ID,
+                        "transfer", new S2RestOperationsClient.Money(2_500_000L, "IRR"),
+                        java.time.OffsetDateTime.parse("2026-12-12T12:01:00Z"),
+                        java.time.LocalDate.parse("2026-12-12"), null, false,
+                        CORRELATION_ID.toString(), java.util.List.of(
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        1, ACCOUNT_ID, "DEBIT", 2_500_000L, 7_500_000L),
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        2, DESTINATION_ID, "CREDIT", 2_500_000L, 2_500_000L))));
+
+        assertDoesNotThrow(() -> client.validateCaptureResponse(
+                response, TRANSFER_ID, HOLD_ID, S2RestOperationsClient.TransferType.INTERNAL,
+                CORRELATION_ID, ACCOUNT_ID, DESTINATION_ID, 2_500_000L));
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.validateCaptureResponse(
+                        response, TRANSFER_ID, HOLD_ID, S2RestOperationsClient.TransferType.INTERNAL,
+                        CORRELATION_ID, DESTINATION_ID, DESTINATION_ID, 2_500_000L));
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.validateCaptureResponse(
+                        response, TRANSFER_ID, HOLD_ID, S2RestOperationsClient.TransferType.INTERNAL,
+                        CORRELATION_ID, ACCOUNT_ID, DESTINATION_ID, 2_500_001L));
+    }
+
+    @Test
+    void captureReceiptRejectsUnbalancedOrMisclassifiedJournalLines() {
+        var valid = new S2RestOperationsClient.CaptureResponse(
+                new S2RestOperationsClient.HoldResponse(
+                        HOLD_ID, ACCOUNT_ID, new S2RestOperationsClient.Money(2_500_000L, "IRR"),
+                        "CAPTURED", TRANSFER_ID,
+                        java.time.OffsetDateTime.parse("2026-12-12T12:15:00Z"), ENTRY_ID,
+                        java.time.OffsetDateTime.parse("2026-12-12T12:00:00Z"),
+                        java.time.OffsetDateTime.parse("2026-12-12T12:01:00Z")),
+                new S2RestOperationsClient.JournalEntryResponse(
+                        ENTRY_ID, 123L, "TRANSFER_INTERNAL", "TRANSFER", TRANSFER_ID,
+                        "transfer", new S2RestOperationsClient.Money(2_500_000L, "IRR"),
+                        java.time.OffsetDateTime.parse("2026-12-12T12:01:00Z"),
+                        java.time.LocalDate.parse("2026-12-12"), null, false,
+                        CORRELATION_ID.toString(), java.util.List.of(
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        1, ACCOUNT_ID, "DEBIT", 2_500_000L, 7_500_000L),
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        2, DESTINATION_ID, "CREDIT", 2_500_000L, 2_500_000L))));
+
+        var unbalanced = new S2RestOperationsClient.CaptureResponse(valid.hold(),
+                new S2RestOperationsClient.JournalEntryResponse(
+                        valid.entry().entryId(), valid.entry().entryNumber(), valid.entry().entryType(),
+                        valid.entry().referenceType(), valid.entry().referenceId(), valid.entry().description(),
+                        valid.entry().total(), valid.entry().postedAt(), valid.entry().businessDate(),
+                        valid.entry().reversesEntryId(), valid.entry().isReversed(),
+                        valid.entry().correlationId(), java.util.List.of(
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        1, ACCOUNT_ID, "DEBIT", 2_500_000L, 7_500_000L),
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        2, DESTINATION_ID, "CREDIT", 2_400_000L, 2_400_000L))));
+
+        var wrongDirection = new S2RestOperationsClient.CaptureResponse(valid.hold(),
+                new S2RestOperationsClient.JournalEntryResponse(
+                        valid.entry().entryId(), valid.entry().entryNumber(), valid.entry().entryType(),
+                        valid.entry().referenceType(), valid.entry().referenceId(), valid.entry().description(),
+                        valid.entry().total(), valid.entry().postedAt(), valid.entry().businessDate(),
+                        valid.entry().reversesEntryId(), valid.entry().isReversed(),
+                        valid.entry().correlationId(), java.util.List.of(
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        1, ACCOUNT_ID, "CREDIT", 2_500_000L, 7_500_000L),
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        2, DESTINATION_ID, "CREDIT", 2_500_000L, 2_500_000L))));
+
+        assertDoesNotThrow(() -> client.validateCaptureResponse(
+                valid, TRANSFER_ID, HOLD_ID,
+                S2RestOperationsClient.TransferType.INTERNAL, CORRELATION_ID));
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.validateCaptureResponse(unbalanced, TRANSFER_ID, HOLD_ID,
+                        S2RestOperationsClient.TransferType.INTERNAL, CORRELATION_ID));
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.validateCaptureResponse(wrongDirection, TRANSFER_ID, HOLD_ID,
+                        S2RestOperationsClient.TransferType.INTERNAL, CORRELATION_ID));
+    }
+
+    @Test
+    void captureReceiptRejectsReversedOrNonCanonicalJournalEntries() {
+        var hold = new S2RestOperationsClient.HoldResponse(
+                HOLD_ID, ACCOUNT_ID, new S2RestOperationsClient.Money(2_500_000L, "IRR"),
+                "CAPTURED", TRANSFER_ID,
+                java.time.OffsetDateTime.parse("2026-12-12T12:15:00Z"), ENTRY_ID,
+                java.time.OffsetDateTime.parse("2026-12-12T12:00:00Z"),
+                java.time.OffsetDateTime.parse("2026-12-12T12:01:00Z"));
+        var lines = java.util.List.of(
+                new S2RestOperationsClient.JournalLineResponse(
+                        1, ACCOUNT_ID, "DEBIT", 2_500_000L, 7_500_000L),
+                new S2RestOperationsClient.JournalLineResponse(
+                        2, DESTINATION_ID, "CREDIT", 2_500_000L, 2_500_000L));
+        var normalEntry = new S2RestOperationsClient.JournalEntryResponse(
+                ENTRY_ID, 123L, "TRANSFER_INTERNAL", "TRANSFER", TRANSFER_ID,
+                "transfer", new S2RestOperationsClient.Money(2_500_000L, "IRR"),
+                java.time.OffsetDateTime.parse("2026-12-12T12:01:00Z"),
+                java.time.LocalDate.parse("2026-12-12"), null, false,
+                CORRELATION_ID.toString(), lines);
+        var valid = new S2RestOperationsClient.CaptureResponse(hold, normalEntry);
+
+        var alreadyReversed = new S2RestOperationsClient.JournalEntryResponse(
+                normalEntry.entryId(), normalEntry.entryNumber(), normalEntry.entryType(),
+                normalEntry.referenceType(), normalEntry.referenceId(), normalEntry.description(),
+                normalEntry.total(), normalEntry.postedAt(), normalEntry.businessDate(),
+                null, true, normalEntry.correlationId(), normalEntry.lines());
+        var reversalEntry = new S2RestOperationsClient.JournalEntryResponse(
+                normalEntry.entryId(), normalEntry.entryNumber(), normalEntry.entryType(),
+                normalEntry.referenceType(), normalEntry.referenceId(), normalEntry.description(),
+                normalEntry.total(), normalEntry.postedAt(), normalEntry.businessDate(),
+                UUID.randomUUID(), false, normalEntry.correlationId(), normalEntry.lines());
+        var missingReversalFlag = new S2RestOperationsClient.JournalEntryResponse(
+                normalEntry.entryId(), normalEntry.entryNumber(), normalEntry.entryType(),
+                normalEntry.referenceType(), normalEntry.referenceId(), normalEntry.description(),
+                normalEntry.total(), normalEntry.postedAt(), normalEntry.businessDate(),
+                null, null, normalEntry.correlationId(), normalEntry.lines());
+        var invalidLineNumber = new S2RestOperationsClient.JournalEntryResponse(
+                normalEntry.entryId(), normalEntry.entryNumber(), normalEntry.entryType(),
+                normalEntry.referenceType(), normalEntry.referenceId(), normalEntry.description(),
+                normalEntry.total(), normalEntry.postedAt(), normalEntry.businessDate(),
+                null, false, normalEntry.correlationId(), java.util.List.of(
+                        new S2RestOperationsClient.JournalLineResponse(
+                                0, ACCOUNT_ID, "DEBIT", 2_500_000L, 7_500_000L),
+                        lines.get(1)));
+
+        assertDoesNotThrow(() -> client.validateCaptureResponse(
+                valid, TRANSFER_ID, HOLD_ID,
+                S2RestOperationsClient.TransferType.INTERNAL, CORRELATION_ID));
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.validateCaptureResponse(
+                        new S2RestOperationsClient.CaptureResponse(hold, alreadyReversed),
+                        TRANSFER_ID, HOLD_ID, S2RestOperationsClient.TransferType.INTERNAL, CORRELATION_ID));
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.validateCaptureResponse(
+                        new S2RestOperationsClient.CaptureResponse(hold, reversalEntry),
+                        TRANSFER_ID, HOLD_ID, S2RestOperationsClient.TransferType.INTERNAL, CORRELATION_ID));
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.validateCaptureResponse(
+                        new S2RestOperationsClient.CaptureResponse(hold, missingReversalFlag),
+                        TRANSFER_ID, HOLD_ID, S2RestOperationsClient.TransferType.INTERNAL, CORRELATION_ID));
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.validateCaptureResponse(
+                        new S2RestOperationsClient.CaptureResponse(hold, invalidLineNumber),
+                        TRANSFER_ID, HOLD_ID, S2RestOperationsClient.TransferType.INTERNAL, CORRELATION_ID));
     }
 
     @Test
@@ -318,11 +492,16 @@ class S2RestOperationsClientTest {
                     "entry_id":"%s","entry_number":123,"entry_type":"%s","reference_type":"TRANSFER",
                     "reference_id":"%s","description":"transfer","total":{"amount":2500000,"currency":"IRR"},
                     "posted_at":"2026-12-12T12:01:00Z","business_date":"2026-12-12",
-                    "reverses_entry_id":null,"is_reversed":false,"correlation_id":"%s","lines":[]
+                    "reverses_entry_id":null,"is_reversed":false,"correlation_id":"%s",
+                    "lines":[
+                      {"line_no":1,"account_id":"%s","direction":"DEBIT","amount":2500000,"balance_after":7500000},
+                      {"line_no":2,"account_id":"%s","direction":"CREDIT","amount":2500000,"balance_after":2500000}
+                    ]
                   }
                 }
                 """.formatted(HOLD_ID, ACCOUNT_ID, TRANSFER_ID, ENTRY_ID,
-                ENTRY_ID, entryType, TRANSFER_ID, CORRELATION_ID);
+                ENTRY_ID, entryType, TRANSFER_ID, CORRELATION_ID, ACCOUNT_ID,
+                destinationAccountId == null ? CLEARING_ACCOUNT_ID : destinationAccountId);
     }
 
 }

@@ -20,6 +20,10 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -131,6 +135,44 @@ class TransferServiceIdempotencyTest {
         verify(transferRepository, never()).findByIdempotencyKey(anyString());
         // No transfer row/event may be written and no outbox message may be created.
         verifyNoInteractions(transferRepository, outboxRepository);
+    }
+
+    @Test
+    void s1AccountCheckCompletesBeforeTheWriteTransactionBegins() {
+        UUID owner = UUID.randomUUID();
+        PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
+        when(transactionManager.getTransaction(any(TransactionDefinition.class)))
+                .thenReturn(new SimpleTransactionStatus());
+        when(s1TransferAccountCheckService.check(
+                anyString(), anyString(), anyString(), anyLong(), anyString(), eq(owner)))
+                .thenReturn(new S1TransferAccountCheckService.CheckedAccounts(
+                        UUID.randomUUID(), UUID.randomUUID(), 5_000_000L, "IRR"));
+
+        TransferService transactionalService = new TransferService(
+                transferRepository,
+                outboxRepository,
+                new ObjectMapper().findAndRegisterModules(),
+                s1TransferAccountCheckService,
+                transactionManager);
+        var request = new TransferService.CreateTransferRequest(
+                "001200456789",
+                "001200987654",
+                null,
+                2_500_000L,
+                "IRR",
+                "transaction boundary test",
+                "IR120990000000000000000001",
+                "IR330990000000000000000002");
+
+        transactionalService.createTransfer(
+                request, "idem-tx-boundary", UUID.randomUUID(), "customer-token", owner);
+
+        InOrder order = org.mockito.Mockito.inOrder(
+                s1TransferAccountCheckService, transactionManager, transferRepository);
+        order.verify(s1TransferAccountCheckService).check(
+                anyString(), anyString(), anyString(), anyLong(), anyString(), eq(owner));
+        order.verify(transactionManager).getTransaction(any(TransactionDefinition.class));
+        order.verify(transferRepository).save(any(Transfer.class));
     }
 
     @Test

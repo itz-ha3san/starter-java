@@ -234,6 +234,25 @@ class S2RestHoldClientTest {
     }
 
     @Test
+    void rejectsProviderHoldWhoseExpiryIsShorterThanThePersistedRequest() {
+        S2RestHoldClient longHoldClient = new S2RestHoldClient(
+                s2Stub.baseUrl(), 500, 1_000, 1, 10_800, "test-token");
+        s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        // This fixture is only 900 seconds long, while the
+                        // persisted request requires 10,800 seconds.
+                        .withBody(successResponse())));
+
+        assertThrows(S2RestHoldClient.S2HoldOutcomeUnknownException.class,
+                () -> longHoldClient.createHold(ACCOUNT_ID, 2_500_000L, "IRR",
+                        TRANSFER_ID, CORRELATION_ID));
+
+        s2Stub.verify(1, postRequestedFor(urlEqualTo(S2RestHoldClient.HOLD_PATH))
+                .withRequestBody(matchingJsonPath("$.expires_in_seconds", equalTo("10800"))));
+    }
+
+    @Test
     void rejectsHoldResponseForAnotherSourceAccount() {
         UUID otherAccountId = UUID.randomUUID();
         s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))

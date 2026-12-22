@@ -18,13 +18,16 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * <p>The Kafka record key for every message is the UTF-8 string form of
  * {@link #transactionId} (handled by the producers).
  *
- * <p>Outcome/error semantics (per AsyncAPI):
+ * <p>For S2 v3 result envelopes the outcome/error contract is:
  * <ul>
- *   <li>Commands (S3 → S4 / S3 → S5): {@code outcome} and {@code error} are null.</li>
- *   <li>Results with outcome=APPLIED: {@code data} required, {@code error} null.</li>
- *   <li>Results with outcome=REJECTED: {@code error} required, {@code data} null.</li>
- *   <li>Results with outcome=UNKNOWN: both {@code data} and {@code error} null.</li>
+ *   <li>Commands: {@code outcome} and {@code error} are absent.</li>
+ *   <li>{@code APPLIED}: {@code data} is required and {@code error} is absent.</li>
+ *   <li>{@code REJECTED}/{@code UNKNOWN}: {@code error} is required and {@code data} is absent.</li>
+ *   <li>{@code PENDING}: neither {@code data} nor {@code error} is present.</li>
  * </ul>
+ * S4 and S5 result schemas define their own outcome semantics; consumers must
+ * validate the corresponding provider contract rather than relying on this
+ * shared envelope type to enforce one global rule.
  *
  * <p>{@link JsonInclude.Include#NON_NULL} keeps the JSON payload aligned with
  * the contract: optional fields are omitted entirely when absent.

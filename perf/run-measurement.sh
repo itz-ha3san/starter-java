@@ -105,7 +105,7 @@ perf_wait_for_stack "$startup_timeout" "$startup_poll" "${compose[@]}"
 
 echo "Starting $runs identical $name run(s): RATE=$rate RPS, WARMUP=$warmup, DURATION=$duration, P95_MS=$p95_ms."
 set +e
-EXPECTED_ROWS=500000 EXPECTED_ACCOUNT_NUMBERS=1000 \
+RUN_NAME="$name" EXPECTED_ROWS=500000 EXPECTED_ACCOUNT_NUMBERS=1000 \
   bash perf/run.sh k6/post.js "$runs" \
     -e NAME="$name" \
     -e BASE_URL="$base_url" \
@@ -125,8 +125,14 @@ if ((run_status == 20)); then
   exit "$run_status"
 fi
 
-# perf/run.sh waits until every asynchronous outbox item is published before returning.
-curl --connect-timeout 2 -fsS http://localhost:9000/stub/stats > "docs/perf/neighbour-stats-$name.json"
+# perf/run.sh captures counters after each run's asynchronous outbox work drains.
+# Keep the traditional summary path as an alias for the final run, not a lifetime total.
+last_run_stats="docs/perf/neighbour-stats-$name-run-$runs.json"
+test -s "$last_run_stats" || {
+  echo "Missing per-run neighbour statistics: $last_run_stats" >&2
+  exit 1
+}
+cp "$last_run_stats" "docs/perf/neighbour-stats-$name.json"
 test -s "docs/perf/neighbour-stats-$name.json"
 
 if [[ "$capture_jfr" == "1" ]]; then

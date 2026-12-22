@@ -6,6 +6,8 @@ export MSYS_NO_PATHCONV=1
 compose=(docker compose -f docker-compose.yml -f docker-compose.perf.yml --profile perf)
 script=${1:?usage: bash perf/run.sh <script> [N] -e KEY=VALUE ...}
 shift
+run_name=${RUN_NAME:-$(basename "$script" .js)}
+command -v curl >/dev/null || { echo "curl is required to collect per-run neighbour statistics." >&2; exit 2; }
 runs=1
 if [[ ${1:-} =~ ^[0-9]+$ ]]; then runs=$1; shift; fi
 if ((runs<1)); then echo 'runs must be >= 1' >&2; exit 2; fi
@@ -77,6 +79,11 @@ for ((i=1;i<=runs;i++)); do
   if ! "${compose[@]}" exec -T db sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB" -c "SELECT pg_stat_statements_reset();"' >/dev/null; then
     fail_dataset_setup "Could not reset PostgreSQL statement statistics before the run."
   fi
+  # Reset counters and the local S4 idempotency cache only after the previous
+  # run's outbox was drained; this makes neighbour statistics specific to run i.
+  if ! curl --connect-timeout 2 --max-time 5 -fsS -X POST http://localhost:9000/stub/stats/reset >/dev/null; then
+    fail_dataset_setup "Could not reset the local neighbour stub before run $i."
+  fi
   echo "=== run $i of $runs: $script"
   load_started=1
   status=0
@@ -97,6 +104,14 @@ for ((i=1;i<=runs;i++)); do
     echo "Stopping before the next database reset because asynchronous outbox work is still pending." >&2
     exit 1
   fi
+  stats_file="docs/perf/neighbour-stats-${run_name}-run-${i}.json"
+  mkdir -p docs/perf
+  if ! curl --connect-timeout 2 --max-time 10 -fsS http://localhost:9000/stub/stats > "$stats_file"; then
+    echo "Could not capture neighbour stub counters for run $i." >&2
+    exit 1
+  fi
+  test -s "$stats_file" || { echo "Neighbour statistics file is empty: $stats_file" >&2; exit 1; }
+  echo "Run-local neighbour counters saved to $stats_file"
   if ((i<runs)); then sleep "${INTER_RUN_PAUSE_SECONDS:-10}"; fi
 done
 (("${#lines[@]}">0)) || { echo 'No valid summaries' >&2; exit 1; }

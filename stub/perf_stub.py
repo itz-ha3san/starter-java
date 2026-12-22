@@ -183,6 +183,18 @@ class Handler(BaseHTTPRequestHandler):
         return raw
     def handle_any(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/stub/stats/reset" and self.command == "POST":
+            with LOCK:
+                if IDEMPOTENCY_IN_PROGRESS:
+                    return self.send_json(409, {
+                        "status": "busy",
+                        "in_progress": len(IDEMPOTENCY_IN_PROGRESS),
+                    })
+                # The measurement runner calls reset only after the previous
+                # k6 phase and its asynchronous outbox work have fully drained.
+                COUNTS.clear()
+                IDEMPOTENCY_RESPONSES.clear()
+            return self.send_json(200, {"status": "reset"})
         if parsed.path == "/stub/stats" and self.command == "GET":
             with LOCK:
                 return self.send_json(200, dict(COUNTS))

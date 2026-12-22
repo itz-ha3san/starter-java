@@ -75,6 +75,8 @@ paths:
         delegate to the same result processor. S3 commits the inbox record
         and required state/outbox changes before returning 2xx.
       tags: [webhooks]
+      security:
+        - s5WebhookAuth: []
       parameters:
         - name: X-LabBank-Event-Id
           in: header
@@ -126,6 +128,8 @@ paths:
                 $ref: '#/components/schemas/S5WebhookReceipt'
         '400':
           $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -285,16 +289,76 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /transfers/{transactionId}/risk-decision:
+    post:
+      operationId: receiveS4ManualRiskDecision
+      summary: Receive an authenticated S4 manual risk decision
+      description: >-
+        S4 delivers the final APPROVE or REJECT decision for an existing
+        RISK_MANUAL_REVIEW transfer. The callback is authenticated with the
+        dedicated S4 callback RS256 JWT and S4-specific pinned JWKS; it must
+        not use a customer JWT or the S3-to-S4 service credential. The delivery
+        UUID is the Idempotency-Key and is also the durable delivery identity.
+      tags: [webhooks]
+      security:
+        - s4CallbackAuth: []
+      parameters:
+        - name: transactionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Canonical UUIDv7 delivery_id; reused unchanged for retries.
+          schema:
+            type: string
+            format: uuid
+        - name: X-Correlation-ID
+          in: header
+          required: true
+          description: Original transfer correlation ID, propagated through the review callback.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/S4ManualRiskDecisionRequest'
+      responses:
+        '200':
+          description: The decision was durably applied or recognized as a duplicate.
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Review expired or callback conflicts with the current review.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /transfers/{id}/status:
     get:
       operationId: getTransferStatus
       summary: Minimal status snapshot for a neighbor team (Provider side, Section 7)
       description: >-
-        Read-only endpoint that returns the minimum fields a neighbor team
-        needs to query the state of a transfer. Available on `main` and after
-        `docker compose up --build -d` on port 8083. Stable seed UUIDs are
-        documented in README.md "For the neighbor team".
+        Read-only endpoint that returns the minimum fields an authenticated
+        neighbor service needs to query the state of a transfer. It requires
+        the dedicated neighborServiceAuth bearer credential. Stable seed UUIDs
+        are documented in README.md "For the neighbor team".
       tags: [neighbor]
+      security:
+        - neighborServiceAuth: []
       parameters:
         - $ref: '#/components/parameters/TransferId'
         - $ref: '#/components/parameters/CorrelationId'
@@ -305,8 +369,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TransferStatusSnapshot'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /customer/transfers/{id}/status:
     get:
       operationId: getCustomerTransferStatus
@@ -348,6 +416,28 @@ components:
         /api/v1/accounts/transfer-check. S3 must not decode, verify, cache,
         log or persist the token. Access tokens expire after 15 minutes;
         refresh tokens are not accepted by S1 endpoints requiring access tokens.
+    s4CallbackAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        Dedicated RS256 S4-to-S3 callback JWT with S4 callback-specific issuer,
+        audience, subject, token_use, and pinned JWKS. It is not the customer
+        bearerAuth token nor the S3-to-S4 service credential.
+    s5WebhookAuth:
+      type: http
+      scheme: bearer
+      description: >-
+        Dedicated S5-to-S3 service credential. It is independent of customer JWTs
+        and S4 callback JWTs; deliver the token through the secret manager and
+        transmit it only over HTTPS.
+    neighborServiceAuth:
+      type: http
+      scheme: bearer
+      description: >-
+        Dedicated service credential for the neighbor transfer-status endpoint.
+        It is independent of customer JWTs; deliver it through the secret manager
+        and transmit it only over HTTPS.
   parameters:
     TransferId:
       name: id
@@ -710,6 +800,43 @@ components:
           format: date-time
           pattern: Z$
       required: [id, status, is_internal, amount, currency, updated_at]
+    S4ManualRiskDecisionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        decision_id:
+          type: string
+          format: uuid
+        transaction_id:
+          type: string
+          format: uuid
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+        evaluated_at:
+          type: string
+          format: date-time
+        reasons:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              code:
+                type: string
+                minLength: 1
+              message:
+                type: string
+                minLength: 1
+              rule_id:
+                type: string
+                format: uuid
+              rule_revision:
+                type: integer
+              rule_snapshot: {}
+            required: [code, message]
+      required: [decision_id, transaction_id, decision, evaluated_at, reasons]
     S5SettlementResultEnvelope:
       type: object
       additionalProperties: false

@@ -292,7 +292,10 @@ class SagaTransferE2ETest extends TestcontainersSupport {
                 .occurredAt(OffsetDateTime.now(ZoneOffset.UTC)).producer("S2-LDG")
                 .messageType(resultType)
                 .operationId(UUID.fromString(command.path("operation_id").asText()))
-                .outcome(outcome).data(data).error(error).build();
+                .outcome(outcome).data(data)
+                .error(error == null ? null : operationError(error,
+                        UUID.fromString(command.path("correlation_id").asText())))
+                .build();
         return mapper.writeValueAsString(envelope);
     }
 
@@ -312,6 +315,26 @@ class SagaTransferE2ETest extends TestcontainersSupport {
                     .map(n -> new NewTopic(n, 1, (short) 1)).toList();
             if (!missing.isEmpty()) admin.createTopics(missing).all().get(10, TimeUnit.SECONDS);
         }
+    }
+
+    /** Build the closed S2 v3 OperationError shape required for a definitive rejection. */
+    private static Map<String, Object> operationError(Map<String, Object> source, UUID correlationId) {
+        Object rawCode = source.get("code");
+        if (!(rawCode instanceof String code) || code.isBlank()) {
+            throw new IllegalArgumentException("S2 rejection fixture requires a non-blank error code");
+        }
+        String detail = "S2 definitively rejected the requested ledger operation";
+        return Map.of(
+                "code", code,
+                "retryable", false,
+                "public_message", "The ledger operation was rejected",
+                "problem", Map.of(
+                        "type", "https://errors.labbank.example/ledger-operation-rejected",
+                        "title", "Ledger operation rejected",
+                        "status", 422,
+                        "code", code,
+                        "detail", detail,
+                        "correlation_id", correlationId.toString()));
     }
 
     private static String sha256(String value) {

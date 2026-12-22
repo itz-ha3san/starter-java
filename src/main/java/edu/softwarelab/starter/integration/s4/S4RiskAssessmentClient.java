@@ -2,6 +2,8 @@ package edu.softwarelab.starter.integration.s4;
 
 import java.time.Instant;
 import java.net.URI;
+import java.net.HttpURLConnection;
+import java.io.IOException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -18,6 +20,7 @@ import org.slf4j.LoggerFactory;
 import edu.softwarelab.starter.integration.OutboundHttpRetry;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -85,7 +88,15 @@ public class S4RiskAssessmentClient {
         log.info("s4_risk_endpoint scheme={} host={} port={}",
                 endpoint.getScheme(), endpoint.getHost(),
                 endpoint.getPort() < 0 ? ("https".equalsIgnoreCase(endpoint.getScheme()) ? 443 : 80) : endpoint.getPort());
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory() {
+            @Override
+            protected void prepareConnection(HttpURLConnection connection, String httpMethod) throws IOException {
+                super.prepareConnection(connection, httpMethod);
+                // S4 GET carries a service Bearer token. Never follow redirects
+                // to another resource/origin with that credential attached.
+                connection.setInstanceFollowRedirects(false);
+            }
+        };
         requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
         requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
         this.restClient = builder.requestFactory(requestFactory).baseUrl(endpoint.toString()).build();
@@ -194,13 +205,21 @@ public class S4RiskAssessmentClient {
             String token = accessToken(correlationId);
             try {
                 return OutboundHttpRetry.execute("S4 GET " + ASSESS_PATH + "/{decisionId}",
-                        correlationId, maxAttempts, () -> restClient.get()
-                                .uri(ASSESS_PATH + "/{decisionId}", decisionId)
-                                .accept(MediaType.APPLICATION_JSON)
-                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-                                .headers(headers -> setCorrelation(headers, correlationId))
-                                .retrieve()
-                                .body(RiskAssessment.class));
+                        correlationId, maxAttempts, () -> {
+                            ResponseEntity<RiskAssessment> response = restClient.get()
+                                    .uri(ASSESS_PATH + "/{decisionId}", decisionId)
+                                    .accept(MediaType.APPLICATION_JSON)
+                                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                    .headers(headers -> setCorrelation(headers, correlationId))
+                                    .retrieve()
+                                    .toEntity(RiskAssessment.class);
+                            if (response == null || !response.getStatusCode().is2xxSuccessful()
+                                    || response.getBody() == null) {
+                                throw new S4UnavailableException(
+                                        "S4 assessment lookup returned a redirect or incomplete response");
+                            }
+                            return response.getBody();
+                        });
             } catch (RestClientResponseException ex) {
                 if (ex.getStatusCode().value() == 401 && authAttempt == 0) {
                     refreshAfterUnauthorized(token, correlationId);

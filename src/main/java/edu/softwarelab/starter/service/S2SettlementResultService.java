@@ -151,12 +151,16 @@ public class S2SettlementResultService {
                     transferId, envelope.getMessageId());
             return;
         }
+        String appliedDataStatus = null;
         if ("APPLIED".equals(outcome)) {
             String requiredStatus = expectedDataStatus(envelope.getMessageType());
-            if (requiredStatus != null && !requiredStatus.equals(dataStatus(envelope))) {
-                log.warn("Ignoring S2 APPLIED result with unexpected data status type={} message_id={}",
-                        envelope.getMessageType(), envelope.getMessageId());
-                return;
+            if (requiredStatus != null) {
+                appliedDataStatus = dataStatus(envelope);
+                if (!requiredStatus.equals(appliedDataStatus)) {
+                    log.warn("Ignoring S2 APPLIED result with unexpected data status type={} message_id={}",
+                            envelope.getMessageType(), envelope.getMessageId());
+                    return;
+                }
             }
         }
         String resultJson;
@@ -178,9 +182,24 @@ public class S2SettlementResultService {
                     envelope.getMessageId());
             return;
         }
-        if (!steps.recordResult(transferId, expectedStep, outcome, resultJson)) {
+
+        boolean invalidOperationError = ("REJECTED".equals(outcome) || "UNKNOWN".equals(outcome))
+                && !isValidOperationError(envelope);
+        String persistedOutcome = invalidOperationError ? "UNKNOWN" : outcome;
+        if (!steps.recordResult(transferId, expectedStep, persistedOutcome, resultJson)) {
             audit(transferId, TransferEventType.S2_RESULT_UNKNOWN, envelope,
                     Map.of("reason", "late result ignored because saga step is already terminal"));
+            return;
+        }
+
+        if (invalidOperationError) {
+            // A malformed REJECTED must never start compensation or mark a
+            // transfer failed. Preserve it as UNKNOWN and wait for a valid
+            // provider result/inquiry under the same logical operation.
+            audit(transferId, TransferEventType.S2_RESULT_UNKNOWN, envelope,
+                    Map.of("reason", "invalid OperationError schema, code or correlation binding; rejection was not trusted"));
+            log.warn("S2 {} result has an invalid OperationError; retained as UNKNOWN transfer={} message_id={}",
+                    outcome, transferId, envelope.getMessageId());
             return;
         }
 
@@ -202,7 +221,7 @@ public class S2SettlementResultService {
                     Map.of("reason", "result recorded; no transfer-state transition is defined for this operation"));
             return;
         }
-        String status = dataStatus(envelope);
+        String status = appliedDataStatus != null ? appliedDataStatus : dataStatus(envelope);
         switch (envelope.getMessageType()) {
             case "HoldFundsResult.v3" -> handleHoldApplied(transfer, envelope, status);
             case "ExecuteInternalTransferResult.v3" ->
@@ -353,14 +372,66 @@ public class S2SettlementResultService {
         }
     }
 
+    /**
+     * Enforces the S2 v3 OperationError contract before a REJECTED/UNKNOWN
+     * result can influence saga state. A rejected result is definitive only
+     * when its complete machine-readable problem identity is consistent.
+     */
+    private boolean isValidOperationError(MessageEnvelope envelope) {
+        Map<String, Object> error = envelope.getError();
+        if (error == null || !error.keySet().equals(java.util.Set.of(
+                "code", "retryable", "public_message", "problem"))) {
+            return false;
+        }
+        Object rawCode = error.get("code");
+        Object retryable = error.get("retryable");
+        Object rawPublicMessage = error.get("public_message");
+        Object rawProblem = error.get("problem");
+        if (!(rawCode instanceof String code) || code.isBlank()
+                || !(retryable instanceof Boolean)
+                || !(rawPublicMessage instanceof String publicMessage) || publicMessage.isBlank()
+                || !(rawProblem instanceof Map<?, ?> problem)) {
+            return false;
+        }
+
+        Object rawType = problem.get("type");
+        Object rawTitle = problem.get("title");
+        Object rawStatus = problem.get("status");
+        Object rawProblemCode = problem.get("code");
+        Object rawDetail = problem.get("detail");
+        Object rawCorrelationId = problem.get("correlation_id");
+        if (!(rawType instanceof String type) || type.isBlank()
+                || !(rawTitle instanceof String)
+                || !(rawStatus instanceof Number status)
+                || !(rawProblemCode instanceof String problemCode) || problemCode.isBlank()
+                || !(rawDetail instanceof String)
+                || !(rawCorrelationId instanceof String problemCorrelationId)) {
+            return false;
+        }
+        try {
+            if (!java.net.URI.create(type).isAbsolute()) return false;
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+        double statusValue = status.doubleValue();
+        return statusValue == Math.rint(statusValue)
+                && statusValue >= 400 && statusValue <= 599
+                && code.equals(problemCode)
+                && envelope.getCorrelationId().toString().equals(problemCorrelationId);
+    }
+
     private String dataStatus(MessageEnvelope envelope) {
         if (envelope.getData() == null) {
             throw new IllegalArgumentException("S2 APPLIED result requires a data payload");
         }
         Map<String, Object> data = objectMapper.convertValue(envelope.getData(),
                 new TypeReference<Map<String, Object>>() { });
-        Object value = data.get("status");
-        return value instanceof String text ? text : null;
+        if (data == null || data.size() != 1 || !data.containsKey("status")
+                || !(data.get("status") instanceof String status) || status.isBlank()) {
+            throw new IllegalArgumentException(
+                    "S2 result data must match the closed schema containing only a non-blank status field");
+        }
+        return status;
     }
 
     private static String sha256(String value) {

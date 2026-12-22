@@ -87,6 +87,21 @@ public class GlobalExceptionHandler {
                 "The transfer is not allowed for the supplied accounts or amount");
     }
 
+    @ExceptionHandler(edu.softwarelab.starter.security.ServiceTokenValidator.UnauthorizedServiceTokenException.class)
+    public ResponseEntity<ProblemDetail> handleInternalServiceAuthentication(
+            edu.softwarelab.starter.security.ServiceTokenValidator.UnauthorizedServiceTokenException ignored) {
+        return problem(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Service authentication failed",
+                "A valid service Bearer token is required");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.security.ServiceTokenValidator.ServiceTokenConfigurationException.class)
+    public ResponseEntity<ProblemDetail> handleInternalServiceAuthenticationConfiguration(
+            edu.softwarelab.starter.security.ServiceTokenValidator.ServiceTokenConfigurationException ex) {
+        log.error("Internal service endpoint authentication is not configured");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Service authentication unavailable",
+                "The internal service endpoint is not configured for authenticated access");
+    }
+
     @ExceptionHandler(S1CustomerIdentityResolver.AuthenticationException.class)
     public ResponseEntity<ProblemDetail> handleS1CustomerAuthentication(
             S1CustomerIdentityResolver.AuthenticationException ignored) {

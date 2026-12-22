@@ -281,7 +281,7 @@ public class S5SettlementResultService {
             throw new IllegalArgumentException("S5 APPLIED result requires data");
 
         try {
-            return objectMapper.convertValue(data, ExternalTransferResultData.class);
+            return ExternalTransferResultData.fromContract(data, objectMapper);
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException("S5 result data does not match ExecuteExternalTransferResult.v3", ex);
         }
@@ -292,9 +292,12 @@ public class S5SettlementResultService {
             throw new IllegalArgumentException("Unsupported ExecuteExternalTransferResult.v3 status: " + result.status());
 
         if (result.externalReference() == null || result.externalReference().isBlank() || result.updatedAt() == null
-                || result.amount() != transfer.amount() || !"IRR".equals(result.currency()) || (result.destIban() != null
-                && !result.destIban().equals(transfer.destIban())))
-            throw new IllegalArgumentException("S5 result does not match the persisted transfer intent");
+                || result.amount() != transfer.amount() || !"IRR".equals(result.currency())
+                || !java.util.Objects.equals(result.destIban(), transfer.destIban())
+                || (transfer.externalReference() != null
+                    && !transfer.externalReference().equals(result.externalReference())))
+            throw new IllegalArgumentException(
+                    "S5 result does not match the persisted transfer intent or changed its stable external reference");
     }
 
     private static boolean isTerminal(TransferStatus status) {
@@ -305,8 +308,9 @@ public class S5SettlementResultService {
     private void validateEnvelope(UUID eventId, MessageEnvelope envelope) {
         if (eventId == null || envelope == null || envelope.getMessageId() == null || envelope.getTransactionId() == null
                 || envelope.getOperationId() == null || envelope.getCorrelationId() == null
-                || envelope.getCausationId() == null || envelope.getMessageType() == null
-                || envelope.getProducer() == null || envelope.getOutcome() == null)
+                || envelope.getCausationId() == null || envelope.getOccurredAt() == null
+                || envelope.getMessageType() == null || envelope.getProducer() == null
+                || envelope.getOutcome() == null)
             throw new IllegalArgumentException("S5 Webhook envelope and X-LabBank-Event-Id are required");
 
         if (!eventId.equals(envelope.getMessageId()))
