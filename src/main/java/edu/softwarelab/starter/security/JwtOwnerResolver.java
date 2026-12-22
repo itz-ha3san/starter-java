@@ -180,8 +180,11 @@ public class JwtOwnerResolver implements OwnerResolver {
         if (value == null || !value.regionMatches(true, 0, "Bearer ", 0, 7)) {
             throw new AuthenticationException();
         }
-        String token = value.substring(7).trim();
-        if (token.isEmpty() || token.length() > MAX_TOKEN_LENGTH
+        // RFC 6750 credentials are exact; trailing whitespace must not be
+        // silently accepted (consistent with S1CustomerIdentityResolver and
+        // S4CallbackAuthenticationFilter).
+        String token = value.substring(7);
+        if (token.isBlank() || token.length() > MAX_TOKEN_LENGTH
                 || token.chars().anyMatch(Character::isWhitespace)) {
             throw new AuthenticationException();
         }

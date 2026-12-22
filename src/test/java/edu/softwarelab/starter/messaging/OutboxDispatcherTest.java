@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -118,6 +120,40 @@ class OutboxDispatcherTest {
             verify(repository, times(concurrency)).markPublished(any(UUID.class), anyInt());
         } finally {
             release.countDown();
+            dispatcher.shutdownS4Workers();
+        }
+    }
+
+    @Test
+    void malformedS4PayloadStillRecordsTheDispatchStartForTimeoutObservation() throws Exception {
+        OutboxRepository repository = mock(OutboxRepository.class);
+        KafkaTemplate<String, MessageEnvelope> kafkaTemplate = mock(KafkaTemplate.class);
+        S4RiskAssessmentClient s4Client = mock(S4RiskAssessmentClient.class);
+        S4RiskAssessmentService s4Service = mock(S4RiskAssessmentService.class);
+        OutboxMessage malformed = new OutboxMessage(
+                UUID.randomUUID(), S4RiskAssessmentClient.OUTBOX_TOPIC,
+                UUID.randomUUID().toString(), "{not-valid-json", 1);
+        when(repository.claimBatchForTopic(1, S4RiskAssessmentClient.OUTBOX_TOPIC))
+                .thenReturn(List.of(malformed), List.of());
+        when(repository.markDispatchStarted(malformed.id(), 1)).thenReturn(true);
+        CountDownLatch failed = new CountDownLatch(1);
+        when(repository.markFailed(eq(malformed.id()), anyString(), eq(1))).thenAnswer(invocation -> {
+            failed.countDown();
+            return true;
+        });
+
+        OutboxDispatcher dispatcher = new OutboxDispatcher(
+                repository, kafkaTemplate, new ObjectMapper().registerModule(new JavaTimeModule()),
+                s4Client, s4Service, 25, 12_000, 1);
+        try {
+            dispatcher.dispatchS4();
+            assertTrue(failed.await(3, TimeUnit.SECONDS),
+                    "malformed S4 payload must mark the dispatch as failed");
+
+            verify(repository).markDispatchStarted(malformed.id(), 1);
+            verify(repository).markFailed(eq(malformed.id()), anyString(), eq(1));
+            verifyNoInteractions(s4Client, s4Service, kafkaTemplate);
+        } finally {
             dispatcher.shutdownS4Workers();
         }
     }

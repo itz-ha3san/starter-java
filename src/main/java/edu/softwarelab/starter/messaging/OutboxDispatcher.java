@@ -164,18 +164,21 @@ public class OutboxDispatcher implements DisposableBean {
         try {
             log.info("outbox_dispatch target=S4-REST attempt={} message_id={} correlation_id={}",
                     item.attempts(), item.id(), correlationId);
-            S4RiskAssessmentClient.RiskAssessmentRequest request =
-                    objectMapper.readValue(item.payload(),
-                            S4RiskAssessmentClient.RiskAssessmentRequest.class);
 
             // The outbox row ID is a durable stable UUID used as S4's
             // Idempotency-Key. message_key carries the originating correlation ID.
-            // Start the response-timeout clock immediately before the outbound call.
+            // Start the response-timeout clock before any work that can fail,
+            // including payload deserialization, so a permanently malformed
+            // payload is still visible to the risk-assessment timeout sweep.
             if (!outboxRepository.markDispatchStarted(item.id(), item.attempts())) {
                 log.warn("outbox_dispatch skipped_stale_lease message_id={} attempt={}",
                         item.id(), item.attempts());
                 return;
             }
+
+            S4RiskAssessmentClient.RiskAssessmentRequest request =
+                    objectMapper.readValue(item.payload(),
+                            S4RiskAssessmentClient.RiskAssessmentRequest.class);
 
             S4RiskAssessmentClient.RiskAssessment assessment =
                     s4RiskAssessmentClient.assess(request, item.id(), item.messageKey());

@@ -207,7 +207,7 @@ public class TransferService {
         // unavailable, and must not repeat a remote validation request.
         Optional<Transfer> existing = transferRepository.findByIdempotencyKey(idempotencyKey);
         if (existing.isPresent()) {
-            return replayResponse(existing.get(), idempotencyKey, fingerprint(req), ownerId);
+            return replayResponse(existing.get(), idempotencyKey, req, fingerprint(req), ownerId);
         }
 
         if (s1TransferAccountCheckService == null) {
@@ -257,7 +257,7 @@ public class TransferService {
         String requestHash = fingerprint(req);
         Optional<Transfer> existing = transferRepository.findByIdempotencyKey(idempotencyKey);
         if (existing.isPresent()) {
-            return replayResponse(existing.get(), idempotencyKey, requestHash, ownerId);
+            return replayResponse(existing.get(), idempotencyKey, req, requestHash, ownerId);
         }
 
         // 2. Build the new transfer.
@@ -301,7 +301,7 @@ public class TransferService {
         // A concurrent request may have won the unique idempotency-key insert.
         // Repository returns that canonical row; do not append events or dispatch twice.
         if (!saved.id().equals(transfer.id())) {
-            return replayResponse(saved, idempotencyKey, requestHash, ownerId);
+            return replayResponse(saved, idempotencyKey, req, requestHash, ownerId);
         }
 
         // 3. Persist the S4 command in the transactional outbox. The transfer,
@@ -682,9 +682,10 @@ public class TransferService {
         }
     }
 
-    private Transfer replayResponse(Transfer existing, String idempotencyKey, String incomingHash,
+    private Transfer replayResponse(Transfer existing, String idempotencyKey,
+                                    CreateTransferRequest req, String incomingHash,
                                     UUID requestedOwnerId) {
-        assertSameRequest(existing, incomingHash);
+        assertSameRequest(existing, req, incomingHash);
         if (requestedOwnerId != null && !requestedOwnerId.equals(existing.ownerId())) {
             throw new IdempotencyKeyReusedException(
                     "Idempotency-Key is already associated with a different authenticated owner");
@@ -702,19 +703,27 @@ public class TransferService {
         return existing;
     }
 
-    private void assertSameRequest(Transfer existing, String incomingHash) {
-        // Legacy rows created before request_hash existed are compared using
-        // their persisted canonical business fields.
+    private void assertSameRequest(Transfer existing, CreateTransferRequest req, String incomingHash) {
         String storedHash = existing.requestHash();
         if (storedHash == null) {
-            storedHash = fingerprint(new CreateTransferRequest(
-                    existing.sourceAccountNumber(),
-                    existing.destAccountNumber(),
-                    existing.destIban(),
-                    existing.amount(),
-                    existing.currency(),
-                    existing.description()
-            ));
+            // Legacy rows predate request_hash and do not persist the S1 validation
+            // shebas. Compare the canonical business fields actually stored on the
+            // row instead of hashing an incomplete reconstructed request (which
+            // would never match the 8-field fingerprint of a legitimate replay).
+            boolean samePersistedFields =
+                    java.util.Objects.equals(existing.sourceAccountNumber(), req.sourceAccountNumber())
+                    && java.util.Objects.equals(existing.destAccountNumber(), req.destAccountNumber())
+                    && java.util.Objects.equals(existing.destIban(), req.destIban())
+                    && existing.amount() == req.amount()
+                    && java.util.Objects.equals(
+                            existing.currency() == null ? "IRR" : existing.currency(),
+                            req.currency() == null ? "IRR" : req.currency())
+                    && java.util.Objects.equals(existing.description(), req.description());
+            if (!samePersistedFields) {
+                throw new IdempotencyKeyReusedException(
+                        "Idempotency-Key was already used with a different request body");
+            }
+            return;
         }
         if (!storedHash.equals(incomingHash)) {
             throw new IdempotencyKeyReusedException(

@@ -8,7 +8,9 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.domain.TransferStatus;
+import edu.softwarelab.starter.config.CorrelationIdFilter;
 import edu.softwarelab.starter.security.S1CustomerIdentityResolver;
+import org.slf4j.MDC;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -66,7 +68,11 @@ public class CustomerTransferStatusController {
     public ResponseEntity<CustomerTransferStatusDto> getStatus(
             @PathVariable UUID id,
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-        UUID ownerId = identityResolver.authenticate(authorization, null).userId();
+        String correlationId = MDC.get(CorrelationIdFilter.MDC_KEY);
+        if (correlationId == null || correlationId.isBlank()) {
+            correlationId = UUID.randomUUID().toString();
+        }
+        UUID ownerId = identityResolver.authenticate(authorization, correlationId).userId();
         Transfer transfer = transferRepository.findByIdAndOwnerId(id, ownerId)
                 .orElseThrow(() -> new java.util.NoSuchElementException("Transfer not found"));
         return ResponseEntity.ok(CustomerTransferStatusDto.from(transfer));

@@ -2,8 +2,6 @@ package edu.softwarelab.starter.integration.s4;
 
 import java.time.Instant;
 import java.net.URI;
-import java.net.HttpURLConnection;
-import java.io.IOException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -25,7 +23,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 
 /**
  * HTTP client for the S4-RSK First-Contract (OpenAPI 1.1.0).
@@ -88,16 +85,17 @@ public class S4RiskAssessmentClient {
         log.info("s4_risk_endpoint scheme={} host={} port={}",
                 endpoint.getScheme(), endpoint.getHost(),
                 endpoint.getPort() < 0 ? ("https".equalsIgnoreCase(endpoint.getScheme()) ? 443 : 80) : endpoint.getPort());
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory() {
-            @Override
-            protected void prepareConnection(HttpURLConnection connection, String httpMethod) throws IOException {
-                super.prepareConnection(connection, httpMethod);
-                // S4 GET carries a service Bearer token. Never follow redirects
-                // to another resource/origin with that credential attached.
-                connection.setInstanceFollowRedirects(false);
-            }
-        };
-        requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
+        // A shared JDK HttpClient pools keep-alive connections across the
+        // bounded S4 outbox workers, reducing socket churn and TLS handshakes
+        // under load. Redirects are disabled so a service Bearer token is never
+        // forwarded to another origin.
+        java.net.http.HttpClient httpClient = java.net.http.HttpClient.newBuilder()
+                .connectTimeout(Duration.ofMillis(connectTimeoutMs))
+                .followRedirects(java.net.http.HttpClient.Redirect.NEVER)
+                .version(java.net.http.HttpClient.Version.HTTP_1_1)
+                .build();
+        org.springframework.http.client.JdkClientHttpRequestFactory requestFactory =
+                new org.springframework.http.client.JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
         this.restClient = builder.requestFactory(requestFactory).baseUrl(endpoint.toString()).build();
         this.username = username == null ? "" : username;

@@ -212,6 +212,33 @@ class ProductionDependencyConfigurationValidatorTest {
     }
 
     @Test
+    void rejectsLoopbackAndPrivateHttpsProviderHostsInProduction() {
+        String[] localHttpsUrls = {
+                "https://localhost:8443",
+                "https://127.0.0.1:8443",
+                "https://host.docker.internal:8443",
+                "https://10.0.1.5",
+                "https://192.168.1.10",
+                "https://172.20.0.4"
+        };
+        for (String url : localHttpsUrls) {
+            IllegalStateException error = assertThrows(IllegalStateException.class,
+                    () -> validate(url, false, "", false,
+                            "KAFKA", "kafka.internal:9092", "", "",
+                            S4_HTTPS, false, "s3-payment", "strong-s4-password",
+                            CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
+            assertTrue(error.getMessage().contains("S1_BASE_URL"), url);
+        }
+        IllegalStateException jwks = assertThrows(IllegalStateException.class,
+                () -> validate(S1_HTTPS, false, "", false,
+                        "KAFKA", "kafka.internal:9092", "", "",
+                        S4_HTTPS, false, "s3-payment", "strong-s4-password",
+                        "https://127.0.0.1/.well-known/jwks-s3-callback.json",
+                        S5_TOKEN, NEIGHBOR_TOKEN));
+        assertTrue(jwks.getMessage().contains("S4_CALLBACK_JWKS_URI"));
+    }
+
+    @Test
     void rejectsHttpProviderEndpointsAndDevelopmentOverrides() {
         IllegalStateException s1 = assertThrows(IllegalStateException.class,
                 () -> validate("http://account:8081", false, "", false,

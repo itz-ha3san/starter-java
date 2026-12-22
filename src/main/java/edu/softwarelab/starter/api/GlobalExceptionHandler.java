@@ -360,7 +360,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ProblemDetail> handleGeneric(Exception ex, WebRequest req) {
-        log.error("Unhandled exception type={}", ex.getClass().getSimpleName());
+        log.error("Unhandled exception type={}", ex.getClass().getSimpleName(), ex);
         return problem(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Internal server error",
                 "An unexpected error occurred");
     }
