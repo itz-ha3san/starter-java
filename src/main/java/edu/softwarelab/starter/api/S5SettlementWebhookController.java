@@ -19,9 +19,9 @@ import org.springframework.web.bind.annotation.RestController;
  * retry. The event header equals envelope.message_id so Kafka/Webhook redelivery
  * of the same S5 event converges on one inbox key.
  *
- * <p>The exact provider URL/authentication policy is pending S5 team agreement;
- * deploy this endpoint only behind the internal service network/API gateway
- * until those details are confirmed.
+ * <p>HTTP delivery requires the dedicated S5_WEBHOOK_BEARER_TOKEN. The same
+ * secret must be provisioned to S5 through the approved secret manager and
+ * all traffic must be transported over HTTPS; customer JWTs are not accepted.
  */
 @RestController
 @RequestMapping("/api/v1/webhooks/s5")
