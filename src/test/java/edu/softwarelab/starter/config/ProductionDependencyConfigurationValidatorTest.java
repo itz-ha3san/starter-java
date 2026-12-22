@@ -91,6 +91,26 @@ class ProductionDependencyConfigurationValidatorTest {
     }
 
     @Test
+    void productionKafkaBootstrapMustNotResolveToTheApplicationContainerItself() {
+        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
+                "KAFKA", "localhost:9092", "", "",
+                S4_HTTPS, false, "s3-payment", "strong-s4-password",
+                CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
+        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
+                "KAFKA", "127.0.0.1:9092", "", "",
+                S4_HTTPS, false, "s3-payment", "strong-s4-password",
+                CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
+        assertDoesNotThrow(() -> validate(S1_HTTPS, false, "", false,
+                "KAFKA", "kafka-1.internal:9092,kafka-2.internal:9092", "", "",
+                S4_HTTPS, false, "s3-payment", "strong-s4-password",
+                CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
+        assertDoesNotThrow(() -> validate(S1_HTTPS, false, "", false,
+                "KAFKA", "[2001:db8::10]:9092", "", "",
+                S4_HTTPS, false, "s3-payment", "strong-s4-password",
+                CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
+    }
+
+    @Test
     void requiresTheSelectedS2TransportConfiguration() {
         assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
                 "KAFKA", "", "", "",
