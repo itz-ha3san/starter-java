@@ -42,6 +42,9 @@ public final class ProductionDependencyConfigurationValidator {
                 s2RestClearingAccountId, s4BaseUrl, s4AllowInsecureHttp, s4Username, s4Password, s4CallbackJwksUri,
                 s4CallbackJwtVerifier != null && s4CallbackJwtVerifier.isConfigured(),
                 s5WebhookBearerToken, neighborStatusBearerToken);
+        if (s2Transport != null && "REST".equalsIgnoreCase(s2Transport.trim())) {
+            requireRestHoldTtl(s2RestHoldTtlSeconds);
+        }
     }
 
     static void validate(
@@ -99,7 +102,6 @@ public final class ProductionDependencyConfigurationValidator {
                 requireHttps(s2RestBaseUrl, "S2_REST_BASE_URL");
                 requireSecret(s2RestServiceToken, "S2_REST_SERVICE_TOKEN");
                 requireCanonicalUuid(s2RestClearingAccountId, "S2_REST_CLEARING_ACCOUNT_ID");
-                requireRestHoldTtl(s2RestHoldTtlSeconds);
             }
             default -> throw new IllegalStateException("S2_TRANSPORT must be KAFKA or REST in production");
         }
