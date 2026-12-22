@@ -236,6 +236,27 @@ class S2RestMutationServiceTest {
     }
 
     @Test
+    void externalCaptureFailsClosedWithoutAuthoritativeClearingAccountId() {
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        Transfer externalTransfer = new Transfer(
+                TRANSFER_ID, "001200456789", null, "IR123456789012345678901234",
+                SOURCE_ID, null, 2_500_000L, "IRR", TransferStatus.COMPENSATING,
+                false, "external transfer", "idem-s2-external-" + TRANSFER_ID,
+                CORRELATION_ID, "b".repeat(64), "APPROVED", 10, null, now, now, 1L);
+        when(transfers.findById(TRANSFER_ID)).thenReturn(java.util.Optional.of(externalTransfer));
+
+        S2RestMutationService unconfigured = new S2RestMutationService(
+                client, operations, transfers, holdOperations, mapper, "");
+
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> unconfigured.capture(TRANSFER_ID, HOLD_ID, null, false, "memo", CORRELATION_ID));
+
+        verify(client, never()).prepareCapture(any(), any(), anyBoolean(), any(), anyString());
+        verify(client, never()).capture(any(), any());
+        verify(operations, never()).prepare(any(), any(), anyString(), anyString(), any(), anyString());
+    }
+
+    @Test
     void inconsistentReleaseAccountOrAmountNeverBecomesApplied() {
         HoldResponse wrongAccount = new HoldResponse(HOLD_ID, UUID.randomUUID(),
                 new Money(2_500_000L, "IRR"), "RELEASED", TRANSFER_ID,
