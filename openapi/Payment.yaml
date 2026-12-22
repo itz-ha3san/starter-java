@@ -352,10 +352,10 @@ paths:
       operationId: getTransferStatus
       summary: Minimal status snapshot for a neighbor team (Provider side, Section 7)
       description: >-
-        Read-only endpoint that returns the minimum fields a neighbor team
-        needs to query the state of a transfer. Available on `main` and after
-        `docker compose up --build -d` on port 8083. Stable seed UUIDs are
-        documented in README.md "For the neighbor team".
+        Read-only endpoint that returns the minimum fields an authenticated
+        neighbor service needs to query the state of a transfer. It requires
+        the dedicated neighborServiceAuth bearer credential. Stable seed UUIDs
+        are documented in README.md "For the neighbor team".
       tags: [neighbor]
       security:
         - neighborServiceAuth: []
@@ -373,6 +373,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /customer/transfers/{id}/status:
     get:
       operationId: getCustomerTransferStatus
