@@ -11,6 +11,11 @@ import java.util.UUID;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.domain.S2RestOperationRepository;
 import edu.softwarelab.starter.domain.S2RestOperationRepository.RestOperation;
+import edu.softwarelab.starter.domain.S2HoldOperationRepository;
+import edu.softwarelab.starter.domain.S2HoldOperationRepository.HoldOperation;
+import edu.softwarelab.starter.domain.Transfer;
+import edu.softwarelab.starter.domain.TransferRepository;
+import edu.softwarelab.starter.domain.TransferStatus;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.CaptureCommand;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.HoldResponse;
@@ -29,10 +34,15 @@ class S2RestMutationServiceTest {
     private static final UUID HOLD_ID = UUID.randomUUID();
     private static final UUID DESTINATION_ID = UUID.randomUUID();
     private static final UUID CORRELATION_ID = UUID.randomUUID();
+    private static final UUID SOURCE_ID = UUID.randomUUID();
 
     private S2RestOperationsClient client;
     private S2RestOperationRepository operations;
+    private TransferRepository transfers;
+    private S2HoldOperationRepository holdOperations;
     private S2RestMutationService service;
+    private Transfer transfer;
+    private HoldOperation persistedHold;
     private ObjectMapper mapper;
     private ReleaseCommand command;
     private RestOperation pending;
@@ -42,14 +52,32 @@ class S2RestMutationServiceTest {
     void setUp() {
         client = mock(S2RestOperationsClient.class);
         operations = mock(S2RestOperationRepository.class);
+        transfers = mock(TransferRepository.class);
+        holdOperations = mock(S2HoldOperationRepository.class);
         mapper = new ObjectMapper().findAndRegisterModules();
-        service = new S2RestMutationService(client, operations, mapper);
+        service = new S2RestMutationService(client, operations, transfers, holdOperations, mapper);
         command = new ReleaseCommand(TRANSFER_ID + ":release", TRANSFER_ID, HOLD_ID, "");
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        transfer = new Transfer(TRANSFER_ID, "001200456789", "001200987654", null,
+                SOURCE_ID, DESTINATION_ID, 2_500_000L, "IRR", TransferStatus.COMPENSATING,
+                true, "S2 REST mutation test", "idem-s2-rest-" + TRANSFER_ID,
+                CORRELATION_ID, "a".repeat(64), "APPROVED", 10, null, now, now, 1L);
+        HoldResponse activeHold = new HoldResponse(HOLD_ID, SOURCE_ID, new Money(2_500_000L, "IRR"),
+                "ACTIVE", TRANSFER_ID, now.plusMinutes(15), null, now, now);
+        persistedHold = new HoldOperation(TRANSFER_ID, TRANSFER_ID + ":hold",
+                mapper.writeValueAsString(activeHold), "APPLIED", HOLD_ID,
+                mapper.writeValueAsString(activeHold), null, now, now);
+        when(transfers.findById(TRANSFER_ID)).thenReturn(java.util.Optional.of(transfer));
+        when(holdOperations.findByTransferId(TRANSFER_ID)).thenReturn(java.util.Optional.of(persistedHold));
         pending = new RestOperation(UUID.randomUUID(), TRANSFER_ID, CORRELATION_ID, "RELEASE",
                 command.idempotencyKey(), HOLD_ID, "", "PENDING", null, null, null, now, now);
-        released = new HoldResponse(HOLD_ID, UUID.randomUUID(), new Money(2_500_000L, "IRR"),
+        released = new HoldResponse(HOLD_ID, SOURCE_ID, new Money(2_500_000L, "IRR"),
                 "RELEASED", TRANSFER_ID, now.plusMinutes(15), null, now, now);
+        when(client.validateReleaseResponse(any(HoldResponse.class), eq(TRANSFER_ID), eq(HOLD_ID),
+                eq(SOURCE_ID), eq(2_500_000L))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(client.validateCaptureResponse(any(CaptureResponse.class), eq(TRANSFER_ID), eq(HOLD_ID),
+                any(TransferType.class), eq(CORRELATION_ID), eq(SOURCE_ID), eq(2_500_000L)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
         when(client.prepareRelease(TRANSFER_ID, HOLD_ID, null)).thenReturn(command);
         when(operations.prepare(TRANSFER_ID, CORRELATION_ID, "RELEASE", command.idempotencyKey(), HOLD_ID, ""))
                 .thenReturn(pending);
@@ -186,7 +214,8 @@ class S2RestMutationServiceTest {
                         mapper.readTree(body), transferSnapshot(TRANSFER_ID)));
         // The adapter is mocked in this service test, so explicitly preserve
         // the production response-validation contract instead of returning Mockito's null.
-        when(client.validateReleaseResponse(any(HoldResponse.class), eq(TRANSFER_ID), eq(HOLD_ID)))
+        when(client.validateReleaseResponse(any(HoldResponse.class), eq(TRANSFER_ID), eq(HOLD_ID),
+                eq(SOURCE_ID), eq(2_500_000L)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         when(operations.markApplied(eq(TRANSFER_ID), eq("RELEASE"), eq(HOLD_ID), anyString()))
                 .thenAnswer(invocation -> operation("APPLIED", invocation.getArgument(3)));
@@ -246,7 +275,7 @@ class S2RestMutationServiceTest {
             }
             return response;
         }).when(client).validateReleaseResponse(
-                any(HoldResponse.class), eq(TRANSFER_ID), eq(HOLD_ID));
+                any(HoldResponse.class), eq(TRANSFER_ID), eq(HOLD_ID), eq(SOURCE_ID), eq(2_500_000L));
         when(operations.markUnknown(TRANSFER_ID, "RELEASE", "INQUIRY_RECEIPT_INVALID"))
                 .thenReturn(unknown);
 
@@ -275,7 +304,7 @@ class S2RestMutationServiceTest {
 
         verify(operations).markUnknown(TRANSFER_ID, "RELEASE", "INQUIRY_RECEIPT_INVALID");
         verify(client, never()).validateReleaseResponse(
-                any(HoldResponse.class), eq(TRANSFER_ID), eq(HOLD_ID));
+                any(HoldResponse.class), eq(TRANSFER_ID), eq(HOLD_ID), eq(SOURCE_ID), eq(2_500_000L));
         verify(operations, never()).markApplied(any(), anyString(), any(), anyString());
         verify(operations, never()).markRejected(any(), anyString(), anyString());
     }
