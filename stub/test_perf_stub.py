@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from http.server import ThreadingHTTPServer
 
@@ -64,6 +65,27 @@ class ChunkedRequestBodyTest(unittest.TestCase):
         self.assertEqual(second_status, 201)
         self.assertEqual(second_body, first_body)
         self.assertEqual(second_body["transaction_id"], transaction_id)
+
+    def test_concurrent_duplicate_requests_share_the_first_response(self):
+        transaction_id = "11111111-2222-4333-8444-555555555559"
+        key = "s4-idempotency-concurrent-test"
+        barrier = threading.Barrier(3)
+
+        def submit():
+            barrier.wait(timeout=2)
+            return self._post_risk_assessment(transaction_id, key)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(submit)
+            second = executor.submit(submit)
+            barrier.wait(timeout=2)
+            first_status, first_body = first.result(timeout=3)
+            second_status, second_body = second.result(timeout=3)
+
+        self.assertEqual(first_status, 201)
+        self.assertEqual(second_status, 201)
+        self.assertEqual(first_body, second_body)
+        self.assertEqual(first_body["transaction_id"], transaction_id)
 
     def test_reusing_idempotency_key_with_a_different_body_returns_conflict(self):
         key = "s4-idempotency-conflict-test"
