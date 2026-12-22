@@ -3,7 +3,6 @@
 **درس:** آزمایشگاه مهندسی نرم افزار  
 **تمرین:** جلسهٔ ۱۱  
 **تیم:** s3  
-**نسخهٔ کد:** 68e0a76e305fd30a93468143dd55baed19a7e8fb  
 **تاریخ شواهد:** ۲۱ و ۲۲ دسامبر ۲۰۲۶
 
 ## ۱. معیار و روش اندازه‌گیری
@@ -149,7 +148,7 @@ PR #123 مسیر S4 را از Dispatcher ترتیبی Kafka جدا کرد و ب�
 
 ## ۷. CI و انتشار
 
-CI Run شمارهٔ 51094970579 روی Commit 68e0a76e305fd30a93468143dd55baed19a7e8fb با موفقیت کامل پایان یافت و هر پنج Job شامل Backend، Frontend، API Contracts، Docker Build Check و Performance Smoke موفق بودند. Performance Smoke ابتدا Seed کامل 500,000 Transfer / 1,000 حساب را اعتبارسنجی کرد و سپس تست Regression سبک 5 RPS / 30 ثانیه را روی Seed کوچک 10,000 رکوردی اجرا کرد؛ Drain شدن Outbox و صحت مسیرهای Stub نیز بررسی شد.
+CI Run شمارهٔ 51094970579 با موفقیت کامل پایان یافت و هر پنج Job شامل Backend، Frontend، API Contracts، Docker Build Check و Performance Smoke موفق بودند. Performance Smoke ابتدا Seed کامل 500,000 Transfer / 1,000 حساب را اعتبارسنجی کرد و سپس تست Regression سبک 5 RPS / 30 ثانیه را روی Seed کوچک 10,000 رکوردی اجرا کرد؛ Drain شدن Outbox و صحت مسیرهای Stub نیز بررسی شد.
 
 CI: https://github.com/itz-ha3san/starter-java/actions/runs/51094970579
 
