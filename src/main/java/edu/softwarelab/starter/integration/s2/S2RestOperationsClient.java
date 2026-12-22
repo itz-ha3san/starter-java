@@ -191,6 +191,9 @@ public class S2RestOperationsClient {
         validateHold(response.hold(), expectedHoldId, expectedTransferId, true);
         if (!"CAPTURED".equals(response.hold().status())
                 || response.entry().entryId() == null
+                || response.entry().entryNumber() <= 0
+                || response.entry().reversesEntryId() != null
+                || response.entry().isReversed()
                 || response.hold().captureEntryId() == null
                 || !response.entry().entryId().equals(response.hold().captureEntryId())
                 || !"TRANSFER".equals(response.entry().referenceType())
@@ -263,7 +266,7 @@ public class S2RestOperationsClient {
         long debitTotal = 0;
         long creditTotal = 0;
         for (JournalLineResponse line : lines) {
-            if (line == null || !lineNumbers.add(line.lineNo())
+            if (line == null || line.lineNo() <= 0 || !lineNumbers.add(line.lineNo())
                     || line.accountId() == null || line.amount() <= 0) {
                 throw new S2RestOutcomeUnknownException("S2 Capture returned an invalid journal line");
             }
