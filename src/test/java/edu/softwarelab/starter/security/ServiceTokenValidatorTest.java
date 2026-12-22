@@ -13,6 +13,8 @@ class ServiceTokenValidatorTest {
         ServiceTokenValidator validator = new ServiceTokenValidator(S5_TOKEN, NEIGHBOR_TOKEN);
 
         assertDoesNotThrow(() -> validator.requireS5WebhookToken("Bearer " + S5_TOKEN));
+        assertDoesNotThrow(() -> validator.requireS5WebhookToken("bearer " + S5_TOKEN));
+        assertDoesNotThrow(() -> validator.requireS5WebhookToken("BEARER " + S5_TOKEN));
         assertDoesNotThrow(() -> validator.requireNeighborStatusToken("Bearer " + NEIGHBOR_TOKEN));
         assertThrows(ServiceTokenValidator.UnauthorizedServiceTokenException.class,
                 () -> validator.requireS5WebhookToken("Bearer " + NEIGHBOR_TOKEN));
