@@ -94,11 +94,15 @@ public class S2RestOperationRepository {
                 UPDATE s2_rest_operations
                    SET status = 'REJECTED', last_error = ?, updated_at = now()
                  WHERE transfer_id = ? AND operation = ?
-                   AND status IN ('PENDING', 'UNKNOWN', 'REJECTED')
+                   AND status IN ('PENDING', 'UNKNOWN')
                 """, safeError(errorCode), transferId, operation);
         RestOperation record = requireOperation(transferId, operation);
-        if (!"REJECTED".equals(record.status()) && !"APPLIED".equals(record.status())) {
-            throw new IllegalStateException("Could not persist definitive S2 REST rejection");
+        if ("APPLIED".equals(record.status())) {
+            return record;
+        }
+        if (!"REJECTED".equals(record.status()) || !safeError(errorCode).equals(record.lastError())) {
+            throw new IllegalStateException("Conflicting or non-definitive S2 REST rejection for " + operation
+                    + " transfer " + transferId);
         }
         return record;
     }
