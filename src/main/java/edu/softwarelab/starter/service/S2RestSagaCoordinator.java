@@ -68,7 +68,7 @@ public class S2RestSagaCoordinator {
         return driveTransfer(transferId);
     }
 
-    @Scheduled(fixedDelayString = "${s2.rest.saga.recovery-poll-interval-ms:5000}")
+    @Scheduled(fixedDelayString = "${s2.rest.saga.recovery-poll-interval-ms:5000}", scheduler = "s2RestRecoveryScheduler")
     public void recoverPending() {
         List<UUID> transferIds = transportSelections.findRestRecoveryCandidates(BATCH_SIZE);
         for (UUID transferId : transferIds) {
