@@ -210,16 +210,22 @@ public class S2RestOperationsClient {
         if (!expectedType.equals(response.entry().entryType())) {
             throw new S2RestOutcomeUnknownException("S2 Capture returned a journal entry with the wrong entry_type");
         }
+        validateBalancedTransferLines(response.entry().lines(), response.entry().total().amount());
         return response;
     }
 
-    /** Also binds the Hold and journal total to S3's immutable source account and amount. */
+    /**
+     * Binds the two journal lines to the immutable S3 transfer facts. The
+     * counterparty is the destination customer account for INTERNAL transfers
+     * or the configured S2 CLEARING account for EXTERNAL transfers.
+     */
     public CaptureResponse validateCaptureResponse(CaptureResponse response, UUID expectedTransferId,
                                                    UUID expectedHoldId, TransferType transferType,
                                                    UUID correlationId, UUID expectedSourceAccountId,
-                                                   long expectedAmount) {
+                                                   UUID expectedCounterpartyAccountId, long expectedAmount) {
         validateCaptureResponse(response, expectedTransferId, expectedHoldId, transferType, correlationId);
-        if (expectedSourceAccountId == null || expectedAmount <= 0
+        if (expectedSourceAccountId == null || expectedCounterpartyAccountId == null
+                || expectedSourceAccountId.equals(expectedCounterpartyAccountId) || expectedAmount <= 0
                 || !expectedSourceAccountId.equals(response.hold().accountId())
                 || response.hold().amount() == null
                 || response.hold().amount().amount() != expectedAmount
@@ -227,9 +233,61 @@ public class S2RestOperationsClient {
                 || response.entry().total().amount() != expectedAmount
                 || !"IRR".equals(response.entry().total().currency())) {
             throw new S2RestOutcomeUnknownException(
-                    "S2 Capture response does not match the persisted source account and transfer amount");
+                    "S2 Capture response does not match the persisted source account, counterparty, and amount");
+        }
+        JournalLineResponse debit = response.entry().lines().stream()
+                .filter(line -> "DEBIT".equals(line.direction()))
+                .findFirst().orElseThrow(() -> new S2RestOutcomeUnknownException(
+                        "S2 Capture journal is missing its source debit line"));
+        JournalLineResponse credit = response.entry().lines().stream()
+                .filter(line -> "CREDIT".equals(line.direction()))
+                .findFirst().orElseThrow(() -> new S2RestOutcomeUnknownException(
+                        "S2 Capture journal is missing its counterparty credit line"));
+        if (!expectedSourceAccountId.equals(debit.accountId())
+                || !expectedCounterpartyAccountId.equals(credit.accountId())
+                || debit.amount() != expectedAmount || credit.amount() != expectedAmount) {
+            throw new S2RestOutcomeUnknownException(
+                    "S2 Capture journal lines do not match the persisted source, counterparty, and amount");
         }
         return response;
+    }
+
+    private static void validateBalancedTransferLines(List<JournalLineResponse> lines, long expectedTotal) {
+        if (lines == null || lines.size() != 2 || expectedTotal <= 0) {
+            throw new S2RestOutcomeUnknownException(
+                    "S2 Capture must return exactly two transfer journal lines");
+        }
+        JournalLineResponse debit = null;
+        JournalLineResponse credit = null;
+        java.util.Set<Integer> lineNumbers = new java.util.HashSet<>();
+        long debitTotal = 0;
+        long creditTotal = 0;
+        for (JournalLineResponse line : lines) {
+            if (line == null || line.lineNo() < 1 || !lineNumbers.add(line.lineNo())
+                    || line.accountId() == null || line.amount() <= 0) {
+                throw new S2RestOutcomeUnknownException("S2 Capture returned an invalid journal line");
+            }
+            if ("DEBIT".equals(line.direction())) {
+                if (debit != null) {
+                    throw new S2RestOutcomeUnknownException("S2 Capture returned multiple debit lines");
+                }
+                debit = line;
+                debitTotal = line.amount();
+            } else if ("CREDIT".equals(line.direction())) {
+                if (credit != null) {
+                    throw new S2RestOutcomeUnknownException("S2 Capture returned multiple credit lines");
+                }
+                credit = line;
+                creditTotal = line.amount();
+            } else {
+                throw new S2RestOutcomeUnknownException("S2 Capture returned an unsupported journal direction");
+            }
+        }
+        if (debit == null || credit == null || debit.accountId().equals(credit.accountId())
+                || debitTotal != expectedTotal || creditTotal != expectedTotal) {
+            throw new S2RestOutcomeUnknownException(
+                    "S2 Capture journal lines are not a balanced source-to-counterparty transfer");
+        }
     }
 
     /**
