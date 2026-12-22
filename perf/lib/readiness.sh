@@ -107,6 +107,55 @@ perf_probe_kafka_group() {
   return 0
 }
 
+perf_probe_kafka_topics() {
+  local expected_partitions=3
+  local configured_partitions output topic partition_count observed
+  configured_partitions="$(printenv KAFKA_TOPIC_PARTITIONS 2>/dev/null || true)"
+  if [[ -n "$configured_partitions" ]]; then
+    expected_partitions="$configured_partitions"
+  fi
+  if [[ ! "$expected_partitions" =~ ^[1-9][0-9]*$ ]]; then
+    perf_readiness_failures+=("Kafka topic partition expectation is invalid: $expected_partitions")
+    return 1
+  fi
+  if ! output="$("$@" exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --describe 2>&1)"; then
+    output="$(printf '%s' "$output" | tr '\r\n' '  ' | cut -c1-180)"
+    perf_readiness_failures+=("Kafka topic metadata: CLI error: $output")
+    return 1
+  fi
+  while IFS= read -r topic; do
+    [[ -z "$topic" ]] && continue
+    partition_count="$(awk -v wanted="$topic" '
+      $1 == "Topic:" && $2 == wanted {
+        for (i = 1; i < NF; i++) {
+          if ($i == "PartitionCount:") {
+            print $(i + 1)
+            exit
+          }
+        }
+      }
+    ' <<<"$output")"
+    observed="$partition_count"
+    [[ -n "$observed" ]] || observed="missing"
+    if [[ "$partition_count" != "$expected_partitions" ]]; then
+      perf_readiness_failures+=("Kafka topic $topic: expected $expected_partitions partitions, found $observed")
+    fi
+  done <<'TOPICS'
+lab.s3.s5.command.transfer.external.v3
+lab.s3.s5.command.transfer.inquire.v3
+lab.s5.s3.event.operation-result.v3
+lab.s3.s1.command.authorization.check.v2
+lab.s1.s3.event.operation-result.v2
+lab.s3.s2.command.funds.hold.v3
+lab.s3.s2.command.transfer.internal.v3
+lab.s3.s2.command.funds.capture.v3
+lab.s3.s2.command.funds.release.v3
+lab.s3.s2.command.operation.inquire.v3
+lab.s2.s3.event.operation-result.v3
+TOPICS
+  return 0
+}
+
 perf_probe_stack() {
   local -a compose=("$@")
   # Base S3 readiness is PostgreSQL-only. Kafka is checked independently below
@@ -123,6 +172,7 @@ perf_probe_stack() {
   perf_http_expect "Neighbour stub (9000)" "http://127.0.0.1:9000/stub/stats" '.' || true
   # A broker ping alone does not prove that the S3 consumers have joined and received partitions.
   perf_probe_kafka_group "${compose[@]}" || true
+  perf_probe_kafka_topics "${compose[@]}" || true
   perf_http_expect "Prometheus" "http://127.0.0.1:9090/-/healthy" '.' || true
   perf_probe_prometheus_targets || true
   perf_http_expect "Grafana" "http://127.0.0.1:3001/api/health" "$grafana_regex" || true

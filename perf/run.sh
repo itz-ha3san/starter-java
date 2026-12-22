@@ -11,7 +11,7 @@ command -v curl >/dev/null || { echo "curl is required to collect per-run neighb
 runs=1
 if [[ ${1:-} =~ ^[0-9]+$ ]]; then runs=$1; shift; fi
 if ((runs<1)); then echo 'runs must be >= 1' >&2; exit 2; fi
-mkdir -p perf/results perf/data
+mkdir -p perf/results perf/data docs/perf
 # k6 runs as a non-root UID and writes into the bind-mounted results directory.
 chmod 0777 perf/results
 seed_file=${SEED_FILE:-perf/seed.sql}
@@ -81,7 +81,7 @@ for ((i=1;i<=runs;i++)); do
   fi
   # Reset counters and the local S4 idempotency cache only after the previous
   # run's outbox was drained; this makes neighbour statistics specific to run i.
-  if ! curl --connect-timeout 2 --max-time 5 -fsS -X POST http://localhost:9000/stub/stats/reset >/dev/null; then
+  if ! curl --noproxy '*' --connect-timeout 2 --max-time 5 -fsS -X POST http://localhost:9000/stub/stats/reset >/dev/null; then
     fail_dataset_setup "Could not reset the local neighbour stub before run $i."
   fi
   echo "=== run $i of $runs: $script"
@@ -102,11 +102,18 @@ for ((i=1;i<=runs;i++)); do
   # run's durable outbound work has finished.
   if ! wait_for_outbox_drain; then
     echo "Stopping before the next database reset because asynchronous outbox work is still pending." >&2
+    failure_stats_file="docs/perf/neighbour-stats-$run_name-run-$i-at-drain-timeout.json"
+    if curl --noproxy '*' --connect-timeout 2 --max-time 10 -fsS http://localhost:9000/stub/stats > "$failure_stats_file"; then
+      echo "Captured partial neighbour counters for drain-timeout diagnosis: $failure_stats_file"
+    else
+      rm -f "$failure_stats_file"
+      echo "Could not capture neighbour counters after the outbox drain timeout." >&2
+    fi
     exit 1
   fi
   stats_file="docs/perf/neighbour-stats-${run_name}-run-${i}.json"
   mkdir -p docs/perf
-  if ! curl --connect-timeout 2 --max-time 10 -fsS http://localhost:9000/stub/stats > "$stats_file"; then
+  if ! curl --noproxy '*' --connect-timeout 2 --max-time 10 -fsS http://localhost:9000/stub/stats > "$stats_file"; then
     echo "Could not capture neighbour stub counters for run $i." >&2
     exit 1
   fi
