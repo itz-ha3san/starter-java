@@ -163,6 +163,54 @@ class S2RestOperationsClientTest {
     }
 
     @Test
+    void releaseReceiptMustMatchThePersistedSourceAccountAndAmount() {
+        var response = new S2RestOperationsClient.HoldResponse(
+                HOLD_ID, ACCOUNT_ID, new S2RestOperationsClient.Money(2_500_000L, "IRR"),
+                "RELEASED", TRANSFER_ID,
+                java.time.OffsetDateTime.parse("2026-12-12T12:15:00Z"), null,
+                java.time.OffsetDateTime.parse("2026-12-12T12:00:00Z"),
+                java.time.OffsetDateTime.parse("2026-12-12T12:01:00Z"));
+
+        assertDoesNotThrow(() -> client.validateReleaseResponse(
+                response, TRANSFER_ID, HOLD_ID, ACCOUNT_ID, 2_500_000L));
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.validateReleaseResponse(
+                        response, TRANSFER_ID, HOLD_ID, DESTINATION_ID, 2_500_000L));
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.validateReleaseResponse(
+                        response, TRANSFER_ID, HOLD_ID, ACCOUNT_ID, 2_500_001L));
+    }
+
+    @Test
+    void captureReceiptMustMatchThePersistedSourceAccountAndAmount() {
+        var response = new S2RestOperationsClient.CaptureResponse(
+                new S2RestOperationsClient.HoldResponse(
+                        HOLD_ID, ACCOUNT_ID, new S2RestOperationsClient.Money(2_500_000L, "IRR"),
+                        "CAPTURED", TRANSFER_ID,
+                        java.time.OffsetDateTime.parse("2026-12-12T12:15:00Z"), ENTRY_ID,
+                        java.time.OffsetDateTime.parse("2026-12-12T12:00:00Z"),
+                        java.time.OffsetDateTime.parse("2026-12-12T12:01:00Z")),
+                new S2RestOperationsClient.JournalEntryResponse(
+                        ENTRY_ID, 123L, "TRANSFER_INTERNAL", "TRANSFER", TRANSFER_ID,
+                        "transfer", new S2RestOperationsClient.Money(2_500_000L, "IRR"),
+                        java.time.OffsetDateTime.parse("2026-12-12T12:01:00Z"),
+                        java.time.LocalDate.parse("2026-12-12"), null, false,
+                        CORRELATION_ID.toString(), java.util.List.of()));
+
+        assertDoesNotThrow(() -> client.validateCaptureResponse(
+                response, TRANSFER_ID, HOLD_ID, S2RestOperationsClient.TransferType.INTERNAL,
+                CORRELATION_ID, ACCOUNT_ID, 2_500_000L));
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.validateCaptureResponse(
+                        response, TRANSFER_ID, HOLD_ID, S2RestOperationsClient.TransferType.INTERNAL,
+                        CORRELATION_ID, DESTINATION_ID, 2_500_000L));
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.validateCaptureResponse(
+                        response, TRANSFER_ID, HOLD_ID, S2RestOperationsClient.TransferType.INTERNAL,
+                        CORRELATION_ID, ACCOUNT_ID, 2_500_001L));
+    }
+
+    @Test
     void serviceCredentialIsNeverSentWhenMissing() {
         S2RestOperationsClient unauthenticated = new S2RestOperationsClient(
                 s2Stub.baseUrl(), 500, 1_000, 1, "");
