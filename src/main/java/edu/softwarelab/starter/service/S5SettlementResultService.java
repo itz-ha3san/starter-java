@@ -281,7 +281,7 @@ public class S5SettlementResultService {
             throw new IllegalArgumentException("S5 APPLIED result requires data");
 
         try {
-            return objectMapper.convertValue(data, ExternalTransferResultData.class);
+            return ExternalTransferResultData.fromContract(data, objectMapper);
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException("S5 result data does not match ExecuteExternalTransferResult.v3", ex);
         }
