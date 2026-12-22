@@ -26,6 +26,13 @@ public class SchedulingConfiguration {
         return scheduler(2, "s3-outbox-scheduling-");
     }
 
+    @Bean(name = "s2RestRecoveryScheduler")
+    public ThreadPoolTaskScheduler s2RestRecoveryScheduler() {
+        // REST recovery performs sequential network calls; keep it off the
+        // scheduler that drives S5 inquiry and risk-deadline enforcement.
+        return scheduler(1, "s3-s2-rest-recovery-");
+    }
+
     private static ThreadPoolTaskScheduler scheduler(int poolSize, String threadNamePrefix) {
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(poolSize);
