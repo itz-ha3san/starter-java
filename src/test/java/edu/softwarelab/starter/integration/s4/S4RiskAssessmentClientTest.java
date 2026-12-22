@@ -229,6 +229,32 @@ class S4RiskAssessmentClientTest {
         s4.verify(1, postRequestedFor(urlEqualTo("/api/v1/auth/token/")));
     }
 
+    @Test
+    void assessmentGetNeverFollowsRedirectWithTheServiceBearerToken() {
+        WireMockServer redirectTarget = new WireMockServer(0);
+        redirectTarget.start();
+        try {
+            stubToken("access-redirect-test", "refresh-redirect-test");
+            s4.stubFor(get(urlEqualTo("/api/v1/risk-assessments/" + DECISION_ID))
+                    .withHeader("Authorization", equalTo("Bearer access-redirect-test"))
+                    .willReturn(aResponse().withStatus(302)
+                            .withHeader("Location", redirectTarget.baseUrl() + "/credential-sink")));
+            redirectTarget.stubFor(get(urlEqualTo("/credential-sink"))
+                    .willReturn(aResponse().withStatus(200)
+                            .withHeader("Content-Type", "application/json")
+                            .withBody(initialDecision("APPROVE"))));
+
+            assertThrows(S4RiskAssessmentClient.S4UnavailableException.class,
+                    () -> client.getAssessment(DECISION_ID, CORRELATION_ID));
+
+            redirectTarget.verify(0, getRequestedFor(urlEqualTo("/credential-sink")));
+            s4.verify(1, getRequestedFor(urlEqualTo("/api/v1/risk-assessments/" + DECISION_ID))
+                    .withHeader("Authorization", equalTo("Bearer access-redirect-test")));
+        } finally {
+            redirectTarget.stop();
+        }
+    }
+
     private void stubToken(String access, String refresh) {
         s4.stubFor(post(urlEqualTo("/api/v1/auth/token/"))
                 .willReturn(aResponse().withStatus(200)
