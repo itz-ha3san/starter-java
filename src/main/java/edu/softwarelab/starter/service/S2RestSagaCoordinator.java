@@ -75,6 +75,11 @@ public class S2RestSagaCoordinator {
             try {
                 driveTransfer(transferId);
             } catch (RuntimeException ex) {
+                try {
+                    sagaState.recordUnknown(transferId, "RECOVERY", "UNEXPECTED_RECOVERY_FAILURE");
+                } catch (RuntimeException auditFailure) {
+                    ex.addSuppressed(auditFailure);
+                }
                 log.warn("S2 REST Saga remains unresolved transfer={}", transferId, ex);
             }
         }
