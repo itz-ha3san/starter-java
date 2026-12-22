@@ -142,3 +142,40 @@ Waterfall Artifact شامل ۵ درخواست (Document، JS، CSS، SVG درو�
 | Tag `s11` روی `main` | تا پیش از Release نهایی ایجاد نشده |
 
 **نتیجهٔ فنی:** معیار latency در بارهای اندازه‌گیری‌شده پاس شده است و اصلاح S4 Outbox مسئلهٔ تخلیهٔ صف در ۸۰ RPS را برطرف کرده است. این نتیجه ظرفیت نهایی Production را اثبات نمی‌کند. برای بستن کامل تحویل رسمی، باید Capacity sweep بالاتر از ۸۰ RPS انجام شود و سپس Release/نسخه‌بندی cross-repository، verify و Tag `s11` تکمیل شوند.
+
+
+---
+
+## الحاقیهٔ وضعیت نهایی — ۲۲ دسامبر ۲۰۲۶
+
+این بخش بر اطلاعات قدیمی‌تر انتشار و CI در متن بالا مقدم است.
+
+### کد نهایی و CI
+- PR #129 ادغام شده است؛ Commit فعلی `main`: `150c3819353556b91d0e8808061084e15fe94876`.
+- [CI Run #522](https://github.com/itz-ha3san/starter-java/actions/runs/51001486529) روی این Commit با موفقیت کامل پایان یافته است؛ هر پنج Job شامل Backend، API Contracts، Frontend، Docker Build Check و Performance Smoke موفق‌اند.
+- Performance Smoke نگهبان Regression کوتاه ۵ RPS / ۳۰ ثانیه با Seed کوچک است؛ جایگزین Benchmark محلی ۲۰ RPS / ۵۰۰k نیست.
+
+### Release و Platform
+- [Release Run #90](https://github.com/itz-ha3san/starter-java/actions/runs/51001486520) موفق است.
+- Image: `ghcr.io/itz-ha3san/labbank-payment:sha-150c381`
+- Digest: `sha256:48910bc40432e186cae4050501922453b5906c7b22ae7fce8da80570024e8412`
+- Source commit: `150c3819353556b91d0e8808061084e15fe94876`
+- [Platform PR #20](https://github.com/AUT-SE1/labbank-platform/pull/20) فقط `PAYMENT_IMAGE` را به این Image pin کرده است. [Verify #59](https://github.com/AUT-SE1/labbank-platform/actions/runs/51003519326) روی Head فعلی `d9aa6032819dca815a45740f6fc6a39d6488366a` موفق است. PR هنوز Open و Unmerged است و Review تیم `tas` در انتظار است. توضیحات PR هنوز Source commit قدیمی `e4ff69b` را ذکر می‌کند و باید پیش از Merge اصلاح شود.
+
+### Tagها
+Tagهای `s11` و `v0.11.0` هر دو به Commit قدیمی `e4ff69bbcb89074caa50bb94f962f02709d7476e` اشاره دارند؛ Tag `v0.11.1` به `913f0bb` اشاره دارد. هیچ‌یک به Commit فعلی `150c381` اشاره نمی‌کند. Tagهای موجود نباید بدون تصمیم نسخه‌بندی و ثبت صریح تغییر، Force جابه‌جا شوند.
+
+### اعتبار نتایج Performance
+نتایج Baseline، After و Capacity در متن بالا اندازه‌گیری‌های محلی ۲۱ دسامبر و متعلق به نسخهٔ کد همان زمان‌اند. پس از ادغام PR #129، CI کوتاه Performance Smoke سبز شده، اما Benchmark کامل ۵۰۰k/۲۰ RPS و Capacity روی Commit نهایی `150c381` دوباره اجرا نشده است. بنابراین نتایج تاریخی معتبرند، اما نباید به‌عنوان Benchmark تکرارشده روی Image نهایی معرفی شوند.
+
+نتایج ظرفیت تاریخی: ۸۰ RPS بالاترین نرخ تکرارشده‌ای است که همهٔ معیارها را پاس کرده؛ ۱۰۰ RPS با Error=1.32% و Checks=98.68% و ۱۶۰ RPS با p95=881.7ms، Error=7.77% و Checks=92.23% معیار کلی را رد کرده‌اند. این نتایج ظرفیت نهایی Production را تعیین نمی‌کنند.
+
+### موارد باز
+1. اجرای مجدد Benchmark کامل و حداقل سه Run در ۲۰ RPS روی Commit نهایی `150c381`؛ سپس تکرار Capacity ۸۰ RPS در صورت ثبات محیط.
+2. ضبط و تحلیل JFR After روی همان نسخه و شرایط قابل مقایسه با Baseline.
+3. استخراج SQL واقعی `lockTimedOutRiskChecks` با `queryid=-8946250812235526964` و ثبت `EXPLAIN (ANALYZE, BUFFERS)` با پارامترهای نماینده؛ تا مشاهدهٔ Plan، Index جدید اضافه نشود.
+4. ریشه‌یابی 504ها با correlation id و لاگ‌های هم‌زمان؛ علت ریشه‌ای فعلاً اثبات نشده است.
+5. Waterfall قبل/بعد هم‌شرایط در صورت بازیابی Capture قدیمی؛ در غیر این صورت محدودیت مقایسه حفظ شود.
+6. اصلاح توضیحات PR #20، دریافت Review تیم TAS و سپس Merge پس از تأیید نهایی.
+
+**نتیجه:** CI اصلی S3 و Platform Verify هر دو موفق‌اند و Image جدید منتشر شده است. شواهد Performance قبلی هنوز به‌صورت صادقانه قابل گزارش‌اند، اما Benchmark کامل روی Artifact نهایی هنوز لازم است.
