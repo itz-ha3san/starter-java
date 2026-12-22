@@ -239,7 +239,7 @@ class S2RestMutationServiceTest {
         UUID externalEntryId = UUID.randomUUID();
         CaptureCommand externalCommand = new CaptureCommand(
                 TRANSFER_ID + ":capture", TRANSFER_ID, HOLD_ID,
-                "{\\"transfer_type\\":\\"EXTERNAL\\"}", TransferType.EXTERNAL);
+                "{\"transfer_type\":\"EXTERNAL\"}", TransferType.EXTERNAL);
         CaptureResponse externalResponse = new CaptureResponse(releasedWithStatus("CAPTURED", externalEntryId),
                 new JournalEntryResponse(externalEntryId, 2L, "TRANSFER_EXTERNAL", "TRANSFER",
                         TRANSFER_ID, "external transfer", new Money(2_500_000L, "IRR"),
