@@ -45,3 +45,25 @@
 ---
 
 **محدودیت نتیجه:** ۸۰ RPS بالاترین بار تأییدشده در این آزمایش است، نه ظرفیت نهایی. آزمون بارهای بالاتر، Release `v0.11.0`، PR به `labbank-platform` و Tag `s11` هنوز باقی مانده‌اند. p95 فقط پاسخ پذیرش HTTP را اندازه می‌گیرد و زمان تکمیل Saga نیست. جزئیات کامل و محدودیت‌های روش در [`docs/performance.md`](../performance.md) ثبت شده است.
+
+
+---
+
+## الحاقیهٔ به‌روزرسانی نهایی — ۲۲ دسامبر ۲۰۲۶
+
+PR #129 با Commit `150c3819353556b91d0e8808061084e15fe94876` روی `main` ادغام شده است. [CI Run #522](https://github.com/itz-ha3san/starter-java/actions/runs/51001486529) با موفقیت کامل پایان یافته و هر پنج Job آن، از جمله Performance Smoke، سبز هستند.
+
+[Release #90](https://github.com/itz-ha3san/starter-java/actions/runs/51001486520) نیز موفق است و Image زیر را منتشر کرده است:
+
+```text
+ghcr.io/itz-ha3san/labbank-payment:sha-150c381
+sha256:48910bc40432e186cae4050501922453b5906c7b22ae7fce8da80570024e8412
+```
+
+در [PR #20 مخزن labbank-platform](https://github.com/AUT-SE1/labbank-platform/pull/20)، فقط خط `PAYMENT_IMAGE` به Image و Digest بالا pin شده است. [Verify #59](https://github.com/AUT-SE1/labbank-platform/actions/runs/51003519326) روی Commit `d9aa6032819dca815a45740f6fc6a39d6488366a` موفق است؛ بااین‌حال PR هنوز باز و Merge نشده و Review تیم `tas` در انتظار است. توضیحات PR هنوز Source commit قدیمی `e4ff69b` را ذکر می‌کند و باید پیش از Merge اصلاح شود.
+
+Tagهای `s11` و `v0.11.0` هر دو به Commit `e4ff69b` اشاره دارند و `v0.11.1` به `913f0bb` اشاره می‌کند؛ هیچ‌کدام به Commit فعلی `150c381` اشاره نمی‌کند. Tag موجود بدون تصمیم نسخه‌بندی نباید Force جابه‌جا شود.
+
+**محدودیت مهم:** Benchmarkهای ۲۰/۴۰/۸۰/۱۰۰/۱۶۰ RPS در این گزارش اندازه‌گیری‌های محلی ۲۱ دسامبر هستند. پس از Merge شدن PR #129، CI Performance Smoke سبز شده، اما Benchmark کامل ۵۰۰k روی Commit نهایی `150c381` دوباره اجرا نشده است. بنابراین این نتایج را نباید به‌عنوان Benchmark تکرارشده روی Image نهایی معرفی کرد.
+
+موارد باز برای بستن پروندهٔ شواهد عبارت‌اند از: Benchmark کامل روی Commit نهایی، JFR After، EXPLAIN واقعی `lockTimedOutRiskChecks`، ریشه‌یابی قطعی 504ها، و Waterfall قبل/بعد در صورت دسترسی به Capture قدیمی. تا تکمیل این موارد، ۸۰ RPS فقط بالاترین بار تکرارشدهٔ موفق در آزمایش‌های قبلی است و ظرفیت نهایی Production محسوب نمی‌شود.
