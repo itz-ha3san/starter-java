@@ -70,3 +70,6 @@ Tagهای `s11` و `v0.11.0` هر دو به Commit `e4ff69b` اشاره دارن
 
 
 **وضعیت Artifactهای خام در شاخهٔ main:** بررسی درخت Git روی Commit `150c381` نشان می‌دهد فایل‌های JSON مربوط به سه اجرای After@20، اجرای 40 RPS و چهار اجرای ثبت‌شدهٔ 80 RPS در `perf/results/` موجودند؛ اما فایل خام `capacity-100` و `capacity-160` و Diagnostics متناظرشان در `docs/perf/` در درخت فعلی پیدا نشدند. بنابراین عددهای 100/160 در گزارش تاریخی آمده‌اند، ولی Artifact خام قابل بازبینی آن‌ها هنوز باید از محیط محلی بازیابی و به PR مستندات اضافه شود. `perf/data/ids.txt`، Tokenها و Secretها نباید Commit شوند.
+
+
+در بازبینی Commit نهایی، متن SQL واقعی `TransferRepository.lockTimedOutRiskChecks` استخراج و در `docs/performance.md` درج شد؛ بااین‌حال `EXPLAIN (ANALYZE, BUFFERS)` آن هنوز روی دیتاست نماینده اجرا و ثبت نشده است. بنابراین بخش SQL از نظر شناسایی Query تکمیل‌تر شده، اما معیار EXPLAIN واقعی همچنان باز است.
