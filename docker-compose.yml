@@ -38,6 +38,7 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: "3"
       CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
     ports:
       - "9092:9092"
@@ -68,19 +69,39 @@ services:
           sleep 1
         done
 
-        $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s5.command.transfer.external.v3 --partitions 3 --replication-factor 1
-        $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s5.command.transfer.inquire.v3 --partitions 3 --replication-factor 1
-        $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s5.s3.event.operation-result.v3 --partitions 3 --replication-factor 1
-        $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s1.command.authorization.check.v2 --partitions 3 --replication-factor 1
-        $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s1.s3.event.operation-result.v2 --partitions 3 --replication-factor 1
-        $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.funds.hold.v3 --partitions 3 --replication-factor 1
-        $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.transfer.internal.v3 --partitions 3 --replication-factor 1
-        $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.funds.capture.v3 --partitions 3 --replication-factor 1
-        $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.funds.release.v3 --partitions 3 --replication-factor 1
-        $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s3.s2.command.operation.inquire.v3 --partitions 3 --replication-factor 1
-        $$TOPICS --bootstrap-server kafka:29092 --create --if-not-exists --topic lab.s2.s3.event.operation-result.v3 --partitions 3 --replication-factor 1
+        # --if-not-exists alone cannot repair topics auto-created with a single
+        # partition before kafka-init ran. Enforce the expected partition count
+        # for every required topic so local perf readiness is deterministic.
+        for topic in \
+          lab.s3.s5.command.transfer.external.v3 \
+          lab.s3.s5.command.transfer.inquire.v3 \
+          lab.s5.s3.event.operation-result.v3 \
+          lab.s3.s1.command.authorization.check.v2 \
+          lab.s1.s3.event.operation-result.v2 \
+          lab.s3.s2.command.funds.hold.v3 \
+          lab.s3.s2.command.transfer.internal.v3 \
+          lab.s3.s2.command.funds.capture.v3 \
+          lab.s3.s2.command.funds.release.v3 \
+          lab.s3.s2.command.operation.inquire.v3 \
+          lab.s2.s3.event.operation-result.v3; do
+          if $$TOPICS --bootstrap-server kafka:29092 --describe --topic "$$topic" >/dev/null 2>&1; then
+            existing="$$("$$TOPICS" --bootstrap-server kafka:29092 --describe --topic "$$topic" \
+              | awk '/^Topic:/{for (i = 1; i < NF; i++) if ($$i == "PartitionCount:") {print $$(i + 1); exit}}')"
+            if [ "$$existing" = "3" ]; then
+              echo "topic $$topic ok partitions=3"
+            elif [ -n "$$existing" ] && [ "$$existing" -lt 3 ] 2>/dev/null; then
+              echo "topic $$topic repairing partitions $$existing -> 3"
+              $$TOPICS --bootstrap-server kafka:29092 --alter --topic "$$topic" --partitions 3
+            else
+              echo "topic $$topic has $$existing partitions; Kafka does not support decreasing partitions. Recreate the disposable local Kafka volume." >&2
+              exit 1
+            fi
+          else
+            $$TOPICS --bootstrap-server kafka:29092 --create --topic "$$topic" --partitions 3 --replication-factor 1
+          fi
+        done
 
-        echo 'All LabBank S3 topics created.'
+        echo 'All LabBank S3 topics present with 3 partitions.'
     restart: "no"
 
   app:

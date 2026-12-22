@@ -156,6 +156,26 @@ class ChunkedRequestBodyTest(unittest.TestCase):
         self.assertIsNone(connection.sock, "the stub must close the HTTP/1.1 connection")
         connection.close()
 
+    def test_idempotency_cache_is_bounded(self):
+        original_limit = stub.MAX_IDEMPOTENCY_CACHE
+        stub.MAX_IDEMPOTENCY_CACHE = 2
+        try:
+            with stub.LOCK:
+                stub.IDEMPOTENCY_RESPONSES.clear()
+                stub.IDEMPOTENCY_IN_PROGRESS.clear()
+            for sequence in range(4):
+                status, _ = self._post_risk_assessment(
+                    "11111111-2222-4333-8444-55555555555%d" % sequence,
+                    "bounded-cache-test-%d" % sequence,
+                )
+                self.assertEqual(status, 201)
+            self.assertLessEqual(len(stub.IDEMPOTENCY_RESPONSES), 2)
+        finally:
+            stub.MAX_IDEMPOTENCY_CACHE = original_limit
+            with stub.LOCK:
+                stub.IDEMPOTENCY_RESPONSES.clear()
+                stub.IDEMPOTENCY_IN_PROGRESS.clear()
+
 
 if __name__ == "__main__":
     unittest.main()

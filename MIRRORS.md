@@ -4,15 +4,16 @@
 
 ## ۱. Maven (Backend Java)
 
-فایل [`.mvn-settings.xml`](.mvn-settings.xml) در ریشه‌ی پروژه قرار دارد و سه mirror داخلی را به‌ترتیب اولویت تنظیم می‌کند:
+فایل [`.mvn-settings.xml`](.mvn-settings.xml) در ریشه‌ی پروژه قرار دارد. **نکتهٔ مهم:** Maven تنها یک `<mirror>` را برای `<mirrorOf>central</mirrorOf>` به کار می‌گیرد؛ چند `<mirror>` هم‌نام، زنجیرهٔ fallback ایجاد نمی‌کند. به همین دلیل Aliyun به‌عنوان تنها mirror اصلی و سایر منابع به‌ترتیب در `<repositories>` و `<pluginRepositories>` تعریف شده‌اند تا هنگام قطعی موقت یک منبع، Maven سراغ منبع بعدی برود:
 
-| # | Mirror | آدرس | موقعیت |
+| # | منبع | آدرس | نقش |
 |---|--------|------|--------|
-| 1 | Aliyun Public | `https://maven.aliyun.com/repository/public` | چین (سریع از ایران) |
-| 2 | Huawei Cloud | `https://mirrors.huaweicloud.com/repository/maven/public` | چین (fallback) |
-| 3 | Tencent Cloud | `https://mirrors.cloud.tencent.com/nexus/repository/maven-public` | چین (fallback) |
+| 1 | Aliyun Public | `https://maven.aliyun.com/repository/public` | mirror اصلی `central` |
+| 2 | Tencent Cloud | `https://mirrors.cloud.tencent.com/nexus/repository/maven-public` | fallback |
+| 3 | Huawei Cloud | `https://repo.huaweicloud.com/repository/maven/` | fallback |
+| 4 | Maven Central | `https://repo.maven.apache.org/maven2` | fallback نهایی |
 
-این فایل به‌صورت خودکار در `Dockerfile` به `/root/.m2/settings.xml` کپی می‌شود و Maven از آن استفاده می‌کند.
+علاوه بر این، `Dockerfile` پرچم‌هایretry (`-Dmaven.wagon.http.retryHandler.count=5`، `-Daether.connector.resumeDownloads=true` و `-Daether.connector.http.reuseConnections=false`) و `-U` را برای مقابله با قطعی‌های کوتاه شبکه هنگام خواندن POM وابستگی‌های پلاگین‌ها دارد. این فایل به‌صورت خودکار در `Dockerfile` به `/root/.m2/settings.xml` کپی می‌شود.
 
 ### اجرای محلی (بدون Docker)
 

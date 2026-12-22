@@ -108,7 +108,7 @@ public class OutboxDispatcher implements DisposableBean {
      * worker slot before claiming a row; this prevents leased rows accumulating
      * in an in-memory queue while the remote S4 service is slow.
      */
-    @Scheduled(fixedDelayString = "${s3.outbox.s4-poll-interval-ms:50}", scheduler = "outboxTaskScheduler")
+    @Scheduled(fixedDelayString = "${s3.outbox.s4-poll-interval-ms:50}", scheduler = "s4OutboxTaskScheduler")
     public void dispatchS4() {
         int reservedSlots = reserveS4WorkerSlots();
         if (reservedSlots == 0) {
