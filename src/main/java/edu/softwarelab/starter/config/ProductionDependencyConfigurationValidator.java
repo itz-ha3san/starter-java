@@ -41,7 +41,6 @@ public final class ProductionDependencyConfigurationValidator {
                 s5WebhookBearerToken, neighborStatusBearerToken);
     }
 
-    /** Compatibility entry point for tests that model a fully configured S4 callback verifier. */
     static void validate(
             String s1BaseUrl,
             boolean s1AllowInsecureHttp,
@@ -52,28 +51,6 @@ public final class ProductionDependencyConfigurationValidator {
             String s2RestBaseUrl,
             String s2RestServiceToken,
             String s2RestClearingAccountId,
-            String s4BaseUrl,
-            boolean s4AllowInsecureHttp,
-            String s4Username,
-            String s4Password,
-            String s4CallbackJwksUri,
-            String s5WebhookBearerToken,
-            String neighborStatusBearerToken) {
-        validate(s1BaseUrl, s1AllowInsecureHttp, s1OwnerJwksUri, ownerJwtAuthenticationEnabled,
-                s2Transport, kafkaBootstrapServers, s2RestBaseUrl, s2RestServiceToken, "",
-                s4BaseUrl, s4AllowInsecureHttp, s4Username, s4Password, s4CallbackJwksUri,
-                true, s5WebhookBearerToken, neighborStatusBearerToken);
-    }
-
-    static void validate(
-            String s1BaseUrl,
-            boolean s1AllowInsecureHttp,
-            String s1OwnerJwksUri,
-            boolean ownerJwtAuthenticationEnabled,
-            String s2Transport,
-            String kafkaBootstrapServers,
-            String s2RestBaseUrl,
-            String s2RestServiceToken,
             String s4BaseUrl,
             boolean s4AllowInsecureHttp,
             String s4Username,
