@@ -144,7 +144,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(S1AccountClient.S1TimeoutException.class)
     public ResponseEntity<ProblemDetail> handleS1Timeout(S1AccountClient.S1TimeoutException ex) {
-        log.warn("S1 request exceeded the configured timeout");
+        log.warn("S1 transfer-check exceeded the configured timeout");
         return problem(HttpStatus.GATEWAY_TIMEOUT, "UPSTREAM_TIMEOUT", "Upstream timeout",
                 "The account-check dependency did not respond before the deadline");
     }
@@ -162,6 +162,92 @@ public class GlobalExceptionHandler {
         log.error("S1 transfer-check dependency is unavailable");
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Upstream service unavailable",
                 "A required service is temporarily unavailable");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4ConfigurationException.class)
+    public ResponseEntity<ProblemDetail> handleS4Configuration(
+            edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4ConfigurationException ignored) {
+        log.error("S4 risk assessment capability is not configured");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Risk assessment unavailable",
+                "The risk assessment dependency is not configured");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4UnavailableException.class)
+    public ResponseEntity<ProblemDetail> handleS4Unavailable(
+            edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4UnavailableException ignored) {
+        log.warn("S4 risk assessment dependency is unavailable");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Risk assessment unavailable",
+                "The risk assessment dependency is temporarily unavailable");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4AuthenticationException.class)
+    public ResponseEntity<ProblemDetail> handleS4Authentication(
+            edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4AuthenticationException ignored) {
+        log.error("S4 rejected the configured service credentials");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Risk assessment unavailable",
+                "The risk assessment dependency rejected its service identity");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4ForbiddenException.class)
+    public ResponseEntity<ProblemDetail> handleS4Forbidden(
+            edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4ForbiddenException ignored) {
+        log.error("S4 service identity is missing the required permission");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Risk assessment unavailable",
+                "The risk assessment dependency is not authorized for this operation");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4RequestRejectedException.class)
+    public ResponseEntity<ProblemDetail> handleS4RequestRejected(
+            edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4RequestRejectedException ignored) {
+        log.error("S4 rejected the risk assessment request");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Risk assessment unavailable",
+                "The risk assessment dependency could not process the request");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4NotFoundException.class)
+    public ResponseEntity<ProblemDetail> handleS4NotFound(
+            edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4NotFoundException ignored) {
+        return problem(HttpStatus.NOT_FOUND, "NOT_FOUND", "Risk assessment not found",
+                "The requested risk assessment was not found");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4ConflictException.class)
+    public ResponseEntity<ProblemDetail> handleS4Conflict(
+            edu.softwarelab.starter.integration.s4.S4RiskAssessmentClient.S4ConflictException ignored) {
+        return problem(HttpStatus.CONFLICT, "CONFLICT", "Risk assessment conflict",
+                "The risk assessment request conflicts with an existing idempotent operation");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s2.S2RestHoldClient.S2HoldAuthenticationException.class)
+    public ResponseEntity<ProblemDetail> handleS2HoldAuthentication(
+            edu.softwarelab.starter.integration.s2.S2RestHoldClient.S2HoldAuthenticationException ignored) {
+        log.error("S2 REST Hold capability is not configured or its service identity was rejected");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Ledger unavailable",
+                "The ledger Hold operation is temporarily unavailable");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s2.S2RestOperationsClient.S2RestAuthenticationException.class)
+    public ResponseEntity<ProblemDetail> handleS2RestAuthentication(
+            edu.softwarelab.starter.integration.s2.S2RestOperationsClient.S2RestAuthenticationException ignored) {
+        log.error("S2 REST operation capability is not configured or its service identity was rejected");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Ledger unavailable",
+                "The ledger operation is temporarily unavailable");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s2.S2RestOperationsClient.S2RestOutcomeUnknownException.class)
+    public ResponseEntity<ProblemDetail> handleS2RestOutcomeUnknown(
+            edu.softwarelab.starter.integration.s2.S2RestOperationsClient.S2RestOutcomeUnknownException ignored) {
+        log.warn("S2 REST operation outcome could not be confirmed; reconciliation is required");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Ledger outcome unavailable",
+                "The ledger operation outcome could not be confirmed; reconcile the same idempotent operation before retrying");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.integration.s2.S2RestHoldClient.S2HoldOutcomeUnknownException.class)
+    public ResponseEntity<ProblemDetail> handleS2HoldOutcomeUnknown(
+            edu.softwarelab.starter.integration.s2.S2RestHoldClient.S2HoldOutcomeUnknownException ignored) {
+        log.warn("S2 REST Hold outcome could not be confirmed; reconciliation is required");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Ledger outcome unavailable",
+                "The ledger Hold outcome could not be confirmed; reconcile the same idempotent operation before retrying");
     }
 
     @ExceptionHandler(S1ServiceTokenClient.ConfigurationException.class)
@@ -234,13 +320,11 @@ public class GlobalExceptionHandler {
                     "The operation conflicts with an existing resource or invariant");
         }
         if ("40001".equals(sqlState) || "40P01".equals(sqlState)) {
-            log.warn("Database transaction conflict exhausted retry boundary sql_state={}", sqlState, error);
+            log.warn("Database transaction conflict exhausted retry boundary sql_state={}", sqlState);
             return problem(HttpStatus.CONFLICT, "CONFLICT", "Concurrent transaction conflict",
                     "The transaction could not be completed because of concurrent database activity; retry the request");
         }
-        log.error("Database operation failed sql_state={} exception_type={}",
-                sqlState == null ? "-" : sqlState,
-                error == null ? "unknown" : error.getClass().getSimpleName());
+        log.error("Database operation failed sql_state={} exception_type={}", sqlState == null ? "-" : sqlState, error == null ? "unknown" : error.getClass().getSimpleName());
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Service unavailable",
                 "The operation could not be durably committed; retry the identical request");
     }

@@ -27,6 +27,7 @@ public class S1AccountClient {
     static final String CURRENT_USER_PATH = "/api/v1/auth/me";
 
     private final RestClient restClient;
+    private final boolean configured;
 
     public S1AccountClient(String baseUrl) {
         this(RestClient.builder(), baseUrl, 500, 2_000, false);
@@ -46,7 +47,11 @@ public class S1AccountClient {
         if (connectTimeoutMs < 1 || readTimeoutMs < 1) {
             throw new IllegalArgumentException("S1 HTTP timeouts must be positive");
         }
-        URI endpoint = validateBaseUri(baseUrl, allowInsecureHttp);
+        boolean endpointConfigured = baseUrl != null && !baseUrl.isBlank();
+        URI endpoint = endpointConfigured
+                ? validateBaseUri(baseUrl, allowInsecureHttp)
+                : URI.create("https://s1-not-configured.invalid");
+        this.configured = endpointConfigured;
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(connectTimeoutMs))
                 // Never forward a bearer credential to a redirect target.
@@ -74,9 +79,6 @@ public class S1AccountClient {
         }
         boolean loopback = "localhost".equalsIgnoreCase(host)
                 || "127.0.0.1".equals(host) || "::1".equals(host);
-        // The labbank-platform verification stack reaches S1 through the isolated
-        // Docker Compose service DNS name `account` on its declared port 8081.
-        // Keep this exception exact; arbitrary hosts and ports remain HTTPS-only.
         boolean platformAccountService = "account".equalsIgnoreCase(host)
                 && uri.getPort() == 8081;
         if (!"https".equalsIgnoreCase(scheme) && !loopback
@@ -93,6 +95,7 @@ public class S1AccountClient {
      * user id needed for owner-scoped S3 queries. S3 never decodes the HS256 JWT.
      */
     public UUID getCurrentUserId(String bearerToken, String correlationId) {
+        ensureConfigured();
         if (bearerToken == null || bearerToken.isBlank()
                 || bearerToken.length() > 8192
                 || bearerToken.chars().anyMatch(Character::isWhitespace)) {
@@ -145,6 +148,7 @@ public class S1AccountClient {
                                                         String destinationSheba,
                                                         String bearerToken,
                                                         String correlationId) {
+        ensureConfigured();
         if (bearerToken == null || bearerToken.isBlank()) {
             throw new IllegalArgumentException("S1 customer Bearer token is required");
         }
@@ -205,6 +209,12 @@ public class S1AccountClient {
         log.info("upstream_request destination=S1:{} attempt=1 result=success correlation_id={}",
                 TRANSFER_CHECK_PATH, safeCorrelation(correlationId));
         return response;
+    }
+
+    private void ensureConfigured() {
+        if (!configured) {
+            throw new S1UnavailableException("S1 integration is not configured");
+        }
     }
 
     private static String safeCorrelation(String value) {

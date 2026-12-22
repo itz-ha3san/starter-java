@@ -5,11 +5,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * Prevents selecting the financial REST transport with no provider credential.
- *
- * <p>The adapter clients independently enforce HTTPS whenever a service token is
- * configured. This guard makes missing credentials a startup error instead of
- * allowing the Saga to remain indefinitely retrying an authentication failure.
+ * Validates only the local S2 transport selection syntax and token formatting.
+ * Missing S2 REST configuration is handled when an S2 operation is attempted;
+ * it must not prevent the independent S3 process from starting.
  */
 @Component
 public class S2RestTransportConfigurationValidator {
@@ -21,14 +19,9 @@ public class S2RestTransportConfigurationValidator {
     }
 
     static void validate(String configuredTransport, String serviceToken) {
-        if (S2Transport.parse(configuredTransport) != S2Transport.REST) {
-            return;
-        }
-        if (serviceToken == null || serviceToken.isBlank()) {
-            throw new IllegalStateException(
-                    "S2_TRANSPORT=REST requires S2_REST_SERVICE_TOKEN; refusing to start without provider authentication");
-        }
-        if (!serviceToken.equals(serviceToken.trim())) {
+        S2Transport.parse(configuredTransport);
+        if (serviceToken != null && !serviceToken.isBlank()
+                && !serviceToken.equals(serviceToken.trim())) {
             throw new IllegalStateException(
                     "S2_REST_SERVICE_TOKEN must not contain leading or trailing whitespace");
         }

@@ -58,12 +58,12 @@ public class S1ServiceTokenClient {
         if (connectTimeoutMs < 1 || readTimeoutMs < 1) {
             throw new IllegalArgumentException("S1 recheck token HTTP timeouts must be positive");
         }
-        this.enabled = enabled;
-        // This endpoint is never contacted while revalidation is disabled. Do not
-        // reject an internal Compose HTTP address for an inactive integration.
-        if (enabled) validateBaseUrl(baseUrl);
+        boolean hasBaseUrl = baseUrl != null && !baseUrl.isBlank();
         this.clientId = clientId == null ? "" : clientId.trim();
         this.clientSecret = clientSecret == null ? "" : clientSecret;
+        if (enabled && hasBaseUrl) validateBaseUrl(baseUrl);
+        this.enabled = enabled && hasBaseUrl
+                && !this.clientId.isBlank() && !this.clientSecret.isBlank();
         this.clock = clock;
         var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory() {
             @Override
@@ -76,7 +76,8 @@ public class S1ServiceTokenClient {
         };
         factory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
         factory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
-        this.restClient = builder.baseUrl(baseUrl).requestFactory(factory).build();
+        String effectiveBaseUrl = hasBaseUrl ? baseUrl : "https://s1-not-configured.invalid";
+        this.restClient = builder.baseUrl(effectiveBaseUrl).requestFactory(factory).build();
     }
 
     private static void validateBaseUrl(String baseUrl) {
@@ -86,11 +87,15 @@ public class S1ServiceTokenClient {
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException("S1 service base URL is invalid", ex);
         }
-        boolean localHttp = uri != null && "http".equalsIgnoreCase(uri.getScheme())
-                && uri.getHost() != null
-                && ("localhost".equalsIgnoreCase(uri.getHost())
-                    || "127.0.0.1".equals(uri.getHost())
-                    || "host.docker.internal".equalsIgnoreCase(uri.getHost()));
+        String host = uri == null ? null : uri.getHost();
+        boolean loopbackHttp = "http".equalsIgnoreCase(uri == null ? null : uri.getScheme())
+                && host != null
+                && ("localhost".equalsIgnoreCase(host)
+                    || "127.0.0.1".equals(host) || "::1".equals(host));
+        boolean platformAccountHttp = "http".equalsIgnoreCase(uri == null ? null : uri.getScheme())
+                && ("account".equalsIgnoreCase(host) || "host.docker.internal".equalsIgnoreCase(host))
+                && uri.getPort() == 8081;
+        boolean localHttp = loopbackHttp || platformAccountHttp;
         boolean https = uri != null && "https".equalsIgnoreCase(uri.getScheme())
                 && uri.getHost() != null;
         if ((!https && !localHttp) || uri.getUserInfo() != null

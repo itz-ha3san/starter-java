@@ -39,11 +39,11 @@ paths:
   /ready:
     get:
       operationId: getReady
-      summary: Readiness probe (checks DB + Kafka)
+      summary: Readiness probe (checks S3 PostgreSQL only)
       tags: [health]
       responses:
         '200':
-          description: All dependencies ready
+          description: S3 PostgreSQL is ready; downstream provider and Kafka outages do not affect base readiness
           content:
             application/json:
               schema:
@@ -55,7 +55,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: S3's own PostgreSQL is unavailable; the process remains live but is not ready for durable operations.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
   /webhooks/s5/settlement:
     post:
       operationId: receiveS5SettlementWebhook
@@ -465,7 +469,7 @@ components:
       properties:
         status:
           type: string
-          enum: [ok]
+          enum: [ok, degraded]
         dependencies:
           type: object
           additionalProperties:

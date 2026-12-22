@@ -42,17 +42,17 @@ curl() {
 
   case "$url" in
     http://127.0.0.1:8083/ready)
-      printf '%s\n__PERF_HTTP_STATUS__200' '{"status":"ok","dependencies":{"db":"up","kafka":"up"}}'
+      printf '%s\n__PERF_HTTP_STATUS__200' '{"status":"ok","dependencies":{"db":"up"}}'
       ;;
     http://127.0.0.1:8085/ready)
       if [[ "$mock_mode" == "app2_not_ready" ]]; then
-        printf '%s\n__PERF_HTTP_STATUS__503' '{"status":"degraded","dependencies":{"db":"up","kafka":"down"}}'
+        printf '%s\n__PERF_HTTP_STATUS__503' '{"status":"degraded","dependencies":{"db":"down"}}'
       else
-        printf '%s\n__PERF_HTTP_STATUS__200' '{"status":"ok","dependencies":{"db":"up","kafka":"up"}}'
+        printf '%s\n__PERF_HTTP_STATUS__200' '{"status":"ok","dependencies":{"db":"up"}}'
       fi
       ;;
     http://127.0.0.1:8086/ready)
-      printf '%s\n__PERF_HTTP_STATUS__200' '{"status":"ok","dependencies":{"db":"up","kafka":"up"}}'
+      printf '%s\n__PERF_HTTP_STATUS__200' '{"status":"ok","dependencies":{"db":"up"}}'
       ;;
     http://127.0.0.1:9000/stub/stats)
       printf '%s\n__PERF_HTTP_STATUS__200' '{}'
@@ -101,7 +101,7 @@ if (( ${#perf_readiness_failures[@]} != 1 )); then
   exit 1
 fi
 assert_contains "S3 app-2 (8085) readiness: HTTP 503" "${perf_readiness_failures[*]}"
-assert_contains '"kafka":"down"' "${perf_readiness_failures[*]}"
+assert_contains '"db":"down"' "${perf_readiness_failures[*]}"
 echo "PASS: HTTP 503 includes the failed dependency body"
 
 mock_mode="transport_error"

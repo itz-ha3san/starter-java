@@ -35,8 +35,16 @@ class S1AccountClientTransportPolicyTest {
     }
 
     @Test
-    void acceptsHttpsWhenInsecureTransportIsDisabled() {
+    void acceptsHttpsWhenOverrideIsDisabled() {
         assertDoesNotThrow(() -> new S1AccountClient(
                 RestClient.builder(), "https://account.example.test", 500, 2_000, false));
+    }
+
+    @Test
+    void missingS1EndpointFailsOnlyS1DependentRequests() {
+        S1AccountClient disabled =
+                new S1AccountClient(RestClient.builder(), "", 500, 2_000, false);
+        assertThrows(S1AccountClient.S1UnavailableException.class,
+                () -> disabled.getCurrentUserId("test-token", "correlation-id"));
     }
 }

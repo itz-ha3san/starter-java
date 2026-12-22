@@ -99,7 +99,7 @@ docker compose up -d --build
 # سلامت سرویس
 curl http://localhost:8083/health
 
-# آمادگی (DB + Kafka)
+# آمادگی سرویس (فقط PostgreSQL داخلی S3؛ قطعی Kafka و همسایه‌ها readiness پایه را از بین نمی‌برد)
 curl http://localhost:8083/ready
 
 # Customer Access Token را از Login واقعی S1 بگیرید.
@@ -123,8 +123,11 @@ open http://localhost:8088
 ### محلی (بدون Docker)
 
 ```bash
-# 1. PostgreSQL و Kafka را راه‌اندازی کنید (docker compose up db kafka kafka-init)
-# 2. برنامه را اجرا کنید:
+# 1. برای اجرای مستقل API فقط PostgreSQL خود S3 را راه‌اندازی کنید:
+docker compose up -d db
+# 2. برای فعال شدن پردازش پیام‌های async، Kafka را جداگانه بالا بیاورید:
+docker compose up -d kafka kafka-init
+# 3. برنامه را اجرا کنید؛ در نبود Kafka سرویس بالا می‌آید و Outbox پیام‌ها را برای retry نگه می‌دارد:
 DB_HOST=localhost KAFKA_BOOTSTRAP_SERVERS=localhost:9092 mvn spring-boot:run
 ```
 

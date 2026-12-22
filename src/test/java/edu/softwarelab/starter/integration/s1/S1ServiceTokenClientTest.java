@@ -100,6 +100,17 @@ class S1ServiceTokenClientTest {
                 RestClient.builder(), "http://s1.internal:8081",
                 CLIENT_ID, CLIENT_SECRET, true, 500, 1000, Clock.systemUTC()));
     }
+    @Test
+    void acceptsOnlyTheExactInternalComposeAccountEndpointOverHttp() {
+        S1ServiceTokenClient internal = new S1ServiceTokenClient(
+                RestClient.builder(), "http://account:8081", CLIENT_ID, CLIENT_SECRET,
+                true, 500, 1000, Clock.systemUTC());
+
+        assertTrue(internal.isEnabled());
+        assertThrows(IllegalArgumentException.class, () -> new S1ServiceTokenClient(
+                RestClient.builder(), "http://account:8082", CLIENT_ID, CLIENT_SECRET,
+                true, 500, 1000, Clock.systemUTC()));
+    }
 
     @Test
     void rejectsAClientIdentityOtherThanTheProvisionedS3Service() {
