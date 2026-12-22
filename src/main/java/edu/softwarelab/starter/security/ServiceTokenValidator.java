@@ -25,6 +25,11 @@ public final class ServiceTokenValidator {
         this.s5WebhookToken = encodeConfiguredToken(s5WebhookToken, "S5_WEBHOOK_BEARER_TOKEN");
         this.neighborStatusToken = encodeConfiguredToken(
                 neighborStatusToken, "S3_NEIGHBOR_STATUS_BEARER_TOKEN");
+        if (this.s5WebhookToken != null && this.neighborStatusToken != null
+                && MessageDigest.isEqual(this.s5WebhookToken, this.neighborStatusToken)) {
+            throw new IllegalStateException(
+                    "S5_WEBHOOK_BEARER_TOKEN and S3_NEIGHBOR_STATUS_BEARER_TOKEN must be different secrets");
+        }
     }
 
     public void requireS5WebhookToken(String authorization) {
