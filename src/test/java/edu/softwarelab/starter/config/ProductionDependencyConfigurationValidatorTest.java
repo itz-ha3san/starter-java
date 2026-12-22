@@ -68,6 +68,15 @@ class ProductionDependencyConfigurationValidatorTest {
     }
 
     @Test
+    void rejectsIncompleteS4CallbackJwtVerifierEvenWhenTheJwksUrlIsValid() {
+        assertThrows(IllegalStateException.class, () -> ProductionDependencyConfigurationValidator.validate(
+                S1_HTTPS, false, "", false,
+                "KAFKA", "kafka.internal:9092", "", "",
+                S4_HTTPS, false, "s3-payment", "strong-s4-password",
+                CALLBACK_JWKS_HTTPS, false, S5_TOKEN, NEIGHBOR_TOKEN));
+    }
+
+    @Test
     void requiresOwnerJwksOnlyWhenTheOwnerJwtFeatureIsEnabled() {
         assertDoesNotThrow(() -> validate(S1_HTTPS, false, "", false,
                 "KAFKA", "kafka.internal:9092", "", "",
