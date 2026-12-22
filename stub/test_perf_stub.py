@@ -35,6 +35,49 @@ class ChunkedRequestBodyTest(unittest.TestCase):
         cls.server.server_close()
         cls.thread.join(timeout=2)
 
+    def _post_risk_assessment(self, transaction_id, idempotency_key):
+        body = json.dumps({"transaction_id": transaction_id})
+        connection = http.client.HTTPConnection(self.host, self.port, timeout=3)
+        connection.request(
+            "POST",
+            "/api/v1/risk-assessments",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "Idempotency-Key": idempotency_key,
+            },
+        )
+        response = connection.getresponse()
+        status = response.status
+        payload = json.loads(response.read().decode("utf-8"))
+        connection.close()
+        return status, payload
+
+    def test_repeated_idempotency_key_returns_the_identical_s4_decision(self):
+        transaction_id = "11111111-2222-4333-8444-555555555556"
+        key = "s4-idempotency-repeat-test"
+        first_status, first_body = self._post_risk_assessment(transaction_id, key)
+        second_status, second_body = self._post_risk_assessment(transaction_id, key)
+
+        self.assertEqual(first_status, 201)
+        self.assertEqual(second_status, 201)
+        self.assertEqual(second_body, first_body)
+        self.assertEqual(second_body["transaction_id"], transaction_id)
+
+    def test_reusing_idempotency_key_with_a_different_body_returns_conflict(self):
+        key = "s4-idempotency-conflict-test"
+        first_status, _ = self._post_risk_assessment(
+            "11111111-2222-4333-8444-555555555557", key
+        )
+        second_status, body = self._post_risk_assessment(
+            "11111111-2222-4333-8444-555555555558", key
+        )
+
+        self.assertEqual(first_status, 201)
+        self.assertEqual(second_status, 409)
+        self.assertEqual(body["code"], "IDEMPOTENCY_KEY_REUSED")
+
     def test_chunked_risk_assessment_body_is_consumed_and_echoed(self):
         transaction_id = "11111111-2222-4333-8444-555555555555"
         chunks = iter([
@@ -47,7 +90,8 @@ class ChunkedRequestBodyTest(unittest.TestCase):
             "POST",
             "/api/v1/risk-assessments",
             body=chunks,
-            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            headers={"Content-Type": "application/json", "Accept": "application/json",
+                     "Idempotency-Key": "chunked-risk-assessment-test"},
         )
         response = connection.getresponse()
         payload = json.loads(response.read().decode("utf-8"))
