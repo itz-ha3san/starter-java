@@ -7,6 +7,11 @@ services:
   app:
     cpus: "2"
     mem_limit: 1g
+    depends_on:
+      db:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
     environment:
       S1_BASE_URL: http://neighbours:9000
       S1_ALLOW_INSECURE_HTTP: "true"
@@ -20,6 +25,11 @@ services:
   app-2:
     cpus: "2"
     mem_limit: 1g
+    depends_on:
+      db:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
     environment:
       S1_BASE_URL: http://neighbours:9000
       S1_ALLOW_INSECURE_HTTP: "true"

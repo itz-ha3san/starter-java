@@ -128,12 +128,15 @@ fi
 # perf/run.sh captures counters after each run's asynchronous outbox work drains.
 # Keep the traditional summary path as an alias for the final run, not a lifetime total.
 last_run_stats="docs/perf/neighbour-stats-$name-run-$runs.json"
-test -s "$last_run_stats" || {
-  echo "Missing per-run neighbour statistics: $last_run_stats" >&2
+if [[ -s "$last_run_stats" ]]; then
+  cp "$last_run_stats" "docs/perf/neighbour-stats-$name.json"
+  test -s "docs/perf/neighbour-stats-$name.json"
+elif ((run_status == 0)); then
+  echo "Missing per-run neighbour statistics despite a successful load run: $last_run_stats" >&2
   exit 1
-}
-cp "$last_run_stats" "docs/perf/neighbour-stats-$name.json"
-test -s "docs/perf/neighbour-stats-$name.json"
+else
+  echo "WARNING: final per-run neighbour statistics are unavailable; preserving JFR and PostgreSQL diagnostics for the failed load/outbox run." >&2
+fi
 
 if [[ "$capture_jfr" == "1" ]]; then
   for entry in "s3-app:app-1" "s3-app-2:app-2"; do

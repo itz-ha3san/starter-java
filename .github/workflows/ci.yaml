@@ -362,7 +362,7 @@ jobs:
           for attempt in 1 2 3 4; do
             log_file="$(mktemp)"
             if docker compose -f docker-compose.yml -f docker-compose.perf.yml --profile perf up -d --build \
-              db kafka kafka-init app app-2 neighbours perf-proxy prometheus grafana >"$log_file" 2>&1; then
+              db kafka app app-2 neighbours perf-proxy prometheus grafana >"$log_file" 2>&1; then
               cat "$log_file"
               rm -f "$log_file"
               exit 0
