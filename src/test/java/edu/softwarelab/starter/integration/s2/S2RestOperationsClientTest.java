@@ -215,6 +215,61 @@ class S2RestOperationsClientTest {
     }
 
     @Test
+    void captureReceiptRejectsUnbalancedOrMisclassifiedJournalLines() {
+        var valid = new S2RestOperationsClient.CaptureResponse(
+                new S2RestOperationsClient.HoldResponse(
+                        HOLD_ID, ACCOUNT_ID, new S2RestOperationsClient.Money(2_500_000L, "IRR"),
+                        "CAPTURED", TRANSFER_ID,
+                        java.time.OffsetDateTime.parse("2026-12-12T12:15:00Z"), ENTRY_ID,
+                        java.time.OffsetDateTime.parse("2026-12-12T12:00:00Z"),
+                        java.time.OffsetDateTime.parse("2026-12-12T12:01:00Z")),
+                new S2RestOperationsClient.JournalEntryResponse(
+                        ENTRY_ID, 123L, "TRANSFER_INTERNAL", "TRANSFER", TRANSFER_ID,
+                        "transfer", new S2RestOperationsClient.Money(2_500_000L, "IRR"),
+                        java.time.OffsetDateTime.parse("2026-12-12T12:01:00Z"),
+                        java.time.LocalDate.parse("2026-12-12"), null, false,
+                        CORRELATION_ID.toString(), java.util.List.of(
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        1, ACCOUNT_ID, "DEBIT", 2_500_000L, 7_500_000L),
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        2, DESTINATION_ID, "CREDIT", 2_500_000L, 2_500_000L))));
+
+        var unbalanced = new S2RestOperationsClient.CaptureResponse(valid.hold(),
+                new S2RestOperationsClient.JournalEntryResponse(
+                        valid.entry().entryId(), valid.entry().entryNumber(), valid.entry().entryType(),
+                        valid.entry().referenceType(), valid.entry().referenceId(), valid.entry().description(),
+                        valid.entry().total(), valid.entry().postedAt(), valid.entry().businessDate(),
+                        valid.entry().reversesEntryId(), valid.entry().isReversed(),
+                        valid.entry().correlationId(), java.util.List.of(
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        1, ACCOUNT_ID, "DEBIT", 2_500_000L, 7_500_000L),
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        2, DESTINATION_ID, "CREDIT", 2_400_000L, 2_400_000L))));
+
+        var wrongDirection = new S2RestOperationsClient.CaptureResponse(valid.hold(),
+                new S2RestOperationsClient.JournalEntryResponse(
+                        valid.entry().entryId(), valid.entry().entryNumber(), valid.entry().entryType(),
+                        valid.entry().referenceType(), valid.entry().referenceId(), valid.entry().description(),
+                        valid.entry().total(), valid.entry().postedAt(), valid.entry().businessDate(),
+                        valid.entry().reversesEntryId(), valid.entry().isReversed(),
+                        valid.entry().correlationId(), java.util.List.of(
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        1, ACCOUNT_ID, "CREDIT", 2_500_000L, 7_500_000L),
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        2, DESTINATION_ID, "CREDIT", 2_500_000L, 2_500_000L))));
+
+        assertDoesNotThrow(() -> client.validateCaptureResponse(
+                valid, TRANSFER_ID, HOLD_ID,
+                S2RestOperationsClient.TransferType.INTERNAL, CORRELATION_ID));
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.validateCaptureResponse(unbalanced, TRANSFER_ID, HOLD_ID,
+                        S2RestOperationsClient.TransferType.INTERNAL, CORRELATION_ID));
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.validateCaptureResponse(wrongDirection, TRANSFER_ID, HOLD_ID,
+                        S2RestOperationsClient.TransferType.INTERNAL, CORRELATION_ID));
+    }
+
+    @Test
     void serviceCredentialIsNeverSentWhenMissing() {
         S2RestOperationsClient unauthenticated = new S2RestOperationsClient(
                 s2Stub.baseUrl(), 500, 1_000, 1, "");
