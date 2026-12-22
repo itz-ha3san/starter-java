@@ -168,10 +168,26 @@ public class KafkaConfig {
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL);
         // A malformed or transiently failing result message must not permanently
         // block its partition. Retry with bounded backoff (seeking the failed
-        // record back in MANUAL ack mode) and, once exhausted, log the poison
-        // record and continue so subsequent results are still processed.
-        factory.setCommonErrorHandler(new org.springframework.kafka.listener.DefaultErrorHandler(
-                new org.springframework.util.backoff.FixedBackOff(1_000L, 5)));
+        // record back in MANUAL ack mode) and, once retries are exhausted, emit
+        // an actionable ERROR record with the exact topic/partition/offset/key
+        // for operator replay instead of silently dropping the result.
+        org.springframework.kafka.listener.DefaultErrorHandler errorHandler =
+                new org.springframework.kafka.listener.DefaultErrorHandler(
+                        (record, exception) -> {
+                            MessageEnvelope envelope = record.value() instanceof MessageEnvelope value
+                                    ? value : null;
+                            log.error(
+                                    "kafka_result_unrecoverable topic={} partition={} offset={} key={} "
+                                            + "message_type={} exception_type={} correlation_id={}",
+                                    record.topic(), record.partition(), record.offset(), record.key(),
+                                    envelope == null ? null : envelope.getMessageType(),
+                                    exception == null ? "unknown" : exception.getClass().getSimpleName(),
+                                    envelope == null ? null : envelope.getCorrelationId(),
+                                    exception);
+                        },
+                        new org.springframework.util.backoff.FixedBackOff(1_000L, 5));
+        errorHandler.setLogLevel(org.springframework.kafka.KafkaException.Level.ERROR);
+        factory.setCommonErrorHandler(errorHandler);
         // Single-threaded consumer per listener is sufficient for this service.
         factory.setConcurrency(1);
         return factory;

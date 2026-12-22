@@ -1,8 +1,6 @@
 package edu.softwarelab.starter.security;
 
-import java.io.IOException;
 import java.math.BigInteger;
-import java.net.HttpURLConnection;
 import java.net.URI;
 import java.security.KeyFactory;
 import java.security.PublicKey;
@@ -17,7 +15,7 @@ import java.util.Map;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
@@ -71,17 +69,15 @@ public final class CachedRemoteJwksKeyStore implements OwnerSigningKeyProvider {
         this.clock = clock;
         this.objectMapper = objectMapper;
 
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory() {
-            @Override
-            protected void prepareConnection(HttpURLConnection connection, String httpMethod)
-                    throws IOException {
-                super.prepareConnection(connection, httpMethod);
-                // The JWKS URI is deployment-pinned. A 3xx must never cause a
-                // request to a second host or to a token-controlled location.
-                connection.setInstanceFollowRedirects(false);
-            }
-        };
-        factory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
+        // The JWKS URI is deployment-pinned: redirects are disabled so a 3xx
+        // can never reach a second host. A shared JDK HttpClient reuses
+        // keep-alive connections across concurrent callback verifications.
+        java.net.http.HttpClient httpClient = java.net.http.HttpClient.newBuilder()
+                .connectTimeout(Duration.ofMillis(connectTimeoutMs))
+                .followRedirects(java.net.http.HttpClient.Redirect.NEVER)
+                .version(java.net.http.HttpClient.Version.HTTP_1_1)
+                .build();
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
         factory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
         this.restClient = builder.requestFactory(factory).build();
     }
