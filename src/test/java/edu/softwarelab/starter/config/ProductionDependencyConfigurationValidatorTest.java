@@ -114,6 +114,14 @@ class ProductionDependencyConfigurationValidatorTest {
     }
 
     @Test
+    void rejectsReusingOneSecretAcrossInternalEndpoints() {
+        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
+                "KAFKA", "kafka.internal:9092", "", "",
+                S4_HTTPS, false, "s3-payment", "strong-s4-password",
+                CALLBACK_JWKS_HTTPS, S5_TOKEN, S5_TOKEN));
+    }
+
+    @Test
     void rejectsHttpProviderEndpointsAndDevelopmentOverrides() {
         IllegalStateException s1 = assertThrows(IllegalStateException.class,
                 () -> validate("http://account:8081", false, "", false,
