@@ -157,7 +157,7 @@ class S2RestMutationServiceTest {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         CaptureCommand captureCommand = new CaptureCommand(
                 TRANSFER_ID + ":capture", TRANSFER_ID, HOLD_ID,
-                "{\"transfer_type\":\"INTERNAL\",\"destination_account_id\":\"" + UUID.randomUUID() + "\"}",
+                "{\"transfer_type\":\"INTERNAL\",\"destination_account_id\":\"" + DESTINATION_ID + "\"}",
                 TransferType.INTERNAL);
         CaptureResponse captureResponse = new CaptureResponse(releasedWithStatus("CAPTURED", entryId),
                 new JournalEntryResponse(entryId, 1L, "TRANSFER_INTERNAL", "TRANSFER", TRANSFER_ID,
