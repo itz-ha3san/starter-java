@@ -1,4 +1,5 @@
 """Fixed-latency, local-only S1/S2/S4 neighbour stub for S3 session 11."""
+import hashlib
 import json
 import sys
 import threading
@@ -15,6 +16,10 @@ with open(sys.argv[1] if len(sys.argv) > 1 else "s3-neighbours.json", encoding="
 ROUTES = []
 COUNTS = defaultdict(int)
 LOCK = threading.Lock()
+# S4's Idempotency-Key contract requires retries to return the exact first response.
+# The local fixture must model that behavior rather than generating a new decision UUID.
+IDEMPOTENCY_RESPONSES = {}
+IDEMPOTENCY_IN_PROGRESS = {}
 
 def body_value(path, request_body):
     value = request_body
@@ -57,6 +62,84 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         self.end_headers()
         self.wfile.write(data)
+
+    def send_idempotent_risk_response(self, route, groups, request_body):
+        idempotency_key = (self.headers.get("Idempotency-Key") or "").strip()
+        if not idempotency_key:
+            return self.send_json(400, {
+                "title": "Idempotency-Key is required",
+                "status": 400,
+                "code": "IDEMPOTENCY_KEY_REQUIRED",
+            })
+
+        canonical_body = json.dumps(
+            request_body, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+        fingerprint = hashlib.sha256(canonical_body).hexdigest()
+
+        while True:
+            owner = False
+            cached = None
+            conflict = False
+            with LOCK:
+                cached = IDEMPOTENCY_RESPONSES.get(idempotency_key)
+                if cached is not None:
+                    conflict = cached["fingerprint"] != fingerprint
+                else:
+                    pending = IDEMPOTENCY_IN_PROGRESS.get(idempotency_key)
+                    if pending is None:
+                        event = threading.Event()
+                        IDEMPOTENCY_IN_PROGRESS[idempotency_key] = {
+                            "fingerprint": fingerprint,
+                            "event": event,
+                        }
+                        owner = True
+                    elif pending["fingerprint"] != fingerprint:
+                        conflict = True
+                    else:
+                        event = pending["event"]
+
+            if conflict:
+                return self.send_json(409, {
+                    "title": "Idempotency-Key reused with a different request",
+                    "status": 409,
+                    "code": "IDEMPOTENCY_KEY_REUSED",
+                })
+
+            if cached is not None:
+                # Return a copy so a handler cannot mutate the cached response.
+                return self.send_json(cached["status"], json.loads(json.dumps(cached["body"])))
+
+            if owner:
+                try:
+                    time.sleep(route.get("delay_ms", 0) / 1000.0)
+                    response_body = fill(route["body"], groups, request_body)
+                    response_status = route.get("status", 200)
+                    with LOCK:
+                        IDEMPOTENCY_RESPONSES[idempotency_key] = {
+                            "fingerprint": fingerprint,
+                            "status": response_status,
+                            "body": response_body,
+                        }
+                        IDEMPOTENCY_IN_PROGRESS.pop(idempotency_key, None)
+                        event.set()
+                    return self.send_json(response_status, response_body)
+                except BaseException:
+                    with LOCK:
+                        pending = IDEMPOTENCY_IN_PROGRESS.get(idempotency_key)
+                        if pending is not None and pending["event"] is event:
+                            IDEMPOTENCY_IN_PROGRESS.pop(idempotency_key, None)
+                        event.set()
+                    raise
+
+            # A concurrent duplicate waits for the first request to persist its
+            # immutable response, then reuses it. It never generates a second ID.
+            if not event.wait(timeout=15):
+                return self.send_json(503, {
+                    "title": "Original idempotent request is still processing",
+                    "status": 503,
+                    "code": "IDEMPOTENCY_IN_PROGRESS",
+                })
 
     def read_request_body(self):
         transfer_encoding = (self.headers.get("Transfer-Encoding") or "").lower()
@@ -128,6 +211,8 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             with LOCK:
                 COUNTS[f'{route["method"]} {route["path"]}'] += 1
+            if route["method"] == "POST" and route["path"] == "/api/v1/risk-assessments":
+                return self.send_idempotent_risk_response(route, match.groups(), request_body)
             time.sleep(route.get("delay_ms", 0) / 1000.0)
             return self.send_json(route.get("status", 200), fill(route["body"], match.groups(), request_body))
         # Keep a bounded, credential-free record of unmatched calls so CI can
