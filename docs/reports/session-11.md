@@ -1,75 +1,129 @@
-# گزارش جلسهٔ ۱۱ — S3-PAY
+# گزارش نهایی تمرین جلسهٔ ۱۱ — S3 Payment Orchestration
 
-**تحویل‌دهنده: تیم S3**  
-**کارایی، پروفایلینگ و فرانت‌اند | ۲۱ دسامبر ۲۰۲۶**
+**تحویل‌دهنده:** تیم s3  
+**درس:** آزمایشگاه مهندسی نرم افزار  
+**تاریخ جمع‌بندی:** ۲۲ دسامبر ۲۰۲۶  
+**مخزن:** [itz-ha3san/starter-java](https://github.com/itz-ha3san/starter-java)  
+**Commit مبنای کد:** [68e0a76e305f](https://github.com/itz-ha3san/starter-java/commit/68e0a76e305fd30a93468143dd55baed19a7e8fb)
+
+## خلاصهٔ اجرایی
+
+در اندازه‌گیری‌های محلی ثبت‌شده در ۲۱ دسامبر، معیار PAY-NFR-01 برای درخواست POST /api/v1/transfers در بارهای ۲۰، ۴۰ و ۸۰ درخواست بر ثانیه پاس شده است. در سه اجرای تأییدی ۸۰ RPS، میانهٔ p95 برابر ۶۱٫۲ ms بوده و Outbox پس از هر اجرا تخلیه شده است. تحلیل JFR نشان داد که محدودیت اصلی در مرحلهٔ پردازش ناهمگام S4 و Dispatcher ترتیبی Outbox بوده است؛ این مسیر در PR #123 با Worker Pool محدود و Poller مستقل بهبود یافت.
+
+این اعداد متعلق به اندازه‌گیری‌های محلی قبلی هستند و روی Commit فعلی دوباره اجرا نشده‌اند. اجرای نهایی محلی در ۲۲ دسامبر پیش از شروع Seed و K6، به‌علت صفر بودن Targetهای Prometheus پس از ۳۰۰ ثانیه متوقف شد. این شکست به‌عنوان نتیجهٔ بارگذاری گزارش نمی‌شود و هیچ p95 جدیدی از آن استخراج نشده است.
 
 ## ۱. نتیجهٔ معیار عملکرد
 
-`PAY-NFR-01`: شرط `p95 < 800 ms` برای `POST /api/v1/transfers` با پاسخ `201`، دیتاست ۵۰۰٬۰۰۰ انتقال و ۱٬۰۰۰ حساب متمایز، Warm-up سی‌ثانیه‌ای و Load ۱۸۰ ثانیه‌ای.
+PAY-NFR-01 برای POST /api/v1/transfers با پاسخ مورد انتظار 201 Created و آستانهٔ p95 کمتر از ۸۰۰ ms تعریف شده است. محیط محلی شامل دو Replica از S3، PostgreSQL و Stubهای همسایه بوده است. Seed شامل ۵۰۰٬۰۰۰ Transfer روی ۱٬۰۰۰ حساب متمایز، بدون Self-transfer بوده؛ Warm-up برابر ۳۰ ثانیه و مدت هر اجرای اندازه‌گیری ۱۸۰ ثانیه بوده است. محدودیت منابع هر Replica برنامه و PostgreSQL برابر ۲ vCPU و ۱ GiB بوده است.
 
-| شاخص | Baseline: ۲۰ RPS | After: ۲۰ RPS | After: ۸۰ RPS (۳ اجرا) |
-|---|---:|---:|---:|
-| p95 (میانه) | 59.0 ms | 58.1 ms | 61.2 ms |
-| Throughput | 20 RPS | 20 RPS | 80 RPS |
-| خطا / Dropped | 0% / 0 | میانه 0% / 0 | میانه 0% / 0 |
-| تخلیهٔ Outbox پس از بار | بله | بله | بله |
-| وضعیت NFR | **MET** | **MET** | **MET** |
+| سناریو | تعداد اجرا | p50 میانه | p95 میانه | p99 میانه | نرخ بار | خطا / Dropped |
+|---|---:|---:|---:|---:|---:|---|
+| Baseline | ۳ | 50.2 ms | 59.0 ms | 65.5 ms | 20 RPS | 0% / 0 |
+| After | ۳ | 50.4 ms | 58.1 ms | 63.1 ms | 20 RPS | میانه 0% / 0 |
+| After - ظرفیت | ۱ | 48.9 ms | 58.3 ms | 64.6 ms | 40 RPS | 0% / 0 |
+| After - ظرفیت تأییدی | ۳ | 50.4 ms | 61.2 ms | 67.4 ms | 80 RPS | میانه 0% / 0 |
 
-در اجرای اول After@20 یک outlier ثبت شد (p99=984.7ms، خطا=0.11% و ۴ Dropped iteration)؛ در یکی از سه اجرای تأییدی ۸۰ RPS نیز خطای ۰٫۰۱٪ بود. همهٔ اجراها p95 کمتر از ۸۰۰ms داشتند.
+جزئیات اجرای After در ۲۰ RPS: p95 سه اجرا ۶۸٫۳، ۵۸٫۱ و ۵۸٫۰ ms بوده است. اجرای اول دارای outlier با p99 برابر ۹۸۴٫۷ ms، خطای ۰٫۱۱٪ و چهار Dropped iteration بوده و از گزارش حذف نشده است. در سه اجرای تأییدی ۸۰ RPS، p95 به‌ترتیب ۶۷٫۸، ۶۱٫۲ و ۵۸٫۷ ms بوده است؛ یک اجرا خطای ۰٫۰۱٪ و دو اجرا خطای صفر داشته‌اند و هیچ Dropped iteration ثبت نشده است. Outbox پس از هر اجرای محلی ۲۰، ۴۰ و ۸۰ RPS به صفر رسید.
 
-## ۲. گلوگاه و بهبود
+**نتیجهٔ NFR:** تمام اجراهای فوق از نظر p95 کمتر از ۸۰۰ ms قبول شده‌اند. ۸۰ RPS بالاترین بار تأییدیِ ثبت‌شده در این شواهد است، نه حداکثر ظرفیت سیستم. p95 فوق زمان پذیرش HTTP با پاسخ 201 را می‌سنجد و نباید به‌عنوان زمان تکمیل انتهابه‌انتهای Saga تا SETTLED تفسیر شود.
 
-در آزمون پیش از اصلاح، HTTP در ۸۰ RPS با p95≈61.2ms پاسخ می‌داد، اما پس از مهلت تخلیه ۶٬۳۹۰ پیام Outbox باقی می‌ماند؛ JFR در هر Replica حدود ۲۷۳ ثانیه انتظار تجمعی SocketRead روی `scheduling-1` به `neighbours:9000` با میانگین ۵۰٫۶ms برای هر رخداد نشان داد که با ظرفیت ترتیبی ۲۸٫۶ پیام بر ثانیه سازگار است. [PR #123](https://github.com/itz-ha3san/starter-java/pull/123) Poller مجزا و Worker Pool محدود ۸تایی به‌ازای هر Replica، رزرو Permit پیش از Claim و Poll interval برابر ۵۰ms اضافه کرد و مسیر Kafka را بدون تغییر ترتیبی نگه داشت. پس از اصلاح، Outbox در اجرای‌های محلی ۸۰ RPS تخلیه شد و سه اجرای ۱۸۰ثانیه‌ای p95 میانهٔ ۶۱٫۲ms داشتند؛ این بهبود ظرفیت پردازش ناهمگام است، نه ادعای کاهش معنادار latency HTTP.
+### وضعیت اجرای محلی ۲۲ دسامبر
 
-## ۳. داشبورد Grafana حین آزمون
+فرمان سه‌اجرایی final-20 در مرحلهٔ readiness متوقف شد. Stack پس از چند تلاش به وضعیتی رسید که هر دو برنامه در حال اجرا بودند و درخواست /ready از طریق Proxy پاسخ 200 می‌داد؛ Kafka نیز در وضعیت healthy قرار گرفت و گروه مصرف‌کننده مجدداً به چهار عضو Stable رسید. بااین‌حال readiness به‌دلیل مشاهدهٔ صفر Target سالم در Prometheus پس از ۳۰۰ ثانیه fail شد. در این اجرا Seed، K6 و جمع‌آوری JFR بار آغاز نشد؛ بنابراین نتیجهٔ آن «Benchmark ناموفق» نیست، بلکه «Benchmark شروع‌نشده به‌علت آماده‌نشدن Observability» است.
 
-**Baseline — ۲۰ RPS**
+لاگ هر دو Replica خطاهای تکراری NoResourceFoundException با پاسخ 500 را در فواصل تقریباً پنج‌ثانیه‌ای نشان می‌دهد. پیکربندی ثبت‌شده در مخزن، Prometheus را روی app:9091 و app-2:9091 با مسیر /actuator/prometheus تنظیم کرده است؛ در application.properties نیز پورت مدیریتی 9091 و exposure مربوط به prometheus تنظیم شده و وابستگی‌های Actuator و Micrometer Prometheus در pom.xml وجود دارند. بنابراین اختلاف میان پیکربندی موجود در مخزن و وضعیت runtime باید با بررسی Target details و پاسخ مستقیم endpoint در کانتینرها تعیین شود. احتمال قدیمی‌بودن پیکربندی بارگذاری‌شده در کانتینر Prometheus که از قبل reuse شده بود مطرح است، اما با شواهد فعلی قطعی نیست.
+
+## ۲. گلوگاه، فرضیه و بهبود
+
+### شواهد Baseline
+
+در JFR دو Replica، CPU میانگین حدود ۵٫۳۴٪ و ۵٫۳۹٪ از سقف ۲ vCPU بوده و مکث p95 مربوط به GC کمتر از ۳٫۲ ms ثبت شده است؛ بنابراین CPU saturation و GC عامل غالب در بار Baseline نبوده‌اند. در سه پنجرهٔ اندازه‌گیری، رخدادهای SocketRead به مقصد neighbours:9000 روی Thread با نام scheduling-1، در App 1 برابر ۵٬۳۹۴ رخداد با مجموع ۲۷۲٫۹۹۲ ثانیه انتظار و در App 2 برابر ۵٬۴۰۴ رخداد با مجموع ۲۷۳٫۴۷۱ ثانیه انتظار بوده‌اند. میانگین هر انتظار حدود ۵۰٫۶ ms است.
+
+در بار ۸۰ RPS قبل از اصلاح، در پایان مهلت Drain تعداد ۶٬۳۹۰ پیام Outbox باقی مانده بود: ۶٬۳۷۶ پیام PENDING و ۱۴ پیام PROCESSING. نرخ مشاهده‌شدهٔ پردازش حدود ۲۸٫۶ پیام بر ثانیه بود. Dispatcher قبلی در هر Replica حداکثر ۲۵ پیام S4 را به‌صورت ترتیبی پردازش می‌کرد؛ با latency حدود ۵۰ ms و فاصلهٔ ۵۰۰ ms پس از هر Batch، ظرفیت نظری دو Replica تقریباً ۲۸٫۵۷ پیام در ثانیه می‌شد که با مقدار مشاهده‌شده تطبیق دارد.
+
+### فرضیه و تغییر
+
+فرضیهٔ فنی این بود که انتظار I/O همگام S4 روی Thread زمان‌بندی و پردازش ترتیبی Batchها، ظرفیت تخلیهٔ Outbox را محدود کرده است؛ در نتیجه حتی وقتی Endpoint پذیرش HTTP زیر آستانهٔ p95 قرار دارد، کارهای ناهمگام انباشته می‌شوند.
+
+[PR #123 - Parallel S4 risk assessment dispatch](https://github.com/itz-ha3san/starter-java/pull/123) برای این مسیر Poller مستقل و Worker Pool محدود ایجاد کرد. مقدار پیش‌فرض Worker برابر ۸ برای هر Replica و Poll interval برابر ۵۰ ms است؛ Permit پیش از Claim رزرو می‌شود تا پیام‌های Leaseشده در صف محلی نامحدود جمع نشوند. مسیر Kafka ترتیبی باقی مانده و semantics مربوط به SKIP LOCKED، Lease، Retry/Backoff و Idempotency حفظ شده‌اند. پس از این اصلاح، Outbox در تست‌های محلی ۲۰، ۴۰ و ۸۰ RPS تخلیه شد.
+
+**محدودیت فرایندی:** فرضیهٔ اولیهٔ Thread churn مسیر S1 پیش از تغییر مطرح شده بود؛ اما فرضیهٔ مشخص S4 پیش از اولین Commit کد به‌صورت Commit مستقل ثبت نشده است. این شرط ترتیب سخت‌گیرانهٔ تمرین به‌طور کامل رعایت نشده و در این گزارش پنهان نشده است.
+
+### شواهد PostgreSQL
+
+سه اجرای EXPLAIN برای Lookup ناموجود Idempotency از Index موجود استفاده کرده‌اند و زمان اجرا بین ۰٫۰۶۶ تا ۰٫۰۸۷ ms بوده است. این Plan فقط Lookup ناموجود را پوشش می‌دهد و اثبات عملکرد تمام Queryهای Endpoint نیست. Query واقعی lockTimedOutRiskChecks در docs/performance.md درج شده است، اما EXPLAIN (ANALYZE, BUFFERS) آن روی دیتاست نماینده هنوز به‌عنوان Artifact ثبت نشده است؛ بنابراین افزودن Index جدید بدون Plan واقعی توجیه نمی‌شود.
+
+## ۳. داشبورد Grafana و شواهد تصویری
+
+داشبورد RED برای مشاهدهٔ نرخ درخواست، نرخ خطا و latency بر اساس مسیرهای Endpoint طراحی شده است. Histogramهای Prometheus برای نمایش روند و برآورد percentile به‌کار می‌روند؛ برای پذیرش PAY-NFR-01، percentile خام k6 ملاک اصلی گزارش است.
+
+**Baseline - 20 RPS**
 
 ![Grafana Baseline](../perf/dashboard-baseline2.png)
 
-**After — ۸۰ RPS**
+**After - 80 RPS**
 
-![Grafana After](../perf/dashboard-capacity-80-after.png)
+![Grafana After 80 RPS](../perf/dashboard-capacity-80-after.png)
 
-## ۴. نگهبان کارایی CI
+فایل داشبورد در monitoring/grafana/dashboards/red-dashboard.json و تصاویر در docs/perf نگهداری می‌شوند. مقدار لحظه‌ای Req/s پس از پایان بار می‌تواند صفر باشد؛ برای ارزیابی، بازهٔ زمانی اجرای تست و پنل Peak/History باید انتخاب شود، نه فقط مقدار لحظه‌ای پس از تست.
 
-[اجرای سبز CI شمارهٔ 491](https://github.com/itz-ha3san/starter-java/actions/runs/50673873813) — اجرای مستقل قبلی که پنج Job آن موفق شدند. در بررسی نهایی PR #126، هر پنج Job شامل Backend، API Contracts، Frontend، Docker Build Check و Performance Smoke با موفقیت پایان یافتند. Smoke نگهبان سبک ۵ RPS و ۳۰ ثانیه با Seed کوچک است و جایگزین Benchmark کامل نیست.
+## ۴. CI Performance Smoke و انتشار
 
-## ۵. عددهای فرانت‌اند
+[آخرین CI اصلی - Run #51094970579](https://github.com/itz-ha3san/starter-java/actions/runs/51094970579) روی Commit مبنای فوق با موفقیت کامل پایان یافته است. هر پنج Job موفق‌اند: Backend، Frontend، API Contracts، Docker Build Check و Performance Smoke. Job مربوط به Smoke، Seed کامل ۵۰۰٬۰۰۰ Transfer و ۱٬۰۰۰ حساب را اعتبارسنجی کرده، سپس Seed کوچک ۱۰٬۰۰۰ رکوردی را برای تست اجرا کرده، بار ۵ RPS به مدت ۳۰ ثانیه اعمال کرده و Drain شدن Outbox و صحت مسیرهای Stub را کنترل کرده است. این CI یک Regression sentinel است و جایگزین Benchmark پذیرش محلی ۲۰ RPS با دیتاست کامل نیست.
 
-- Bundle اصلی JavaScript: **248.54 kB خام / 77.02 kB gzip**؛ CSS: 7.05 / 2.10 kB gzip.
-- Lighthouse Mobile: Performance=**100**، Accessibility=100، Best Practices=100؛ `LCP=750.9ms`، `TBT=0ms` و `CLS=0`. SEO=63 به‌علت `robots.txt` با `Disallow: /` در محیط CI است.
-- فهرست تاریخچه `GEN-09`: Cursor با `limit=20`، `next_cursor` و دکمهٔ «نمایش موارد بیشتر»؛ بدون `OFFSET`، در `frontend/src/pages/HistoryPage.tsx`.
-- Health probeهای `/health` و `/ready` در صفحهٔ اصلی با `Promise.all` هم‌زمان اجرا می‌شوند. Waterfall موجود ۵ درخواست اولیه دارد و در آن درخواست XHR/Fetch زنجیره‌ای دیده نشد؛ Capture پیش از تغییر موجود نیست، بنابراین تعداد درخواست حذف‌شده قابل ادعا نیست.
+[PR #133](https://github.com/itz-ha3san/starter-java/pull/133) برای قطعی‌کردن آماده‌سازی Kafka در محیط Performance و بررسی وجود ۱۱ Topic با سه Partition ادغام شده است. Commit ادغام‌شده همان 68e0a76e305fd30a93468143dd55baed19a7e8fb است.
 
----
+[Release workflow - Run #51094970553](https://github.com/itz-ha3san/starter-java/actions/runs/51094970553) با موفقیت Image ساخته و منتشر کرده است:
+- Image: ghcr.io/itz-ha3san/labbank-payment:sha-68e0a76
+- Digest: sha256:69c193250cb3ab321747a1a728534431a9e46d2c52aecce87c3b50792c3f2934
 
-**محدودیت نتیجه:** ۸۰ RPS بالاترین بار تأییدشده در این آزمایش است، نه ظرفیت نهایی. آزمون بارهای بالاتر، Release `v0.11.0`، PR به `labbank-platform` و Tag `s11` هنوز باقی مانده‌اند. p95 فقط پاسخ پذیرش HTTP را اندازه می‌گیرد و زمان تکمیل Saga نیست. جزئیات کامل و محدودیت‌های روش در [`docs/performance.md`](../performance.md) ثبت شده است.
+**محدودیت نسخه‌بندی و Platform:** Tagهای موجود s11 و v0.11.0 هنوز به Commit قدیمی e4ff69bbcb89074caa50bb94f962f02709d7476e اشاره می‌کنند و به Commit فعلی منتقل نشده‌اند. Tag موجود نباید بدون تصمیم نسخه‌بندی Force جابه‌جا شود. PR #20 مخزن labbank-platform همچنان خارج از این تغییرات است؛ بنا بر محدودهٔ کاری تعیین‌شده، در این مرحله هیچ تغییری در مخزن Platform انجام نشده است. بنابراین الزام Release با Tag معنایی جدید و Verify/merge سمت Platform را نباید تکمیل‌شده تلقی کرد.
 
+## ۵. نتایج فرانت‌اند
 
----
+| شاخص | نتیجه |
+|---|---:|
+| JavaScript اصلی | 248.54 kB خام / 77.02 kB gzip |
+| CSS | 7.05 kB خام / 2.10 kB gzip |
+| HTML | 0.69 kB خام / 0.43 kB gzip |
+| Lighthouse Performance | 100 |
+| Accessibility | 100 |
+| Best Practices | 100 |
+| SEO | 63 |
+| LCP | 750.9 ms |
+| TBT | 0 ms |
+| CLS | 0 |
+| تعداد درخواست در Capture موجود | ۵ |
 
-## الحاقیهٔ به‌روزرسانی نهایی — ۲۲ دسامبر ۲۰۲۶
+امتیاز SEO برابر ۶۳ به‌علت Disallow: / در robots.txt محیط CI است و به‌عنوان امتیاز SEO محیط Production تفسیر نمی‌شود. Capture موجود پنج درخواست اولیه دارد و در آن XHR/Fetch زنجیره‌ای ثبت نشده است؛ Capture هم‌شرایط Before برای مقایسهٔ عددی در دسترس نیست.
 
-PR #129 با Commit `150c3819353556b91d0e8808061084e15fe94876` روی `main` ادغام شده است. [CI Run #522](https://github.com/itz-ha3san/starter-java/actions/runs/51001486529) با موفقیت کامل پایان یافته و هر پنج Job آن، از جمله Performance Smoke، سبز هستند.
+صفحهٔ تاریخچه در frontend/src/pages/HistoryPage.tsx از limit=20، cursor و next_cursor به‌همراه دکمهٔ «نمایش موارد بیشتر» استفاده می‌کند و OFFSET ندارد. دو Health probe صفحهٔ اصلی در frontend/src/lib/health.ts با Promise.all هم‌زمان اجرا می‌شوند، نه به‌صورت زنجیره‌ای.
 
-[Release #90](https://github.com/itz-ha3san/starter-java/actions/runs/51001486520) نیز موفق است و Image زیر را منتشر کرده است:
+## جمع‌بندی وضعیت تحویل
 
-```text
-ghcr.io/itz-ha3san/labbank-payment:sha-150c381
-sha256:48910bc40432e186cae4050501922453b5906c7b22ae7fce8da80570024e8412
-```
+| بخش | وضعیت |
+|---|---|
+| Baseline و After محلی ۲۰ RPS | شواهد سه‌اجرایی موجود؛ PAY-NFR-01 پاس |
+| ظرفیت ۴۰ و ۸۰ RPS | شواهد موجود؛ ۸۰ RPS سه بار تأیید شده |
+| پروفایلینگ Baseline و تحلیل Outbox | موجود |
+| بهبود S4 Outbox و PR #123 | ادغام‌شده؛ Outbox در ۸۰ RPS تخلیه شده |
+| داشبورد RED و تصاویر Grafana | موجود در مخزن |
+| CI Smoke و اعتبارسنجی Seed کامل | سبز در Run #51094970579 |
+| Frontend bundle، Lighthouse و Cursor | موجود با محدودیت نبودن Before waterfall |
+| Benchmark کامل روی Commit فعلی | اجرا نشد؛ readiness مربوط به Prometheus مانع شروع K6 شد |
+| JFR After و EXPLAIN واقعی Query زمان‌دار | کامل نشده |
+| Tag معنایی s11/v0.11.0 روی Commit فعلی | کامل نشده |
+| Verify/Merge در labbank-platform | در این تحویل انجام نشده است |
 
-در [PR #20 مخزن labbank-platform](https://github.com/AUT-SE1/labbank-platform/pull/20)، فقط خط `PAYMENT_IMAGE` به Image و Digest بالا pin شده است. [Verify #59](https://github.com/AUT-SE1/labbank-platform/actions/runs/51003519326) روی Commit `d9aa6032819dca815a45740f6fc6a39d6488366a` موفق است؛ بااین‌حال PR هنوز باز و Merge نشده و Review تیم `tas` در انتظار است. توضیحات PR هنوز Source commit قدیمی `e4ff69b` را ذکر می‌کند و باید پیش از Merge اصلاح شود.
+**نتیجهٔ نهایی:** شواهد ثبت‌شده نشان می‌دهند PAY-NFR-01 در اندازه‌گیری‌های محلی قبلی تا ۸۰ RPS پاس شده و بهبود Outbox گلوگاه پردازش S4 را برطرف کرده است. CI نهایی S3 سبز و Image با Tag مبتنی بر SHA منتشر شده است. بااین‌حال، به‌علت اجرا نشدن Benchmark کامل روی Commit فعلی و باقی‌ماندن موارد نسخه‌بندی، JFR After و EXPLAIN نهایی، این گزارش وضعیت واقعی شواهد را نشان می‌دهد و ادعای تکمیل مواردی را که هنوز Artifact ندارند مطرح نمی‌کند.
 
-Tagهای `s11` و `v0.11.0` هر دو به Commit `e4ff69b` اشاره دارند و `v0.11.1` به `913f0bb` اشاره می‌کند؛ هیچ‌کدام به Commit فعلی `150c381` اشاره نمی‌کند. Tag موجود بدون تصمیم نسخه‌بندی نباید Force جابه‌جا شود.
+## پیوندهای شواهد
 
-**محدودیت مهم:** Benchmarkهای ۲۰/۴۰/۸۰/۱۰۰/۱۶۰ RPS در این گزارش اندازه‌گیری‌های محلی ۲۱ دسامبر هستند. پس از Merge شدن PR #129، CI Performance Smoke سبز شده، اما Benchmark کامل ۵۰۰k روی Commit نهایی `150c381` دوباره اجرا نشده است. بنابراین این نتایج را نباید به‌عنوان Benchmark تکرارشده روی Image نهایی معرفی کرد.
-
-موارد باز برای بستن پروندهٔ شواهد عبارت‌اند از: Benchmark کامل روی Commit نهایی، JFR After، EXPLAIN واقعی `lockTimedOutRiskChecks`، ریشه‌یابی قطعی 504ها، و Waterfall قبل/بعد در صورت دسترسی به Capture قدیمی. تا تکمیل این موارد، ۸۰ RPS فقط بالاترین بار تکرارشدهٔ موفق در آزمایش‌های قبلی است و ظرفیت نهایی Production محسوب نمی‌شود.
-
-
-**وضعیت Artifactهای خام در شاخهٔ main:** بررسی درخت Git روی Commit `150c381` نشان می‌دهد فایل‌های JSON مربوط به سه اجرای After@20، اجرای 40 RPS و چهار اجرای ثبت‌شدهٔ 80 RPS در `perf/results/` موجودند؛ اما فایل خام `capacity-100` و `capacity-160` و Diagnostics متناظرشان در `docs/perf/` در درخت فعلی پیدا نشدند. بنابراین عددهای 100/160 در گزارش تاریخی آمده‌اند، ولی Artifact خام قابل بازبینی آن‌ها هنوز باید از محیط محلی بازیابی و به PR مستندات اضافه شود. `perf/data/ids.txt`، Tokenها و Secretها نباید Commit شوند.
-
-
-در بازبینی Commit نهایی، متن SQL واقعی `TransferRepository.lockTimedOutRiskChecks` استخراج و در `docs/performance.md` درج شد؛ بااین‌حال `EXPLAIN (ANALYZE, BUFFERS)` آن هنوز روی دیتاست نماینده اجرا و ثبت نشده است. بنابراین بخش SQL از نظر شناسایی Query تکمیل‌تر شده، اما معیار EXPLAIN واقعی همچنان باز است.
+- [مخزن S3](https://github.com/itz-ha3san/starter-java)
+- [PR #123 - بهبود Outbox](https://github.com/itz-ha3san/starter-java/pull/123)
+- [PR #133 - قطعی‌سازی Kafka در تست Performance](https://github.com/itz-ha3san/starter-java/pull/133)
+- [CI Run #51094970579](https://github.com/itz-ha3san/starter-java/actions/runs/51094970579)
+- [Release Run #51094970553](https://github.com/itz-ha3san/starter-java/actions/runs/51094970553)
+- [مستند فنی کامل کارایی](../performance.md)
+- [Baseline Grafana](../perf/dashboard-baseline2.png)
+- [After 80 RPS Grafana](../perf/dashboard-capacity-80-after.png)
