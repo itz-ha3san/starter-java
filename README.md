@@ -19,7 +19,7 @@ S3 Payment (Spring Boot) ──┬── REST → S1 (auth/me + transfer-check)
     │  PostgreSQL           ├── REST → S4 (risk + signed callback)
     │                       ├── Kafka → S2 (Ledger; default transport)
     │                       └── Kafka → S5 (external settlement)
-                               (S5 settlement webhook is also supported)
+                               (S5 settlement webhook is also supported with its own service Bearer token)
 ```
 
 ## پورت‌ها
@@ -35,6 +35,8 @@ S3 Payment (Spring Boot) ──┬── REST → S1 (auth/me + transfer-check)
 ## پیکربندی محیطی
 
 فایل `env.example` قالب متغیرهای محیطی است؛ آن را به `.env` کپی کنید و مقادیر واقعی را فقط در محیط محلی یا secret store قرار دهید. هیچ secret واقعی نباید commit شود.
+
+برای webhook ورودی S5 و endpoint وضعیت همسایه، دو secret مستقل و حداقل ۳۲ کاراکتری تنظیم کنید: `S5_WEBHOOK_BEARER_TOKEN` و `S3_NEIGHBOR_STATUS_BEARER_TOKEN`. secret مربوط به webhook باید از مسیر امن با تیم S5 مشترک شود. این مقادیر را در Git یا issue قرار ندهید.
 
 | متغیر | مقدار نمونه | کاربرد و محدودیت |
 |---|---|---|
@@ -172,14 +174,14 @@ npx @redocly/cli lint openapi/Payment.yaml
 
 ## برای تیم همسایه (For the neighbor team — Provider side, Section 7)
 
-> این بخش برای تیم‌های همسایه‌ای است که می‌خواهند وضعیت یک انتقال را از S3
-> بخوانند. این Endpoint فقط‌خواندنی، REST و بدون احراز هویت داخلی است و در
-> شاخه `main` مرج شده. بعد از `docker compose up --build -d` روی پورت 8083
-> در دسترس است.
+> این endpoint فقط‌خواندنی است، اما چون metadata مالی انتقال را برمی‌گرداند
+> با Bearer token مستقل سرویس همسایه محافظت می‌شود. مقدار
+> `S3_NEIGHBOR_STATUS_BEARER_TOKEN` را از secret manager به مصرف‌کننده بدهید؛
+> از JWT مشتری یا token سرویس دیگری استفاده نکنید.
 >
-> This section is for neighbor teams that need to query the status of a
-> transfer from S3. The endpoint is read-only, REST, available on `main`, and
-> reachable on port **8083** after `docker compose up --build -d`.
+> This read-only endpoint exposes financial transfer metadata and therefore
+> requires its dedicated `S3_NEIGHBOR_STATUS_BEARER_TOKEN`. Provision the same
+> secret to the authorized neighbor through the secret manager.
 
 ### Endpoint
 
@@ -190,7 +192,8 @@ npx @redocly/cli lint openapi/Payment.yaml
 ### Request
 
 - Path parameter `id` — UUID of the transfer (one of the seed identifiers below).
-- No headers required. `X-Correlation-ID` is optional and propagated to logs.
+- Required: `Authorization: Bearer $S3_NEIGHBOR_STATUS_BEARER_TOKEN`.
+- Optional: `X-Correlation-ID` is propagated to logs.
 
 ### Responses
 
@@ -238,25 +241,25 @@ present and can be hard-coded in the neighbor team's tests:
 
 ```bash
 # Success
-curl -sS http://localhost:8083/api/v1/transfers/0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11/status
+curl -sS -H "Authorization: Bearer $S3_NEIGHBOR_STATUS_BEARER_TOKEN" http://localhost:8083/api/v1/transfers/0192a7e4-6b1d-7c3e-9a41-2f5d8e0b7c11/status
 
 # Error: unknown id → 404 problem+json
-curl -sS -i http://localhost:8083/api/v1/transfers/00000000-0000-4000-8000-000000000000/status
+curl -sS -i -H "Authorization: Bearer $S3_NEIGHBOR_STATUS_BEARER_TOKEN" http://localhost:8083/api/v1/transfers/00000000-0000-4000-8000-000000000000/status
 ```
 
 ### Provider-side API tests (committed to `main`)
 
-Class: `edu.softwarelab.starter.api.NeighborTransferStatusControllerMvcTest`
+Class: `edu.softwarelab.starter.api.NeighborTransferStatusControllerTest`
 
 | Test name | Path | Expected |
 |-----------|------|----------|
-| `getTransferStatusReturns200WithMinimalSnapshotForSeededTransfer` (success) | `GET /api/v1/transfers/{id}/status` | `200 OK` with `{id, status, is_internal, amount, currency, external_reference, updated_at}` |
-| `getTransferStatusReturns404ProblemForUnknownId` (error) | `GET /api/v1/transfers/{id}/status` | `404 NOT_FOUND` with `application/problem+json` and `code=NOT_FOUND` |
+| `requiresNeighborServiceAuthenticationBeforeReadingTransfer` | Missing/invalid Bearer token is rejected before DB access |
+| `returnsMinimalSnapshotForAuthenticatedNeighbor` | Valid token returns `200 OK` with the minimal transfer snapshot |
 
 Run them with:
 
 ```bash
-mvn -Dtest=NeighborTransferStatusControllerMvcTest test
+mvn -Dtest=NeighborTransferStatusControllerTest test
 ```
 
 ### OpenAPI
