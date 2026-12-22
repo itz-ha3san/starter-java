@@ -9,11 +9,16 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.domain.S2RestOperationRepository;
 import edu.softwarelab.starter.domain.S2RestOperationRepository.RestOperation;
+import edu.softwarelab.starter.domain.S2HoldOperationRepository;
+import edu.softwarelab.starter.domain.S2HoldOperationRepository.HoldOperation;
+import edu.softwarelab.starter.domain.Transfer;
+import edu.softwarelab.starter.domain.TransferRepository;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.CaptureCommand;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.CaptureResponse;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.HoldResponse;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.ReleaseCommand;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,35 +31,53 @@ import org.springframework.transaction.annotation.Transactional;
 public class S2RestMutationService {
     private final S2RestOperationsClient client;
     private final S2RestOperationRepository operations;
+    private final TransferRepository transfers;
+    private final S2HoldOperationRepository holdOperations;
     private final ObjectMapper mapper;
 
+    @Autowired
     public S2RestMutationService(S2RestOperationsClient client,
                                  S2RestOperationRepository operations,
+                                 TransferRepository transfers,
+                                 S2HoldOperationRepository holdOperations,
                                  ObjectMapper mapper) {
         this.client = client;
         this.operations = operations;
+        this.transfers = transfers;
+        this.holdOperations = holdOperations;
         this.mapper = mapper;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public HoldResponse release(UUID transferId, UUID holdId, UUID correlationId, String reason) {
+        Transfer transfer = requireTransferFacts(transferId, correlationId);
+        requirePersistedAppliedHold(transfer, holdId);
         ReleaseCommand command = client.prepareRelease(transferId, holdId, reason);
         RestOperation operation = operations.prepare(transferId, correlationId, "RELEASE", command.idempotencyKey(),
                 holdId, command.requestBody());
         return execute(operation, correlationId,
                 () -> client.release(command, correlationId),
+                response -> validateRelease(response, transfer, holdId),
                 HoldResponse.class, HoldResponse::holdId);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public CaptureResponse capture(UUID transferId, UUID holdId, UUID destinationAccountId,
                                    boolean internal, String description, UUID correlationId) {
+        Transfer transfer = requireTransferFacts(transferId, correlationId);
+        requirePersistedAppliedHold(transfer, holdId);
+        if (internal != transfer.isInternal()
+                || (internal && !java.util.Objects.equals(destinationAccountId, transfer.destAccountId()))
+                || (!internal && destinationAccountId != null)) {
+            throw new IllegalArgumentException("S2 Capture intent differs from the immutable transfer destination");
+        }
         CaptureCommand command = client.prepareCapture(
                 transferId, holdId, internal, destinationAccountId, description);
         RestOperation operation = operations.prepare(transferId, correlationId, "CAPTURE", command.idempotencyKey(),
                 holdId, command.requestBody());
         return execute(operation, correlationId,
                 () -> client.capture(command, correlationId),
+                response -> validateCapture(response, transfer, holdId, correlationId),
                 CaptureResponse.class, response -> response.entry().entryId());
     }
 
@@ -114,17 +137,26 @@ public class S2RestMutationService {
             throw new IllegalArgumentException(
                     "S2 inquiry receipt transfer snapshot does not match the persisted transfer");
         }
+        Transfer transfer = requireTransferFacts(operation.transferId(), operation.correlationId());
+        requirePersistedAppliedHold(transfer, operation.resourceId());
         return switch (operation.operation()) {
-            case "RELEASE" -> client.validateReleaseResponse(
+            case "RELEASE" -> validateRelease(
                     mapper.treeToValue(receipt.response(), HoldResponse.class),
-                    operation.transferId(), operation.resourceId());
+                    transfer, operation.resourceId());
             case "CAPTURE" -> {
                 CaptureCommandIdentity identity = mapper.readValue(
                         operation.requestBody(), CaptureCommandIdentity.class);
-                yield client.validateCaptureResponse(
+                if (identity.transferType() != (transfer.isInternal()
+                        ? S2RestOperationsClient.TransferType.INTERNAL
+                        : S2RestOperationsClient.TransferType.EXTERNAL)
+                        || (transfer.isInternal()
+                            && !java.util.Objects.equals(identity.destinationAccountId(), transfer.destAccountId()))
+                        || (!transfer.isInternal() && identity.destinationAccountId() != null)) {
+                    throw new IllegalArgumentException("Persisted S2 Capture command differs from transfer intent");
+                }
+                yield validateCapture(
                         mapper.treeToValue(receipt.response(), CaptureResponse.class),
-                        operation.transferId(), operation.resourceId(),
-                        identity.transferType(), operation.correlationId());
+                        transfer, operation.resourceId(), operation.correlationId());
             }
             default -> throw new IllegalArgumentException("Unsupported persisted S2 REST operation");
         };
@@ -139,17 +171,20 @@ public class S2RestMutationService {
     }
 
     private record CaptureCommandIdentity(
-            @com.fasterxml.jackson.annotation.JsonProperty("transfer_type") S2RestOperationsClient.TransferType transferType) { }
+            @com.fasterxml.jackson.annotation.JsonProperty("transfer_type") S2RestOperationsClient.TransferType transferType,
+            @com.fasterxml.jackson.annotation.JsonProperty("destination_account_id") UUID destinationAccountId) { }
 
     private <T> T execute(RestOperation persisted, UUID correlationId,
-                          Supplier<T> dispatch, Class<T> responseType,
-                          Function<T, UUID> resultId) {
+                          Supplier<T> dispatch, Function<T, T> validate,
+                          Class<T> responseType, Function<T, UUID> resultId) {
         if (correlationId == null) throw new IllegalArgumentException("S2 correlation ID is required");
-        if ("APPLIED".equals(persisted.status())) return readResponse(persisted, responseType);
+        if ("APPLIED".equals(persisted.status())) return validate.apply(readResponse(persisted, responseType));
         if ("REJECTED".equals(persisted.status())) throw rejected(persisted);
 
         try {
-            T response = dispatch.get();
+            // Validate provider facts against S3's immutable transfer/Hold identity
+            // before persisting APPLIED. Invalid receipts remain UNKNOWN and recoverable.
+            T response = validate.apply(dispatch.get());
             String responseBody = mapper.writeValueAsString(response);
             RestOperation applied = operations.markApplied(persisted.transferId(), persisted.operation(),
                     resultId.apply(response), responseBody);
@@ -180,6 +215,92 @@ public class S2RestMutationService {
                     new S2RestOperationsClient.S2RestOutcomeUnknownException(
                             "S2 may have committed but S3 could not persist the operation result", ex));
         }
+    }
+
+    private Transfer requireTransferFacts(UUID transferId, UUID correlationId) {
+        if (transferId == null || correlationId == null) {
+            throw new IllegalArgumentException("S2 mutation requires transfer and correlation IDs");
+        }
+        Transfer transfer = transfers.findById(transferId).orElseThrow(() ->
+                new S2RestOperationsClient.S2RestOutcomeUnknownException(
+                        "S2 mutation cannot be bound to a persisted S3 transfer"));
+        if (!transferId.equals(transfer.id())
+                || !correlationId.equals(transfer.correlationId())
+                || transfer.sourceAccountId() == null
+                || transfer.amount() <= 0
+                || !"IRR".equals(transfer.currency())) {
+            throw new S2RestOperationsClient.S2RestOutcomeUnknownException(
+                    "Persisted S3 transfer facts are incomplete or inconsistent for S2 mutation");
+        }
+        return transfer;
+    }
+
+    private void requirePersistedAppliedHold(Transfer transfer, UUID expectedHoldId) {
+        if (expectedHoldId == null) {
+            throw new IllegalArgumentException("Persisted S2 Hold ID is required");
+        }
+        HoldOperation hold = holdOperations.findByTransferId(transfer.id()).orElse(null);
+        if (hold == null || !"APPLIED".equals(hold.status())
+                || !expectedHoldId.equals(hold.holdId())
+                || !transfer.sourceAccountId().equals(extractHoldAccount(hold))
+                || !transfer.id().equals(extractHoldTransfer(hold))
+                || transfer.amount() != extractHoldAmount(hold)
+                || !"IRR".equals(extractHoldCurrency(hold))) {
+            throw new S2RestOperationsClient.S2RestOutcomeUnknownException(
+                    "S2 mutation does not match the persisted applied Hold and transfer facts");
+        }
+    }
+
+    private UUID extractHoldAccount(HoldOperation hold) {
+        try {
+            return mapper.readValue(hold.responseBody(), HoldResponse.class).accountId();
+        } catch (Exception ex) {
+            throw new S2RestOperationsClient.S2RestOutcomeUnknownException(
+                    "Persisted S2 Hold receipt cannot be decoded", ex);
+        }
+    }
+
+    private UUID extractHoldTransfer(HoldOperation hold) {
+        try {
+            return mapper.readValue(hold.responseBody(), HoldResponse.class).transferId();
+        } catch (Exception ex) {
+            throw new S2RestOperationsClient.S2RestOutcomeUnknownException(
+                    "Persisted S2 Hold receipt cannot be decoded", ex);
+        }
+    }
+
+    private long extractHoldAmount(HoldOperation hold) {
+        try {
+            HoldResponse response = mapper.readValue(hold.responseBody(), HoldResponse.class);
+            return response.amount() == null ? -1 : response.amount().amount();
+        } catch (Exception ex) {
+            throw new S2RestOperationsClient.S2RestOutcomeUnknownException(
+                    "Persisted S2 Hold receipt cannot be decoded", ex);
+        }
+    }
+
+    private String extractHoldCurrency(HoldOperation hold) {
+        try {
+            HoldResponse response = mapper.readValue(hold.responseBody(), HoldResponse.class);
+            return response.amount() == null ? null : response.amount().currency();
+        } catch (Exception ex) {
+            throw new S2RestOperationsClient.S2RestOutcomeUnknownException(
+                    "Persisted S2 Hold receipt cannot be decoded", ex);
+        }
+    }
+
+    private HoldResponse validateRelease(HoldResponse response, Transfer transfer, UUID holdId) {
+        HoldResponse validated = client.validateReleaseResponse(response, transfer.id(), holdId,
+                transfer.sourceAccountId(), transfer.amount());
+        return validated;
+    }
+
+    private CaptureResponse validateCapture(CaptureResponse response, Transfer transfer,
+                                            UUID holdId, UUID correlationId) {
+        return client.validateCaptureResponse(response, transfer.id(), holdId,
+                transfer.isInternal() ? S2RestOperationsClient.TransferType.INTERNAL
+                        : S2RestOperationsClient.TransferType.EXTERNAL,
+                correlationId, transfer.sourceAccountId(), transfer.amount());
     }
 
     private RestOperation markUnknownSafely(RestOperation persisted, String reason, Throwable original) {
