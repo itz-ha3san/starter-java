@@ -56,7 +56,7 @@ public final class ServiceTokenValidator {
                     "The " + capability + " service identity is not configured");
         }
         if (authorization == null || authorization.length() > MAX_AUTHORIZATION_LENGTH
-                || !authorization.startsWith(BEARER_PREFIX)) {
+                || !authorization.regionMatches(true, 0, BEARER_PREFIX, 0, BEARER_PREFIX.length())) {
             throw new UnauthorizedServiceTokenException();
         }
         String supplied = authorization.substring(BEARER_PREFIX.length());
