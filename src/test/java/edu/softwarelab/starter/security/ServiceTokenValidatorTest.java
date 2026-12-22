@@ -46,6 +46,12 @@ class ServiceTokenValidatorTest {
     }
 
     @Test
+    void requiresDifferentSecretsForDifferentInternalCapabilities() {
+        assertThrows(IllegalStateException.class,
+                () -> new ServiceTokenValidator(S5_TOKEN, S5_TOKEN));
+    }
+
+    @Test
     void refusesWeakOrWhitespacePaddedConfiguredSecrets() {
         assertThrows(IllegalStateException.class,
                 () -> new ServiceTokenValidator("short", NEIGHBOR_TOKEN));
