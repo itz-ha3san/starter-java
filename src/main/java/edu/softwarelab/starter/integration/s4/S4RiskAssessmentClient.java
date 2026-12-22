@@ -20,6 +20,7 @@ import org.slf4j.LoggerFactory;
 import edu.softwarelab.starter.integration.OutboundHttpRetry;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -204,13 +205,21 @@ public class S4RiskAssessmentClient {
             String token = accessToken(correlationId);
             try {
                 return OutboundHttpRetry.execute("S4 GET " + ASSESS_PATH + "/{decisionId}",
-                        correlationId, maxAttempts, () -> restClient.get()
-                                .uri(ASSESS_PATH + "/{decisionId}", decisionId)
-                                .accept(MediaType.APPLICATION_JSON)
-                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-                                .headers(headers -> setCorrelation(headers, correlationId))
-                                .retrieve()
-                                .body(RiskAssessment.class));
+                        correlationId, maxAttempts, () -> {
+                            ResponseEntity<RiskAssessment> response = restClient.get()
+                                    .uri(ASSESS_PATH + "/{decisionId}", decisionId)
+                                    .accept(MediaType.APPLICATION_JSON)
+                                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                    .headers(headers -> setCorrelation(headers, correlationId))
+                                    .retrieve()
+                                    .toEntity(RiskAssessment.class);
+                            if (response == null || !response.getStatusCode().is2xxSuccessful()
+                                    || response.getBody() == null) {
+                                throw new S4UnavailableException(
+                                        "S4 assessment lookup returned a redirect or incomplete response");
+                            }
+                            return response.getBody();
+                        });
             } catch (RestClientResponseException ex) {
                 if (ex.getStatusCode().value() == 401 && authAttempt == 0) {
                     refreshAfterUnauthorized(token, correlationId);
