@@ -74,6 +74,10 @@ public final class ProductionDependencyConfigurationValidator {
 
         requireSecret(s5WebhookBearerToken, "S5_WEBHOOK_BEARER_TOKEN");
         requireSecret(neighborStatusBearerToken, "S3_NEIGHBOR_STATUS_BEARER_TOKEN");
+        if (s5WebhookBearerToken.equals(neighborStatusBearerToken)) {
+            throw new IllegalStateException(
+                    "S5_WEBHOOK_BEARER_TOKEN and S3_NEIGHBOR_STATUS_BEARER_TOKEN must be different secrets");
+        }
 
         String transport = s2Transport == null ? "" : s2Transport.trim().toUpperCase(java.util.Locale.ROOT);
         switch (transport) {
