@@ -223,3 +223,19 @@ ROLLBACK;
 ```
 
 در اجرای واقعی، مقدار cutoff و batch size باید با مقادیر تنظیم‌شدهٔ همان محیط S3 یکسان باشد؛ `10 seconds` و `50` فقط defaultهای سازندهٔ Service هستند. اجرای `EXPLAIN ANALYZE` برای این Query قفل ردیف‌ها را تا پایان تراکنش نگه می‌دارد؛ به همین دلیل مثال در تراکنش جداگانه و با `ROLLBACK` پایان می‌یابد. اجرا فقط روی دیتابیس disposable و با رکوردهای نمایندهٔ واجد شرایط انجام شود. این فایل/متن، Plan اجراشده محسوب نمی‌شود و هیچ نتیجهٔ Performance یا توصیهٔ Index از آن استنتاج نشده است.
+
+
+---
+
+## الحاقیهٔ وضعیت نهایی — ۲۲ دسامبر ۲۰۲۶
+
+این الحاقیه وضعیت فعلی را نسبت به یادداشت‌های قدیمی‌تر همین فایل به‌روزرسانی می‌کند:
+
+- Commit فعلی main برابر 68e0a76e305fd30a93468143dd55baed19a7e8fb است و PR #133 برای آماده‌سازی قطعی Kafka در تست Performance ادغام شده است.
+- CI Run #51094970579 روی این Commit با موفقیت کامل پایان یافته است؛ هر پنج Job موفق‌اند. Performance Smoke ابتدا Seed کامل ۵۰۰٬۰۰۰ Transfer / ۱٬۰۰۰ حساب را اعتبارسنجی می‌کند، سپس روی Seed کوچک ۱۰٬۰۰۰تایی ۵ RPS / ۳۰ ثانیه اجرا می‌شود و Outbox و مسیرهای Stub را کنترل می‌کند.
+- Release Run #51094970553 موفق است. Image فعلی با Tag مبتنی بر SHA برابر ghcr.io/itz-ha3san/labbank-payment:sha-68e0a76 و Digest برابر sha256:69c193250cb3ab321747a1a728534431a9e46d2c52aecce87c3b50792c3f2934 منتشر شده است.
+- اجرای محلی final-20 در ۲۲ دسامبر پیش از Seed و K6 در readiness متوقف شد؛ پس از ۳۰۰ ثانیه Prometheus صفر Target سالم گزارش کرد. هیچ عدد Performance تازه‌ای از این اجرا تولید نشده است.
+- در لاگ هر دو Replica خطاهای تکراری NoResourceFoundException با پاسخ ۵۰۰ دیده می‌شود. فایل monitoring/prometheus.yml در مخزن مسیر /actuator/prometheus را روی پورت مدیریتی 9091 هدف می‌گیرد و application.properties نیز همین پورت و Exposure را تنظیم می‌کند. احتمال reuse شدن کانتینر قدیمی Prometheus و عدم بارگذاری مجدد config مطرح است، اما علت قطعی از خروجی فعلی قابل اثبات نیست.
+- Tagهای s11 و v0.11.0 هنوز به Commit قدیمی e4ff69bbcb89074caa50bb94f962f02709d7476e اشاره می‌کنند. Platform PR #20 خارج از محدودهٔ این تغییر باقی مانده و هیچ تغییری در labbank-platform داده نشده است.
+
+بنابراین نتایج محلی ۲۰/۴۰/۸۰ RPS در این سند نتایج تاریخی معتبرند؛ اما Benchmark کامل روی Commit فعلی هنوز انجام نشده است. برای اجرای مجدد فقط پس از رفع readiness، کانتینر Prometheus را بدون حذف Volumeها recreate کنید و API مربوط به /api/v1/targets و پاسخ مستقیم app:9091/actuator/prometheus را بررسی کنید. اجرای measurement helper دیتابیس را TRUNCATE می‌کند؛ فقط دیتابیس disposable مجاز است.
