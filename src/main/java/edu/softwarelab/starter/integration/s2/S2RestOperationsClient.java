@@ -193,7 +193,7 @@ public class S2RestOperationsClient {
                 || response.entry().entryId() == null
                 || response.entry().entryNumber() <= 0
                 || response.entry().reversesEntryId() != null
-                || response.entry().isReversed()
+                || !Boolean.FALSE.equals(response.entry().isReversed())
                 || response.hold().captureEntryId() == null
                 || !response.entry().entryId().equals(response.hold().captureEntryId())
                 || !"TRANSFER".equals(response.entry().referenceType())
@@ -595,7 +595,7 @@ public class S2RestOperationsClient {
             @JsonProperty("posted_at") OffsetDateTime postedAt,
             @JsonProperty("business_date") LocalDate businessDate,
             @JsonProperty("reverses_entry_id") UUID reversesEntryId,
-            @JsonProperty("is_reversed") boolean isReversed,
+            @JsonProperty("is_reversed") Boolean isReversed,
             @JsonProperty("correlation_id") String correlationId,
             @JsonProperty("lines") List<JournalLineResponse> lines) { }
 
