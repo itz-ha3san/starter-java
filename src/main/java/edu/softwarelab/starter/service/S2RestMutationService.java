@@ -205,15 +205,15 @@ public class S2RestMutationService {
             return resolveConcurrentResultOrThrow(latest, responseType, validate, ex);
         } catch (S2RestOperationsClient.S2RestOutcomeUnknownException ex) {
             RestOperation latest = markUnknownSafely(persisted, "OUTCOME_UNKNOWN", ex);
-            return resolveConcurrentResultOrThrow(latest, responseType, ex);
+            return resolveConcurrentResultOrThrow(latest, responseType, validate, ex);
         } catch (JsonProcessingException ex) {
             RestOperation latest = markUnknownSafely(persisted, "RESPONSE_PERSISTENCE_FAILED", ex);
-            return resolveConcurrentResultOrThrow(latest, responseType,
+            return resolveConcurrentResultOrThrow(latest, responseType, validate,
                     new S2RestOperationsClient.S2RestOutcomeUnknownException(
                             "S2 may have committed but its response could not be persisted", ex));
         } catch (RuntimeException ex) {
             RestOperation latest = markUnknownSafely(persisted, "RESULT_PERSISTENCE_UNKNOWN", ex);
-            return resolveConcurrentResultOrThrow(latest, responseType,
+            return resolveConcurrentResultOrThrow(latest, responseType, validate,
                     new S2RestOperationsClient.S2RestOutcomeUnknownException(
                             "S2 may have committed but S3 could not persist the operation result", ex));
         }
