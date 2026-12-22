@@ -56,6 +56,7 @@ S3 Payment (Spring Boot) ──┬── REST → S1 (auth/me + transfer-check)
 | `S3_RISK_ASSESSMENT_TIMEOUT_SECONDS` | `10` | مهلت پاسخ ارزیابی ریسک S4. |
 | `S2_TRANSPORT` | `KAFKA` | transport یکپارچه Saga؛ Kafka پیش‌فرض می‌ماند تا پذیرش مشترک REST انجام شود. |
 | `S2_REST_SERVICE_TOKEN` | خالی | توکن opaque سرویس S3؛ فقط secret store؛ scopeهای لازم ledger.holds و ledger.read؛ هرگز ledger.reverse ندهید. |
+| `S2_REST_CLEARING_ACCOUNT_ID` | خالی | فقط در `S2_TRANSPORT=REST` اجباری است؛ UUID canonical حساب سیستمی CLEARING که S2 برای credit انتقال خارجی استفاده می‌کند. مقدار رسمی را از S2 بگیرید؛ حدس نزنید. |
 
 ### قرارداد S2/S3 نسخه 3.0.0 و مرز Reverse با S6
 
