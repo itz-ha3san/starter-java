@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 import java.util.UUID;
@@ -124,6 +125,45 @@ class S2TransportSelectionPostgresIntegrationTest extends TestcontainersSupport 
 
         assertEquals("FAILED", selections.findS5FinalDecision(transferId).orElseThrow());
         assertEquals(List.of(transferId), selections.findRestRecoveryCandidates(50));
+    }
+
+    @Test
+    void recoveryBatchDoesNotStarveTransfersAfterOlderCandidatesWereRetried() {
+        Flyway.configure()
+                .dataSource(dataSource)
+                .schemas(schema)
+                .defaultSchema(schema)
+                .createSchemas(true)
+                .locations("classpath:db/migration")
+                .load()
+                .migrate();
+        jdbc = new JdbcTemplate(dataSource);
+        transfers = new TransferRepository(jdbc);
+        selections = new S2TransportSelectionRepository(jdbc);
+
+        List<UUID> retried = new ArrayList<>();
+        for (int i = 0; i < 50; i++) {
+            UUID transferId = UUID.randomUUID();
+            saveTransfer(transferId, TransferStatus.HOLDING);
+            selections.selectOrGet(transferId, S2Transport.REST);
+            retried.add(transferId);
+        }
+
+        UUID notYetRetried = UUID.randomUUID();
+        saveTransfer(notYetRetried, TransferStatus.HOLDING);
+        selections.selectOrGet(notYetRetried, S2Transport.REST);
+
+        // Simulate a fresh failed recovery attempt for the first full batch.
+        OffsetDateTime retryObservedAt = OffsetDateTime.now(ZoneOffset.UTC).plusSeconds(5);
+        for (UUID transferId : retried) {
+            jdbc.update("""
+                    INSERT INTO transfer_events (id, transfer_id, event_type, payload, occurred_at)
+                    VALUES (?, ?, 'S2_RESULT_UNKNOWN', '{}'::jsonb, ?)
+                    """, UUID.randomUUID(), transferId, retryObservedAt);
+        }
+
+        assertEquals(List.of(notYetRetried), selections.findRestRecoveryCandidates(1),
+                "recently retried unresolved rows must move behind untouched candidates");
     }
 
     private void saveTransfer(UUID id, TransferStatus status) {
