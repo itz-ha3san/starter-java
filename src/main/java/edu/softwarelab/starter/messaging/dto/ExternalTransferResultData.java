@@ -65,7 +65,8 @@ public record ExternalTransferResultData(
                 || !node.path("currency").isTextual()
                 || !node.path("external_reference").isTextual()
                 || !node.path("status").isTextual()
-                || !node.path("updated_at").isTextual()) {
+                || !node.path("updated_at").isTextual()
+                || !node.path("updated_at").asText().endsWith("Z")) {
             throw new IllegalArgumentException("S5 snapshot fields do not match the closed contract schema");
         }
         try {
