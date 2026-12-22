@@ -50,5 +50,10 @@ class ExternalTransferResultDataTest {
         floatingAmount.put("amount", 2_500_000.0d);
         assertThrows(IllegalArgumentException.class,
                 () -> ExternalTransferResultData.fromContract(floatingAmount, mapper));
+
+        var nonUtcTimestamp = new java.util.HashMap<>(validSnapshot());
+        nonUtcTimestamp.put("updated_at", "2026-12-22T12:00:00+00:00");
+        assertThrows(IllegalArgumentException.class,
+                () -> ExternalTransferResultData.fromContract(nonUtcTimestamp, mapper));
     }
 }
