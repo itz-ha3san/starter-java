@@ -80,6 +80,10 @@ class S2RestMutationServiceTest {
         when(client.validateCaptureResponse(any(CaptureResponse.class), eq(TRANSFER_ID), eq(HOLD_ID),
                 any(TransferType.class), eq(CORRELATION_ID), eq(SOURCE_ID), eq(DESTINATION_ID), eq(2_500_000L)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
+        when(client.validateCaptureResponse(any(CaptureResponse.class), eq(TRANSFER_ID), eq(HOLD_ID),
+                eq(TransferType.EXTERNAL), eq(CORRELATION_ID), eq(SOURCE_ID),
+                eq(CLEARING_ACCOUNT_ID), eq(2_500_000L)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
         when(client.prepareRelease(TRANSFER_ID, HOLD_ID, null)).thenReturn(command);
         when(operations.prepare(TRANSFER_ID, CORRELATION_ID, "RELEASE", command.idempotencyKey(), HOLD_ID, ""))
                 .thenReturn(pending);
@@ -232,11 +236,12 @@ class S2RestMutationServiceTest {
                 CORRELATION_ID, "b".repeat(64), "APPROVED", 10, null, now, now, 1L);
         when(transfers.findById(TRANSFER_ID)).thenReturn(java.util.Optional.of(externalTransfer));
 
+        UUID externalEntryId = UUID.randomUUID();
         CaptureCommand externalCommand = new CaptureCommand(
                 TRANSFER_ID + ":capture", TRANSFER_ID, HOLD_ID,
                 "{\\"transfer_type\\":\\"EXTERNAL\\"}", TransferType.EXTERNAL);
-        CaptureResponse externalResponse = new CaptureResponse(releasedWithStatus("CAPTURED", UUID.randomUUID()),
-                new JournalEntryResponse(UUID.randomUUID(), 2L, "TRANSFER_EXTERNAL", "TRANSFER",
+        CaptureResponse externalResponse = new CaptureResponse(releasedWithStatus("CAPTURED", externalEntryId),
+                new JournalEntryResponse(externalEntryId, 2L, "TRANSFER_EXTERNAL", "TRANSFER",
                         TRANSFER_ID, "external transfer", new Money(2_500_000L, "IRR"),
                         now, now.toLocalDate(), null, false, CORRELATION_ID.toString(), java.util.List.of(
                                 new S2RestOperationsClient.JournalLineResponse(
