@@ -75,6 +75,8 @@ paths:
         delegate to the same result processor. S3 commits the inbox record
         and required state/outbox changes before returning 2xx.
       tags: [webhooks]
+      security:
+        - s5WebhookAuth: []
       parameters:
         - name: X-LabBank-Event-Id
           in: header
@@ -126,6 +128,8 @@ paths:
                 $ref: '#/components/schemas/S5WebhookReceipt'
         '400':
           $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -295,6 +299,8 @@ paths:
         `docker compose up --build -d` on port 8083. Stable seed UUIDs are
         documented in README.md "For the neighbor team".
       tags: [neighbor]
+      security:
+        - neighborServiceAuth: []
       parameters:
         - $ref: '#/components/parameters/TransferId'
         - $ref: '#/components/parameters/CorrelationId'
@@ -305,6 +311,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TransferStatusSnapshot'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
   /customer/transfers/{id}/status:
@@ -348,6 +356,20 @@ components:
         /api/v1/accounts/transfer-check. S3 must not decode, verify, cache,
         log or persist the token. Access tokens expire after 15 minutes;
         refresh tokens are not accepted by S1 endpoints requiring access tokens.
+    s5WebhookAuth:
+      type: http
+      scheme: bearer
+      description: >-
+        Dedicated S5-to-S3 service credential. It is independent of customer JWTs
+        and S4 callback JWTs; deliver the token through the secret manager and
+        transmit it only over HTTPS.
+    neighborServiceAuth:
+      type: http
+      scheme: bearer
+      description: >-
+        Dedicated service credential for the neighbor transfer-status endpoint.
+        It is independent of customer JWTs; deliver it through the secret manager
+        and transmit it only over HTTPS.
   parameters:
     TransferId:
       name: id
