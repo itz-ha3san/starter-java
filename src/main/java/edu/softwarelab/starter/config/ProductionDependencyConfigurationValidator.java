@@ -2,6 +2,7 @@ package edu.softwarelab.starter.config;
 
 import java.net.URI;
 
+import edu.softwarelab.starter.integration.s4.S4CallbackJwtVerifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
@@ -29,12 +30,37 @@ public final class ProductionDependencyConfigurationValidator {
             @Value("${s4.rsk.username:}") String s4Username,
             @Value("${s4.rsk.password:}") String s4Password,
             @Value("${s4.callback.jwks-uri:}") String s4CallbackJwksUri,
+            S4CallbackJwtVerifier s4CallbackJwtVerifier,
             @Value("${s5.webhook.bearer-token:}") String s5WebhookBearerToken,
             @Value("${s3.neighbor.status-bearer-token:}") String neighborStatusBearerToken) {
         validate(s1BaseUrl, s1AllowInsecureHttp, s1OwnerJwksUri, ownerJwtAuthenticationEnabled,
                 s2Transport, kafkaBootstrapServers, s2RestBaseUrl, s2RestServiceToken,
                 s4BaseUrl, s4AllowInsecureHttp, s4Username, s4Password, s4CallbackJwksUri,
+                s4CallbackJwtVerifier != null && s4CallbackJwtVerifier.isConfigured(),
                 s5WebhookBearerToken, neighborStatusBearerToken);
+    }
+
+    /** Compatibility entry point for tests that model a fully configured S4 callback verifier. */
+    static void validate(
+            String s1BaseUrl,
+            boolean s1AllowInsecureHttp,
+            String s1OwnerJwksUri,
+            boolean ownerJwtAuthenticationEnabled,
+            String s2Transport,
+            String kafkaBootstrapServers,
+            String s2RestBaseUrl,
+            String s2RestServiceToken,
+            String s4BaseUrl,
+            boolean s4AllowInsecureHttp,
+            String s4Username,
+            String s4Password,
+            String s4CallbackJwksUri,
+            String s5WebhookBearerToken,
+            String neighborStatusBearerToken) {
+        validate(s1BaseUrl, s1AllowInsecureHttp, s1OwnerJwksUri, ownerJwtAuthenticationEnabled,
+                s2Transport, kafkaBootstrapServers, s2RestBaseUrl, s2RestServiceToken,
+                s4BaseUrl, s4AllowInsecureHttp, s4Username, s4Password, s4CallbackJwksUri,
+                true, s5WebhookBearerToken, neighborStatusBearerToken);
     }
 
     static void validate(
@@ -51,6 +77,7 @@ public final class ProductionDependencyConfigurationValidator {
             String s4Username,
             String s4Password,
             String s4CallbackJwksUri,
+            boolean s4CallbackJwtVerifierConfigured,
             String s5WebhookBearerToken,
             String neighborStatusBearerToken) {
         if (s1AllowInsecureHttp) {
@@ -71,6 +98,10 @@ public final class ProductionDependencyConfigurationValidator {
         requireNonBlank(s4Username, "S4_RSK_USERNAME");
         requireNonBlank(s4Password, "S4_RSK_PASSWORD");
         requireHttps(s4CallbackJwksUri, "S4_CALLBACK_JWKS_URI");
+        if (!s4CallbackJwtVerifierConfigured) {
+            throw new IllegalStateException(
+                    "Production requires a complete S4 callback RS256 verifier (JWKS, issuer, audience, subject, and safe clock skew)");
+        }
 
         requireSecret(s5WebhookBearerToken, "S5_WEBHOOK_BEARER_TOKEN");
         requireSecret(neighborStatusBearerToken, "S3_NEIGHBOR_STATUS_BEARER_TOKEN");
