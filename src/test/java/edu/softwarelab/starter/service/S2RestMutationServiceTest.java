@@ -49,7 +49,7 @@ class S2RestMutationServiceTest {
     private HoldResponse released;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         client = mock(S2RestOperationsClient.class);
         operations = mock(S2RestOperationRepository.class);
         transfers = mock(TransferRepository.class);
