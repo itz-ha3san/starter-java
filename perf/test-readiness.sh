@@ -6,6 +6,8 @@ source "$(dirname "$0")/lib/readiness.sh"
 mock_mode="healthy"
 mock_kafka_state="Stable"
 mock_kafka_members=4
+mock_kafka_partitions=3
+mock_kafka_topic_mode="healthy"
 docker() {
   if [[ "$1" != "compose" ]]; then
     printf 'unexpected docker command: %s\n' "$*" >&2
@@ -15,16 +17,45 @@ docker() {
   case "$1" in
     exec)
       shift
-      if [[ "$1" != "-T" || "$2" != "kafka" || "$3" != "/opt/kafka/bin/kafka-consumer-groups.sh" ]]; then
-        printf 'unexpected Kafka CLI arguments: %s\n' "$*" >&2
+      if [[ "$1" != "-T" || "$2" != "kafka" ]]; then
+        printf 'unexpected Kafka CLI target: %s\n' "$*" >&2
         return 2
       fi
-      if [[ "$mock_kafka_state" == "cli_error" ]]; then
-        printf 'mock Kafka CLI failure\n' >&2
-        return 1
-      fi
-      printf 'GROUP COORDINATOR (ID) ASSIGNMENT-STRATEGY STATE #MEMBERS\n'
-      printf 's3-payment-service kafka:29092 (1) range %s %s\n' "$mock_kafka_state" "$mock_kafka_members"
+      case "$3" in
+        /opt/kafka/bin/kafka-consumer-groups.sh)
+          if [[ "$mock_kafka_state" == "cli_error" ]]; then
+            printf 'mock Kafka consumer-group CLI failure\n' >&2
+            return 1
+          fi
+          printf 'GROUP COORDINATOR (ID) ASSIGNMENT-STRATEGY STATE #MEMBERS\n'
+          printf 's3-payment-service kafka:29092 (1) range %s %s\n' "$mock_kafka_state" "$mock_kafka_members"
+          ;;
+        /opt/kafka/bin/kafka-topics.sh)
+          if [[ "$mock_kafka_topic_mode" == "cli_error" ]]; then
+            printf 'mock Kafka topic CLI failure\n' >&2
+            return 1
+          fi
+          while IFS= read -r topic; do
+            printf 'Topic: %s TopicId: mock PartitionCount: %s ReplicationFactor: 1 Configs:\n' "$topic" "$mock_kafka_partitions"
+          done <<'TOPICS'
+lab.s3.s5.command.transfer.external.v3
+lab.s3.s5.command.transfer.inquire.v3
+lab.s5.s3.event.operation-result.v3
+lab.s3.s1.command.authorization.check.v2
+lab.s1.s3.event.operation-result.v2
+lab.s3.s2.command.funds.hold.v3
+lab.s3.s2.command.transfer.internal.v3
+lab.s3.s2.command.funds.capture.v3
+lab.s3.s2.command.funds.release.v3
+lab.s3.s2.command.operation.inquire.v3
+lab.s2.s3.event.operation-result.v3
+TOPICS
+          ;;
+        *)
+          printf 'unexpected Kafka CLI command: %s\n' "$*" >&2
+          return 2
+          ;;
+      esac
       ;;
     ps)
       return 0
@@ -93,6 +124,19 @@ if (( ${#perf_readiness_failures[@]} != 0 )); then
   exit 1
 fi
 echo "PASS: all services healthy"
+
+mock_kafka_partitions=1
+perf_probe_stack docker compose
+assert_contains "Kafka topic lab.s3.s5.command.transfer.external.v3: expected 3 partitions, found 1" "${perf_readiness_failures[*]}"
+echo "PASS: readiness rejects auto-created Kafka topics with the wrong partition count"
+
+mock_kafka_partitions=3
+mock_kafka_topic_mode="cli_error"
+perf_probe_stack docker compose
+assert_contains "Kafka topic metadata: CLI error: mock Kafka topic CLI failure" "${perf_readiness_failures[*]}"
+echo "PASS: Kafka topic metadata CLI failures are surfaced"
+
+mock_kafka_topic_mode="healthy"
 
 mock_mode="app2_not_ready"
 perf_probe_stack docker compose
