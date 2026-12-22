@@ -211,6 +211,8 @@ npx @redocly/cli lint openapi/Payment.yaml
   }
   ```
 
+- `401 UNAUTHORIZED` — missing or invalid neighbor service Bearer token; rejected before reading transfer data.
+- `503 SERVICE_UNAVAILABLE` — the neighbor service credential is not configured on S3; configure `S3_NEIGHBOR_STATUS_BEARER_TOKEN` through the secret manager.
 - `404 NOT_FOUND` — `application/problem+json`:
 
   ```json
@@ -219,7 +221,7 @@ npx @redocly/cli lint openapi/Payment.yaml
     "title": "Resource not found",
     "status": 404,
     "code": "NOT_FOUND",
-    "detail": "Transfer not found: <uuid>",
+    "detail": "The requested resource was not found",
     "correlation_id": "<uuid>"
   }
   ```
