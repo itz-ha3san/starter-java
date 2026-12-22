@@ -40,7 +40,7 @@ public class S2RestHoldClient {
             @Value("${s2.rest.connect-timeout-ms:500}") int connectTimeoutMs,
             @Value("${s2.rest.read-timeout-ms:2000}") int readTimeoutMs,
             @Value("${s2.rest.max-attempts:3}") int maxAttempts,
-            @Value("${s2.rest.hold-ttl-seconds:900}") long holdTtlSeconds,
+            @Value("${s2.rest.hold-ttl-seconds:10800}") long holdTtlSeconds,
             @Value("${s2.rest.service-token:}") String serviceToken) {
         if (connectTimeoutMs < 1 || readTimeoutMs < 1
                 || maxAttempts < 1 || maxAttempts > 3
@@ -119,7 +119,7 @@ public class S2RestHoldClient {
      * the same idempotency key and exact request body.
      */
     public HoldResponse createHold(HoldCommand command, UUID correlationId) {
-        validateCommand(command, correlationId);
+        HoldRequest requestedHold = validateCommand(command, correlationId);
         if (!configured) {
             throw new S2HoldAuthenticationException(503,
                     new IllegalStateException("S2 REST endpoint or service token is not configured"));
@@ -173,10 +173,16 @@ public class S2RestHoldClient {
             throw new S2HoldOutcomeUnknownException(
                     "S2 returned an incomplete or inconsistent Hold response");
         }
+        long actualTtlSeconds = Duration.between(response.createdAt(), response.expiresAt()).getSeconds();
+        long minimumAcceptedTtlSeconds = Math.max(1L, requestedHold.expiresInSeconds() - 5L);
+        if (actualTtlSeconds < minimumAcceptedTtlSeconds) {
+            throw new S2HoldOutcomeUnknownException(
+                    "S2 Hold expires earlier than the persisted expires_in_seconds request");
+        }
         return response;
     }
 
-    private static void validateCommand(HoldCommand command, UUID correlationId) {
+    private static HoldRequest validateCommand(HoldCommand command, UUID correlationId) {
         if (command == null || correlationId == null
                 || command.idempotencyKey() == null || command.idempotencyKey().isBlank()
                 || command.idempotencyKey().length() > 128
@@ -200,6 +206,7 @@ public class S2RestHoldClient {
             throw new IllegalArgumentException(
                     "Persisted S2 Hold request body does not match its immutable command identity");
         }
+        return request;
     }
 
     private static boolean isDefinitiveInsufficientFunds(RestClientResponseException ex) {
