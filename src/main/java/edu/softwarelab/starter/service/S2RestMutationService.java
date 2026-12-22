@@ -19,6 +19,7 @@ import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.CaptureResp
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.HoldResponse;
 import edu.softwarelab.starter.integration.s2.S2RestOperationsClient.ReleaseCommand;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,18 +35,21 @@ public class S2RestMutationService {
     private final TransferRepository transfers;
     private final S2HoldOperationRepository holdOperations;
     private final ObjectMapper mapper;
+    private final UUID clearingAccountId;
 
     @Autowired
     public S2RestMutationService(S2RestOperationsClient client,
                                  S2RestOperationRepository operations,
                                  TransferRepository transfers,
                                  S2HoldOperationRepository holdOperations,
-                                 ObjectMapper mapper) {
+                                 ObjectMapper mapper,
+                                 @Value("${s2.rest.clearing-account-id:}") String clearingAccountId) {
         this.client = client;
         this.operations = operations;
         this.transfers = transfers;
         this.holdOperations = holdOperations;
         this.mapper = mapper;
+        this.clearingAccountId = parseOptionalUuid(clearingAccountId);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -71,13 +75,14 @@ public class S2RestMutationService {
                 || (!internal && destinationAccountId != null)) {
             throw new IllegalArgumentException("S2 Capture intent differs from the immutable transfer destination");
         }
+        UUID counterpartyAccountId = expectedCaptureCounterparty(transfer);
         CaptureCommand command = client.prepareCapture(
                 transferId, holdId, internal, destinationAccountId, description);
         RestOperation operation = operations.prepare(transferId, correlationId, "CAPTURE", command.idempotencyKey(),
                 holdId, command.requestBody());
         return execute(operation, correlationId,
                 () -> client.capture(command, correlationId),
-                response -> validateCapture(response, transfer, holdId, correlationId),
+                response -> validateCapture(response, transfer, holdId, correlationId, counterpartyAccountId),
                 CaptureResponse.class, response -> response.entry().entryId());
     }
 
@@ -154,9 +159,10 @@ public class S2RestMutationService {
                         || (!transfer.isInternal() && identity.destinationAccountId() != null)) {
                     throw new IllegalArgumentException("Persisted S2 Capture command differs from transfer intent");
                 }
+                UUID counterpartyAccountId = expectedCaptureCounterparty(transfer);
                 yield validateCapture(
                         mapper.treeToValue(receipt.response(), CaptureResponse.class),
-                        transfer, operation.resourceId(), operation.correlationId());
+                        transfer, operation.resourceId(), operation.correlationId(), counterpartyAccountId);
             }
             default -> throw new IllegalArgumentException("Unsupported persisted S2 REST operation");
         };
@@ -272,12 +278,37 @@ public class S2RestMutationService {
                 transfer.sourceAccountId(), transfer.amount());
     }
 
+    private UUID expectedCaptureCounterparty(Transfer transfer) {
+        UUID counterparty = transfer.isInternal() ? transfer.destAccountId() : clearingAccountId;
+        if (counterparty == null || counterparty.equals(transfer.sourceAccountId())) {
+            throw new S2RestOperationsClient.S2RestOutcomeUnknownException(
+                    transfer.isInternal()
+                            ? "Internal transfer destination account is missing"
+                            : "S2 REST external Capture requires the configured CLEARING account UUID");
+        }
+        return counterparty;
+    }
+
     private CaptureResponse validateCapture(CaptureResponse response, Transfer transfer,
-                                            UUID holdId, UUID correlationId) {
+                                            UUID holdId, UUID correlationId,
+                                            UUID expectedCounterpartyAccountId) {
         return client.validateCaptureResponse(response, transfer.id(), holdId,
                 transfer.isInternal() ? S2RestOperationsClient.TransferType.INTERNAL
                         : S2RestOperationsClient.TransferType.EXTERNAL,
-                correlationId, transfer.sourceAccountId(), transfer.amount());
+                correlationId, transfer.sourceAccountId(), expectedCounterpartyAccountId, transfer.amount());
+    }
+
+    private static UUID parseOptionalUuid(String value) {
+        if (value == null || value.isBlank()) return null;
+        try {
+            UUID parsed = UUID.fromString(value);
+            if (!parsed.toString().equals(value)) {
+                throw new IllegalStateException("S2_REST_CLEARING_ACCOUNT_ID must be a canonical UUID");
+            }
+            return parsed;
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalStateException("S2_REST_CLEARING_ACCOUNT_ID must be a canonical UUID", ex);
+        }
     }
 
     private RestOperation markUnknownSafely(RestOperation persisted, String reason, Throwable original) {
