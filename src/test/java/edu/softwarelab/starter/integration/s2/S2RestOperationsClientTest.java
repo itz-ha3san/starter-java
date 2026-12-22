@@ -195,19 +195,23 @@ class S2RestOperationsClientTest {
                         "transfer", new S2RestOperationsClient.Money(2_500_000L, "IRR"),
                         java.time.OffsetDateTime.parse("2026-12-12T12:01:00Z"),
                         java.time.LocalDate.parse("2026-12-12"), null, false,
-                        CORRELATION_ID.toString(), java.util.List.of()));
+                        CORRELATION_ID.toString(), java.util.List.of(
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        1, ACCOUNT_ID, "DEBIT", 2_500_000L, 7_500_000L),
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        2, DESTINATION_ID, "CREDIT", 2_500_000L, 2_500_000L))));
 
         assertDoesNotThrow(() -> client.validateCaptureResponse(
                 response, TRANSFER_ID, HOLD_ID, S2RestOperationsClient.TransferType.INTERNAL,
-                CORRELATION_ID, ACCOUNT_ID, 2_500_000L));
+                CORRELATION_ID, ACCOUNT_ID, DESTINATION_ID, 2_500_000L));
         assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
                 () -> client.validateCaptureResponse(
                         response, TRANSFER_ID, HOLD_ID, S2RestOperationsClient.TransferType.INTERNAL,
-                        CORRELATION_ID, DESTINATION_ID, 2_500_000L));
+                        CORRELATION_ID, DESTINATION_ID, DESTINATION_ID, 2_500_000L));
         assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
                 () -> client.validateCaptureResponse(
                         response, TRANSFER_ID, HOLD_ID, S2RestOperationsClient.TransferType.INTERNAL,
-                        CORRELATION_ID, ACCOUNT_ID, 2_500_001L));
+                        CORRELATION_ID, ACCOUNT_ID, DESTINATION_ID, 2_500_001L));
     }
 
     @Test
@@ -366,11 +370,16 @@ class S2RestOperationsClientTest {
                     "entry_id":"%s","entry_number":123,"entry_type":"%s","reference_type":"TRANSFER",
                     "reference_id":"%s","description":"transfer","total":{"amount":2500000,"currency":"IRR"},
                     "posted_at":"2026-12-12T12:01:00Z","business_date":"2026-12-12",
-                    "reverses_entry_id":null,"is_reversed":false,"correlation_id":"%s","lines":[]
+                    "reverses_entry_id":null,"is_reversed":false,"correlation_id":"%s",
+                    "lines":[
+                      {"line_no":1,"account_id":"%s","direction":"DEBIT","amount":2500000,"balance_after":7500000},
+                      {"line_no":2,"account_id":"%s","direction":"CREDIT","amount":2500000,"balance_after":2500000}
+                    ]
                   }
                 }
                 """.formatted(HOLD_ID, ACCOUNT_ID, TRANSFER_ID, ENTRY_ID,
-                ENTRY_ID, entryType, TRANSFER_ID, CORRELATION_ID);
+                ENTRY_ID, entryType, TRANSFER_ID, CORRELATION_ID, ACCOUNT_ID,
+                destinationAccountId == null ? CLEARING_ACCOUNT_ID : destinationAccountId);
     }
 
 }
