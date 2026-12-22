@@ -186,6 +186,27 @@ class S5SettlementResultServiceTest {
     }
 
     @Test
+    void executionResultCannotReplaceAnAlreadyPersistedStableExternalReference() {
+        Transfer transfer = new Transfer(TRANSFER_ID, "001200456789", null, IBAN,
+                UUID.randomUUID(), null, 2_500_000L, "IRR", TransferStatus.CLEARING,
+                false, "external", "idem-s5-test", CORRELATION_ID, "a".repeat(64),
+                "APPROVE", null, "S5-REF-ORIGINAL",
+                OffsetDateTime.parse("2026-12-05T12:00:00Z"),
+                OffsetDateTime.parse("2026-12-05T12:00:01Z"), 4L);
+        when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.receive(EVENT_ID, envelope("APPLIED", "SETTLED",
+                        Map.of("external_reference", "S5-REF-CHANGED"))));
+
+        verify(transfers, never()).registerProcessedEvent(eq("S5"), any(UUID.class),
+                eq(TRANSFER_ID), anyString());
+        verify(transfers, never()).registerS5FinalDecision(any(), anyString(), any(), anyString());
+        verify(transfers, never()).updateExternalReferenceAndStatus(any(), any(), any(), anyLong());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
     void resultEnvelopeMustContainTheRequiredOccurredAtTimestamp() {
         MessageEnvelope malformed = MessageEnvelope.builder()
                 .messageId(EVENT_ID)
