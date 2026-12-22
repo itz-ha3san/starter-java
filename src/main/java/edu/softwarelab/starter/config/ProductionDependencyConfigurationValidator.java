@@ -16,6 +16,8 @@ import org.springframework.stereotype.Component;
 @Profile("production")
 public final class ProductionDependencyConfigurationValidator {
 
+    private static final long MIN_REST_HOLD_TTL_SECONDS = 10_800L; // 2h S5 inquiry deadline + 1h recovery buffer
+
     public ProductionDependencyConfigurationValidator(
             @Value("${s1.base-url:}") String s1BaseUrl,
             @Value("${s1.allow-insecure-http:false}") boolean s1AllowInsecureHttp,
@@ -26,6 +28,7 @@ public final class ProductionDependencyConfigurationValidator {
             @Value("${s2.rest.base-url:}") String s2RestBaseUrl,
             @Value("${s2.rest.service-token:}") String s2RestServiceToken,
             @Value("${s2.rest.clearing-account-id:}") String s2RestClearingAccountId,
+            @Value("${s2.rest.hold-ttl-seconds:900}") long s2RestHoldTtlSeconds,
             @Value("${s4.rsk.base-url:}") String s4BaseUrl,
             @Value("${s4.rsk.allow-insecure-http:false}") boolean s4AllowInsecureHttp,
             @Value("${s4.rsk.username:}") String s4Username,
@@ -96,6 +99,7 @@ public final class ProductionDependencyConfigurationValidator {
                 requireHttps(s2RestBaseUrl, "S2_REST_BASE_URL");
                 requireSecret(s2RestServiceToken, "S2_REST_SERVICE_TOKEN");
                 requireCanonicalUuid(s2RestClearingAccountId, "S2_REST_CLEARING_ACCOUNT_ID");
+                requireRestHoldTtl(s2RestHoldTtlSeconds);
             }
             default -> throw new IllegalStateException("S2_TRANSPORT must be KAFKA or REST in production");
         }
@@ -130,6 +134,7 @@ public final class ProductionDependencyConfigurationValidator {
             }
 
             final String host;
+            final String portText;
             if (server.startsWith("[")) {
                 int closingBracket = server.indexOf(']');
                 if (closingBracket < 2 || closingBracket == server.length() - 1
@@ -138,6 +143,7 @@ public final class ProductionDependencyConfigurationValidator {
                             "KAFKA_BOOTSTRAP_SERVERS contains an invalid bracketed IPv6 endpoint");
                 }
                 host = server.substring(1, closingBracket);
+                portText = server.substring(closingBracket + 2);
             } else {
                 int colon = server.lastIndexOf(':');
                 if (colon <= 0 || colon != server.indexOf(':')) {
@@ -145,15 +151,37 @@ public final class ProductionDependencyConfigurationValidator {
                             "KAFKA_BOOTSTRAP_SERVERS entries must use host:port (bracket IPv6 addresses)");
                 }
                 host = server.substring(0, colon);
+                portText = server.substring(colon + 1);
+            }
+            if (host.isBlank() || !portText.matches("[0-9]{1,5}")) {
+                throw new IllegalStateException("KAFKA_BOOTSTRAP_SERVERS must contain a valid numeric port");
+            }
+            int port = Integer.parseInt(portText);
+            if (port < 1 || port > 65_535) {
+                throw new IllegalStateException("KAFKA_BOOTSTRAP_SERVERS port must be between 1 and 65535");
             }
 
             String normalizedHost = host.toLowerCase(java.util.Locale.ROOT);
             if (normalizedHost.equals("localhost") || normalizedHost.endsWith(".localhost")
+                    || normalizedHost.equals("::") || normalizedHost.equals("0:0:0:0:0:0:0:0")
                     || normalizedHost.equals("::1") || normalizedHost.equals("0.0.0.0")
                     || normalizedHost.startsWith("127.")) {
                 throw new IllegalStateException(
                         "Production KAFKA_BOOTSTRAP_SERVERS must not point to loopback or wildcard addresses");
             }
+        }
+    }
+
+    /**
+     * S5 inquiry is permitted to remain unresolved for two hours. Keep the
+     * S2 REST Hold alive for that full window plus one hour for late delivery
+     * and operator recovery; an expiring Hold must not race a late SETTLED result.
+     */
+    static void requireRestHoldTtl(long ttlSeconds) {
+        if (ttlSeconds < MIN_REST_HOLD_TTL_SECONDS) {
+            throw new IllegalStateException(
+                    "S2_REST_HOLD_TTL_SECONDS must be at least 10800 seconds "
+                            + "(2h S5 inquiry window plus 1h recovery buffer)");
         }
     }
 
