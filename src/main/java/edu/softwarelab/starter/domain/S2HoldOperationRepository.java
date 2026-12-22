@@ -67,11 +67,12 @@ public class S2HoldOperationRepository {
                    SET status = 'APPLIED', hold_id = ?, response_body = ?,
                        last_error = NULL, updated_at = now()
                  WHERE transfer_id = ?
-                   AND status IN ('PENDING','UNKNOWN','APPLIED')
+                   AND status IN ('PENDING','UNKNOWN')
                    AND (hold_id IS NULL OR hold_id = ?)
                 """, holdId, responseBody, transferId, holdId);
         HoldOperation operation = requireOperation(transferId);
-        if (!"APPLIED".equals(operation.status()) || !holdId.equals(operation.holdId())) {
+        if (!"APPLIED".equals(operation.status()) || !holdId.equals(operation.holdId())
+                || !responseBody.equals(operation.responseBody())) {
             throw new IllegalStateException("Conflicting S2 Hold result for transfer " + transferId);
         }
         return operation;
@@ -83,10 +84,13 @@ public class S2HoldOperationRepository {
                 UPDATE s2_hold_operations
                    SET status = 'REJECTED', last_error = ?, updated_at = now()
                  WHERE transfer_id = ?
-                   AND status IN ('PENDING','UNKNOWN','REJECTED')
+                   AND status IN ('PENDING','UNKNOWN')
                 """, safeError(errorCode), transferId);
         HoldOperation operation = requireOperation(transferId);
-        if (!"REJECTED".equals(operation.status()) && !"APPLIED".equals(operation.status())) {
+        if ("APPLIED".equals(operation.status())) {
+            return operation;
+        }
+        if (!"REJECTED".equals(operation.status()) || !safeError(errorCode).equals(operation.lastError())) {
             throw new IllegalStateException("Cannot replace a definitive S2 Hold result for transfer " + transferId);
         }
         return operation;
