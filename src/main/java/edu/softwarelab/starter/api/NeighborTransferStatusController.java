@@ -36,9 +36,8 @@ import edu.softwarelab.starter.security.ServiceTokenValidator;
  *       transfer does not exist (handled by {@link GlobalExceptionHandler}).</li>
  * </ul>
  *
- * <p>The endpoint is REST, stateless, and available as soon as
- * {@code docker compose up --build -d} has started the {@code app} container
- * with PostgreSQL and the Flyway seed migration (V2) applied.
+ * <p>The endpoint requires the dedicated S3_NEIGHBOR_STATUS_BEARER_TOKEN.
+ * It is read-only, but its financial metadata must not be exposed anonymously.
  */
 @RestController
 @RequestMapping("/api/v1")
