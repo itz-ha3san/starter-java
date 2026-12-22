@@ -263,7 +263,8 @@ class S2RestMutationServiceTest {
                 TRANSFER_ID, HOLD_ID, null, false, "memo", CORRELATION_ID);
 
         assertEquals(externalResponse.entry().entryId(), result.entry().entryId());
-        verify(client).validateCaptureResponse(externalResponse, TRANSFER_ID, HOLD_ID,
+        // Validate the live provider receipt before persistence and validate the stored replay again.
+        verify(client, times(2)).validateCaptureResponse(externalResponse, TRANSFER_ID, HOLD_ID,
                 TransferType.EXTERNAL, CORRELATION_ID, SOURCE_ID, CLEARING_ACCOUNT_ID, 2_500_000L);
     }
 
