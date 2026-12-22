@@ -23,8 +23,9 @@ import org.testcontainers.utility.DockerImageName;
 
 /**
  * Proves the S3 web application can start in production mode with its own
- * PostgreSQL available while Kafka and every optional neighbour integration
- * are unavailable or unconfigured.
+ * PostgreSQL available while Kafka and every downstream provider is unreachable.
+ * Provider URLs and credentials are syntactically valid production configuration;
+ * this test proves availability is not required for process startup/readiness.
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -58,21 +59,31 @@ class DownstreamIndependenceStartupTest {
         registry.add("DB_USER", POSTGRES::getUsername);
         registry.add("DB_PASSWORD", POSTGRES::getPassword);
 
-        // A refused Kafka connection must not block Spring context startup or readiness.
-        registry.add("KAFKA_BOOTSTRAP_SERVERS", () -> "127.0.0.1:1");
+        // Kafka and downstream HTTP providers are deliberately unreachable.
+        // Their syntactically valid production configuration must not make their
+        // current availability a startup/readiness prerequisite.
+        registry.add("KAFKA_BOOTSTRAP_SERVERS", () -> "kafka.unavailable.invalid:9092");
+        registry.add("S2_TRANSPORT", () -> "KAFKA");
 
-        // S1, S2 REST, and S4 are intentionally absent in this test.
-        registry.add("S1_BASE_URL", () -> "");
-        registry.add("NEIGHBOR_BASE_URL", () -> "");
+        registry.add("S1_BASE_URL", () -> "https://s1.unavailable.invalid");
+        registry.add("S1_ALLOW_INSECURE_HTTP", () -> "false");
         registry.add("S1_OWNER_JWKS_URI", () -> "");
         registry.add("S1_RECHECK_ENABLED", () -> "false");
-        registry.add("S2_TRANSPORT", () -> "REST");
+
+        registry.add("S4_RSK_BASE_URL", () -> "https://risk.unavailable.invalid");
+        registry.add("S4_RSK_ALLOW_INSECURE_HTTP", () -> "false");
+        registry.add("S4_RSK_USERNAME", () -> "s3-test-service");
+        registry.add("S4_RSK_PASSWORD", () -> "test-s4-password-not-a-real-secret");
+        registry.add("S4_CALLBACK_JWKS_URI",
+                () -> "https://risk.unavailable.invalid/.well-known/callback-jwks.json");
+
+        registry.add("S5_WEBHOOK_BEARER_TOKEN",
+                () -> "s5-test-webhook-token-not-a-production-secret");
+        registry.add("S3_NEIGHBOR_STATUS_BEARER_TOKEN",
+                () -> "neighbor-test-status-token-not-a-real-secret");
+
         registry.add("S2_REST_BASE_URL", () -> "");
         registry.add("S2_REST_SERVICE_TOKEN", () -> "");
-        registry.add("S4_RSK_BASE_URL", () -> "");
-        registry.add("S4_RSK_USERNAME", () -> "");
-        registry.add("S4_RSK_PASSWORD", () -> "");
-        registry.add("S4_CALLBACK_JWKS_URI", () -> "");
     }
 
     @Test
