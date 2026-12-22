@@ -301,6 +301,11 @@ class S2RestOperationsClientTest {
                 normalEntry.referenceType(), normalEntry.referenceId(), normalEntry.description(),
                 normalEntry.total(), normalEntry.postedAt(), normalEntry.businessDate(),
                 UUID.randomUUID(), false, normalEntry.correlationId(), normalEntry.lines());
+        var missingReversalFlag = new S2RestOperationsClient.JournalEntryResponse(
+                normalEntry.entryId(), normalEntry.entryNumber(), normalEntry.entryType(),
+                normalEntry.referenceType(), normalEntry.referenceId(), normalEntry.description(),
+                normalEntry.total(), normalEntry.postedAt(), normalEntry.businessDate(),
+                null, null, normalEntry.correlationId(), normalEntry.lines());
         var invalidLineNumber = new S2RestOperationsClient.JournalEntryResponse(
                 normalEntry.entryId(), normalEntry.entryNumber(), normalEntry.entryType(),
                 normalEntry.referenceType(), normalEntry.referenceId(), normalEntry.description(),
@@ -320,6 +325,10 @@ class S2RestOperationsClientTest {
         assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
                 () -> client.validateCaptureResponse(
                         new S2RestOperationsClient.CaptureResponse(hold, reversalEntry),
+                        TRANSFER_ID, HOLD_ID, S2RestOperationsClient.TransferType.INTERNAL, CORRELATION_ID));
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> client.validateCaptureResponse(
+                        new S2RestOperationsClient.CaptureResponse(hold, missingReversalFlag),
                         TRANSFER_ID, HOLD_ID, S2RestOperationsClient.TransferType.INTERNAL, CORRELATION_ID));
         assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
                 () -> client.validateCaptureResponse(
