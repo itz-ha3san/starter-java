@@ -223,6 +223,46 @@ class S2RestMutationServiceTest {
     }
 
     @Test
+    void externalCaptureUsesTheConfiguredClearingAccountAsTheJournalCounterparty() throws Exception {
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        Transfer externalTransfer = new Transfer(
+                TRANSFER_ID, "001200456789", null, "IR123456789012345678901234",
+                SOURCE_ID, null, 2_500_000L, "IRR", TransferStatus.COMPENSATING,
+                false, "external transfer", "idem-s2-external-" + TRANSFER_ID,
+                CORRELATION_ID, "b".repeat(64), "APPROVED", 10, null, now, now, 1L);
+        when(transfers.findById(TRANSFER_ID)).thenReturn(java.util.Optional.of(externalTransfer));
+
+        CaptureCommand externalCommand = new CaptureCommand(
+                TRANSFER_ID + ":capture", TRANSFER_ID, HOLD_ID,
+                "{\\"transfer_type\\":\\"EXTERNAL\\"}", TransferType.EXTERNAL);
+        CaptureResponse externalResponse = new CaptureResponse(releasedWithStatus("CAPTURED", UUID.randomUUID()),
+                new JournalEntryResponse(UUID.randomUUID(), 2L, "TRANSFER_EXTERNAL", "TRANSFER",
+                        TRANSFER_ID, "external transfer", new Money(2_500_000L, "IRR"),
+                        now, now.toLocalDate(), null, false, CORRELATION_ID.toString(), java.util.List.of(
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        1, SOURCE_ID, "DEBIT", 2_500_000L, 7_500_000L),
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        2, CLEARING_ACCOUNT_ID, "CREDIT", 2_500_000L, 2_500_000L))));
+        RestOperation externalPending = new RestOperation(UUID.randomUUID(), TRANSFER_ID,
+                CORRELATION_ID, "CAPTURE", externalCommand.idempotencyKey(), HOLD_ID,
+                externalCommand.requestBody(), "PENDING", null, null, null, now, now);
+        when(client.prepareCapture(TRANSFER_ID, HOLD_ID, false, null, "memo")).thenReturn(externalCommand);
+        when(operations.prepare(TRANSFER_ID, CORRELATION_ID, "CAPTURE",
+                externalCommand.idempotencyKey(), HOLD_ID, externalCommand.requestBody()))
+                .thenReturn(externalPending);
+        when(client.capture(externalCommand, CORRELATION_ID)).thenReturn(externalResponse);
+        when(operations.markApplied(eq(TRANSFER_ID), eq("CAPTURE"), any(), anyString()))
+                .thenAnswer(invocation -> operation("APPLIED", invocation.getArgument(3)));
+
+        CaptureResponse result = service.capture(
+                TRANSFER_ID, HOLD_ID, null, false, "memo", CORRELATION_ID);
+
+        assertEquals(externalResponse.entry().entryId(), result.entry().entryId());
+        verify(client).validateCaptureResponse(externalResponse, TRANSFER_ID, HOLD_ID,
+                TransferType.EXTERNAL, CORRELATION_ID, SOURCE_ID, CLEARING_ACCOUNT_ID, 2_500_000L);
+    }
+
+    @Test
     void refusesMutationWhenThePersistedHoldIsNotConfirmedApplied() {
         when(holdOperations.findByTransferId(TRANSFER_ID)).thenReturn(java.util.Optional.of(
                 new HoldOperation(TRANSFER_ID, TRANSFER_ID + ":hold", "{}", "UNKNOWN", HOLD_ID,
