@@ -166,6 +166,12 @@ public class KafkaConfig {
         // offset inside the @Transactional listener, before the DB transaction
         // has committed, which risks losing the result after a crash.
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL);
+        // A malformed or transiently failing result message must not permanently
+        // block its partition. Retry with bounded backoff (seeking the failed
+        // record back in MANUAL ack mode) and, once exhausted, log the poison
+        // record and continue so subsequent results are still processed.
+        factory.setCommonErrorHandler(new org.springframework.kafka.listener.DefaultErrorHandler(
+                new org.springframework.util.backoff.FixedBackOff(1_000L, 5)));
         // Single-threaded consumer per listener is sufficient for this service.
         factory.setConcurrency(1);
         return factory;

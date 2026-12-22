@@ -175,7 +175,7 @@ public class OutboxRepository {
     }
 
     private boolean markFailedInternal(UUID id, String error, Integer expectedAttempt) {
-        String safeError = error == null ? "Unknown Kafka publishing error" : error;
+        String safeError = error == null ? "Unknown outbox delivery error" : error;
         String attemptPredicate = expectedAttempt == null
                 ? ""
                 : "AND attempts = ? AND locked_until >= now()";

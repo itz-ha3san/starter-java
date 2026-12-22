@@ -42,6 +42,17 @@ class S4CallbackJwksClientTest {
     }
 
     @Test
+    void rejectsLoopbackHttpsOriginsEvenWithAValidScheme() {
+        S4CallbackJwksClient loopback = new S4CallbackJwksClient(
+                RestClient.builder(), new ObjectMapper(),
+                "https://127.0.0.1:8443/.well-known/jwks-s3-callback.json",
+                300, 500, 1000, Clock.systemUTC());
+        assertFalse(loopback.isConfigured());
+        assertThrows(edu.softwarelab.starter.security.CachedRemoteJwksKeyStore.JwksConfigurationException.class,
+                () -> loopback.findSigningKey(KID));
+    }
+
+    @Test
     void readsOnlyTheDedicatedS4CallbackJwksAndCachesTheKey() {
         stubJwks(jwk(KID, keyPair));
 

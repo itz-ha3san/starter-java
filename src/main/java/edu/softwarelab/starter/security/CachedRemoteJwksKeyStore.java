@@ -156,11 +156,19 @@ public final class CachedRemoteJwksKeyStore implements OwnerSigningKeyProvider {
                 || uri.getFragment() != null || uri.getQuery() != null) {
             return false;
         }
-        if ("https".equalsIgnoreCase(uri.getScheme())) return true;
-        return "http".equalsIgnoreCase(uri.getScheme())
-                && ("localhost".equalsIgnoreCase(uri.getHost())
-                    || "127.0.0.1".equals(uri.getHost())
-                    || "host.docker.internal".equalsIgnoreCase(uri.getHost()));
+        String host = uri.getHost().toLowerCase(java.util.Locale.ROOT);
+        boolean localDevelopmentHost = "localhost".equals(host)
+                || host.endsWith(".localhost")
+                || "127.0.0.1".equals(host)
+                || "::1".equals(host)
+                || "host.docker.internal".equals(host);
+        if ("https".equalsIgnoreCase(uri.getScheme())) {
+            // A locally hosted HTTPS JWKS endpoint with an untrusted/self-signed
+            // certificate is a development configuration, not a production trust
+            // anchor. Only deployment-pinned non-loopback HTTPS origins are allowed.
+            return !localDevelopmentHost;
+        }
+        return "http".equalsIgnoreCase(uri.getScheme()) && localDevelopmentHost;
     }
 
     private boolean isFresh(CachedJwks value) {

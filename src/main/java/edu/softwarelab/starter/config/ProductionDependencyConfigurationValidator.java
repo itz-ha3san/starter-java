@@ -125,6 +125,36 @@ public final class ProductionDependencyConfigurationValidator {
             throw new IllegalStateException(
                     propertyName + " must be an absolute HTTPS URL without credentials, query, or fragment");
         }
+        requireNonLocalHttpsHost(uri.getHost(), propertyName);
+    }
+
+    private static void requireNonLocalHttpsHost(String host, String propertyName) {
+        String normalized = host.toLowerCase(java.util.Locale.ROOT);
+        boolean local = normalized.equals("localhost") || normalized.endsWith(".localhost")
+                || normalized.equals("host.docker.internal")
+                || normalized.equals("::1") || normalized.equals("::")
+                || normalized.equals("0:0:0:0:0:0:0:0") || normalized.equals("0.0.0.0")
+                || normalized.startsWith("127.")
+                || normalized.startsWith("10.")
+                || normalized.startsWith("192.168.")
+                || normalized.startsWith("169.254.")
+                || (normalized.startsWith("172.")
+                    && isPrivateIpv4SecondOctet(normalized));
+        if (local) {
+            throw new IllegalStateException(
+                    propertyName + " must not point to a loopback, link-local, or private host in production");
+        }
+    }
+
+    private static boolean isPrivateIpv4SecondOctet(String normalized) {
+        String[] parts = normalized.split("\\.", 3);
+        if (parts.length < 2) return false;
+        try {
+            int second = Integer.parseInt(parts[1]);
+            return second >= 16 && second <= 31;
+        } catch (NumberFormatException ex) {
+            return false;
+        }
     }
 
     private static void requireRemoteKafkaBootstrapServers(String value) {

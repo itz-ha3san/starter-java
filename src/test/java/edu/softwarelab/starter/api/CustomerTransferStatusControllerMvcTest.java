@@ -1,6 +1,8 @@
 package edu.softwarelab.starter.api;
 
 import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -72,6 +74,45 @@ class CustomerTransferStatusControllerMvcTest {
 
         verify(transferRepository).findByIdAndOwnerId(ID, OWNER);
         verify(transferRepository, never()).findById(ID);
+    }
+
+    @Test
+    void propagatesTheRequestCorrelationIdToCustomerIdentityResolution() throws Exception {
+        String correlationId = UUID.randomUUID().toString();
+        org.slf4j.MDC.put(edu.softwarelab.starter.config.CorrelationIdFilter.MDC_KEY, correlationId);
+        try {
+            when(transferRepository.findByIdAndOwnerId(ID, OWNER))
+                    .thenReturn(Optional.of(transfer(TransferStatus.SETTLED)));
+
+            mockMvc.perform(get("/api/v1/customer/transfers/{id}/status", ID)
+                            .header("Authorization", "Bearer token")
+                            .header("X-Correlation-ID", correlationId))
+                    .andExpect(status().isOk());
+
+            verify(identityResolver).authenticate("Bearer token", correlationId);
+        } finally {
+            org.slf4j.MDC.remove(edu.softwarelab.starter.config.CorrelationIdFilter.MDC_KEY);
+        }
+    }
+
+    @Test
+    void generatesACorrelationIdWhenNoServletFilterPopulatedMdc() throws Exception {
+        when(transferRepository.findByIdAndOwnerId(ID, OWNER))
+                .thenReturn(Optional.of(transfer(TransferStatus.SETTLED)));
+
+        mockMvc.perform(get("/api/v1/customer/transfers/{id}/status", ID)
+                        .header("Authorization", "Bearer token"))
+                .andExpect(status().isOk());
+
+        verify(identityResolver).authenticate(eq("Bearer token"), argThat(id -> {
+            if (id == null || id.isBlank()) return false;
+            try {
+                UUID.fromString(id);
+                return true;
+            } catch (IllegalArgumentException ex) {
+                return false;
+            }
+        }));
     }
 
     @Test

@@ -18,6 +18,7 @@ import {
 } from './components/Icons'
 import { checkServiceHealth, type ServiceHealth } from './lib/health'
 import { routeToHash, useHashRoute } from './lib/router'
+import { newUuid } from './lib/uuid'
 import {
   DEMO_TRANSFERS,
   formatProblemDetails,
@@ -172,10 +173,10 @@ export default function App() {
   const [isExternal, setIsExternal] = useState(false)
 
   const [idempotencyKey, setIdempotencyKey] = useState(
-    () => restoredSubmission?.idempotencyKey ?? crypto.randomUUID(),
+    () => restoredSubmission?.idempotencyKey ?? newUuid(),
   )
   const [correlationId, setCorrelationId] = useState(
-    () => restoredSubmission?.correlationId ?? crypto.randomUUID(),
+    () => restoredSubmission?.correlationId ?? newUuid(),
   )
   const [submission, setSubmission] = useState<TransferSubmission | null>(restoredSubmission)
 
@@ -366,8 +367,8 @@ export default function App() {
         setUnknownOutcome(false)
         setError(formatProblemDetails(apiError, 'درخواست ناموفق بود.'))
         setSubmission(null)
-        setIdempotencyKey(crypto.randomUUID())
-        setCorrelationId(crypto.randomUUID())
+        setIdempotencyKey(newUuid())
+        setCorrelationId(newUuid())
       } else if (data) {
         clearPendingSubmission()
         const created = data as unknown as Transfer
@@ -399,8 +400,8 @@ export default function App() {
     setTransfer(null)
     setSubmission(null)
     setQueryId('')
-    setIdempotencyKey(crypto.randomUUID())
-    setCorrelationId(crypto.randomUUID())
+    setIdempotencyKey(newUuid())
+    setCorrelationId(newUuid())
   }
 
   const getTransfer = useCallback(
@@ -449,8 +450,8 @@ export default function App() {
             }
             clearPendingSubmission()
             setSubmission(null)
-            setIdempotencyKey(crypto.randomUUID())
-            setCorrelationId(crypto.randomUUID())
+            setIdempotencyKey(newUuid())
+            setCorrelationId(newUuid())
             setUnknownOutcome(false)
             setCompleted(true)
           } else {

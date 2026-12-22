@@ -2,6 +2,7 @@ package edu.softwarelab.starter.integration.s4;
 
 import java.io.IOException;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.softwarelab.starter.config.CorrelationIdFilter;
@@ -18,7 +19,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Order(Ordered.HIGHEST_PRECEDENCE + 20)
 public class S4CallbackAuthenticationFilter extends OncePerRequestFilter {
 
-    private static final String CALLBACK_SUFFIX = "/risk-decision";
+    private static final Pattern CALLBACK_PATH_PATTERN =
+            Pattern.compile("^/api/v1/transfers/[^/]+/risk-decision$");
 
     private final S4CallbackJwtVerifier verifier;
     private final ObjectMapper objectMapper;
@@ -31,9 +33,13 @@ public class S4CallbackAuthenticationFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
+        String path = request.getServletPath();
+        if (path == null || path.isEmpty()) {
+            path = request.getRequestURI();
+        }
         return !"POST".equalsIgnoreCase(request.getMethod())
-                || !request.getRequestURI().startsWith("/api/v1/transfers/")
-                || !request.getRequestURI().endsWith(CALLBACK_SUFFIX);
+                || path == null
+                || !CALLBACK_PATH_PATTERN.matcher(path).matches();
     }
 
     @Override
@@ -57,7 +63,9 @@ public class S4CallbackAuthenticationFilter extends OncePerRequestFilter {
         }
 
         try {
-            verifier.verify(authorization.substring("Bearer ".length()).trim());
+            // RFC 6750 credentials are exact; never trim trailing whitespace
+            // before signature verification.
+            verifier.verify(authorization.substring("Bearer ".length()));
         } catch (S4CallbackJwtVerifier.KeySourceUnavailableException ex) {
             // A trust-store outage is an infrastructure failure, not a bad token.
             // S4 retries the callback; no lifecycle or financial state is changed.

@@ -84,6 +84,29 @@ class S4CallbackAuthenticationFilterTest {
         assertEquals(401, response.getStatus());
     }
 
+    @Test
+    void doesNotInterceptPathsOutsideTheExactCallbackRoute() throws Exception {
+        S4CallbackJwtVerifier verifier = new S4CallbackJwtVerifier(
+                new ObjectMapper(), kid -> null, true,
+                "labbank-s4-rsk", "labbank-s3-pay-callback",
+                "s4-review-service", 30, java.time.Clock.systemUTC());
+        S4CallbackAuthenticationFilter filter =
+                new S4CallbackAuthenticationFilter(verifier, new ObjectMapper());
+
+        for (String path : new String[] {
+                "/api/v1/transfers//risk-decision",
+                "/api/v1/transfers/0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8b/nested/risk-decision",
+                "/api/v1/customer/transfers/0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8b/risk-decision"
+        }) {
+            MockHttpServletRequest request = new MockHttpServletRequest("POST", path);
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            boolean[] continued = {false};
+            filter.doFilter(request, response, (servletRequest, servletResponse) -> continued[0] = true);
+            assertTrue(continued[0], "unexpected interception of " + path);
+            assertEquals(200, response.getStatus());
+        }
+    }
+
     private static String wellFormedUnknownKeyJwt() {
         String header = encode("""
                 {"alg":"RS256","typ":"JWT","kid":"s4-callback-test"}

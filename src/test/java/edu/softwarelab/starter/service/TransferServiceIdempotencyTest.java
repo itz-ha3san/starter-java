@@ -1,5 +1,6 @@
 package edu.softwarelab.starter.service;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -13,6 +14,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -267,6 +269,43 @@ class TransferServiceIdempotencyTest {
                 () -> service.createTransfer(request, "idem-db-failure", UUID.randomUUID()));
 
         verifyNoInteractions(outboxRepository);
+    }
+
+    @Test
+    void legacyRowWithoutRequestHashReplaysIdenticalPersistedBusinessFields() {
+        OffsetDateTime now = OffsetDateTime.now();
+        UUID legacyId = UUID.randomUUID();
+        Transfer legacy = new Transfer(
+                legacyId, "001200456789", "001200987654", null, null, null,
+                2_500_000L, "IRR", edu.softwarelab.starter.domain.TransferStatus.PENDING,
+                true, "integration test", "idem-legacy", UUID.randomUUID(),
+                null, null, null, null, now, now, 0L);
+        stored.set(legacy);
+
+        var replay = new TransferService.CreateTransferRequest(
+                "001200456789", "001200987654", null, 2_500_000L, "IRR",
+                "integration test", "IR120990000000000000000001", "IR330990000000000000000002");
+
+        assertDoesNotThrow(() -> service.createTransfer(replay, "idem-legacy", UUID.randomUUID()));
+        verify(outboxRepository, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void legacyRowWithoutRequestHashStillRejectsDifferentPersistedBusinessFields() {
+        OffsetDateTime now = OffsetDateTime.now();
+        Transfer legacy = new Transfer(
+                UUID.randomUUID(), "001200456789", "001200987654", null, null, null,
+                2_500_000L, "IRR", edu.softwarelab.starter.domain.TransferStatus.PENDING,
+                true, "integration test", "idem-legacy-2", UUID.randomUUID(),
+                null, null, null, null, now, now, 0L);
+        stored.set(legacy);
+
+        var changed = new TransferService.CreateTransferRequest(
+                "001200456789", "001200987654", null, 2_600_000L, "IRR",
+                "integration test", "IR120990000000000000000001", "IR330990000000000000000002");
+
+        assertThrows(TransferService.IdempotencyKeyReusedException.class,
+                () -> service.createTransfer(changed, "idem-legacy-2", UUID.randomUUID()));
     }
 
     @Test

@@ -243,10 +243,10 @@ export function buildSagaSteps(status: string, isInternal: boolean): SagaStep[] 
     COMPENSATING: ['done', 'done', 'waiting', 'failed', 'waiting'],
     SETTLED: ['done', 'done', 'done', 'done', 'done'],
     FAILED: ['done', 'done', 'done', 'failed', 'failed'],
-    REVERSED: ['done', 'done', 'done', 'waiting', 'neutral' as SagaStageState],
+    REVERSED: ['done', 'done', 'done', 'waiting', 'waiting'],
   }
 
-  const row = states[status] ?? ['done', 'pending', 'pending', 'pending', 'pending']
+  const row: SagaStageState[] = states[status] ?? ['done', 'pending', 'pending', 'pending', 'pending']
   const finalSubtitle =
     status === 'SETTLED'
       ? 'انتقال با موفقیت نهایی شد'
@@ -263,7 +263,7 @@ export function buildSagaSteps(status: string, isInternal: boolean): SagaStep[] 
       id: 'received',
       title: 'ثبت درخواست',
       subtitle: 'احراز مالکیت S1 و ذخیره یکتا با Idempotency-Key',
-      state: row[0] === ('neutral' as SagaStageState) ? 'done' : row[0],
+      state: row[0],
     },
     {
       id: 'risk',
@@ -292,7 +292,7 @@ export function buildSagaSteps(status: string, isInternal: boolean): SagaStep[] 
       id: 'final',
       title: 'وضعیت نهایی',
       subtitle: finalSubtitle,
-      state: status === 'REVERSED' ? 'waiting' : row[4],
+      state: row[4],
     },
   ]
 }

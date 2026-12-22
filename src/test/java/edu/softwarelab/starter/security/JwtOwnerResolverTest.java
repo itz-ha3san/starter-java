@@ -133,6 +133,10 @@ class JwtOwnerResolverTest {
                 () -> resolver().resolveOwnerId("Basic abc"));
         assertThrows(OwnerResolver.AuthenticationException.class,
                 () -> resolver().resolveOwnerId("Bearer " + "a".repeat(8193)));
+        assertThrows(OwnerResolver.AuthenticationException.class,
+                () -> resolver().resolveOwnerId("Bearer a.b.c "));
+        assertThrows(OwnerResolver.AuthenticationException.class,
+                () -> resolver().resolveOwnerId("Bearer \t"));
     }
 
     @Test
