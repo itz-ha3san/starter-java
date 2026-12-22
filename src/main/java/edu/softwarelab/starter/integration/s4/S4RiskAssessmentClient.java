@@ -2,6 +2,8 @@ package edu.softwarelab.starter.integration.s4;
 
 import java.time.Instant;
 import java.net.URI;
+import java.net.HttpURLConnection;
+import java.io.IOException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -85,7 +87,15 @@ public class S4RiskAssessmentClient {
         log.info("s4_risk_endpoint scheme={} host={} port={}",
                 endpoint.getScheme(), endpoint.getHost(),
                 endpoint.getPort() < 0 ? ("https".equalsIgnoreCase(endpoint.getScheme()) ? 443 : 80) : endpoint.getPort());
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory() {
+            @Override
+            protected void prepareConnection(HttpURLConnection connection, String httpMethod) throws IOException {
+                super.prepareConnection(connection, httpMethod);
+                // S4 GET carries a service Bearer token. Never follow redirects
+                // to another resource/origin with that credential attached.
+                connection.setInstanceFollowRedirects(false);
+            }
+        };
         requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
         requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
         this.restClient = builder.requestFactory(requestFactory).baseUrl(endpoint.toString()).build();
