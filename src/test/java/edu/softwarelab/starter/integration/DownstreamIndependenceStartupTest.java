@@ -62,9 +62,10 @@ class DownstreamIndependenceStartupTest {
         // Kafka and downstream HTTP providers are deliberately unreachable.
         // Their syntactically valid production configuration must not make their
         // current availability a startup/readiness prerequisite.
-        // KafkaConfig consumes spring.kafka.bootstrap-servers directly. Keep the
-        // address syntactically valid but unreachable so listener startup is non-fatal.
-        registry.add("spring.kafka.bootstrap-servers", () -> "127.0.0.1:1");
+        // Use a documentation-only TEST-NET address: it is a valid numeric IP
+        // (so Kafka client address parsing succeeds) but has no reachable broker.
+        // Loopback is intentionally forbidden by the production configuration guard.
+        registry.add("spring.kafka.bootstrap-servers", () -> "192.0.2.1:9092");
         registry.add("S2_TRANSPORT", () -> "KAFKA");
 
         registry.add("S1_BASE_URL", () -> "https://s1.unavailable.invalid");
