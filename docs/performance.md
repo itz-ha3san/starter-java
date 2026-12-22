@@ -182,3 +182,44 @@ Tagهای `s11` و `v0.11.0` هر دو به Commit قدیمی `e4ff69bbcb89074ca
 
 
 **وضعیت Artifactهای خام در شاخهٔ main:** بررسی درخت Git روی Commit `150c381` نشان می‌دهد فایل‌های JSON مربوط به سه اجرای After@20، اجرای 40 RPS و چهار اجرای ثبت‌شدهٔ 80 RPS در `perf/results/` موجودند؛ اما فایل خام `capacity-100` و `capacity-160` و Diagnostics متناظرشان در `docs/perf/` در درخت فعلی پیدا نشدند. بنابراین عددهای 100/160 در گزارش تاریخی آمده‌اند، ولی Artifact خام قابل بازبینی آن‌ها هنوز باید از محیط محلی بازیابی و به PR مستندات اضافه شود. `perf/data/ids.txt`، Tokenها و Secretها نباید Commit شوند.
+
+
+### استخراج SQL واقعی برای مرحلهٔ EXPLAIN
+
+در بازبینی کد Commit نهایی `150c381`، Query واقعی متد `TransferRepository.lockTimedOutRiskChecks` از فایل `src/main/java/edu/softwarelab/starter/domain/TransferRepository.java` استخراج شد. بنابراین متن Query دیگر ناشناخته نیست؛ مورد باز، اجرای آن روی دیتاست نماینده و ثبت Plan است.
+
+```sql
+BEGIN;
+
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE)
+SELECT t.id, t.source_account_number, t.dest_account_number, t.dest_iban,
+       t.source_account_id, t.dest_account_id, t.amount, t.currency, t.status,
+       t.is_internal, t.description, t.idempotency_key, t.correlation_id,
+       t.risk_decision, t.risk_score, t.external_reference,
+       t.request_hash, t.created_at, t.updated_at, t.version,
+       t.owner_id, t.risk_decision_id, t.review_reason, t.review_deadline_at, t.failure_reason
+  FROM transfers t
+ WHERE t.status = 'RISK_CHECKING'
+   AND t.risk_decision_id IS NULL
+   AND EXISTS (
+       SELECT 1
+         FROM outbox_messages o
+        WHERE o.aggregate_id = t.id
+          AND o.topic = 'http.s4.risk-assessments'
+          AND o.first_attempted_at IS NOT NULL
+          AND o.first_attempted_at <= now() - interval '10 seconds'
+   )
+   AND NOT EXISTS (
+       SELECT 1
+         FROM transfer_events e
+        WHERE e.transfer_id = t.id
+          AND e.event_type = 'RISK_ASSESSMENT_TIMEOUT'
+   )
+ ORDER BY t.created_at ASC, t.id ASC
+ LIMIT 50
+ FOR UPDATE OF t SKIP LOCKED;
+
+ROLLBACK;
+```
+
+در اجرای واقعی، مقدار cutoff و batch size باید با مقادیر تنظیم‌شدهٔ همان محیط S3 یکسان باشد؛ `10 seconds` و `50` فقط defaultهای سازندهٔ Service هستند. اجرای `EXPLAIN ANALYZE` برای این Query قفل ردیف‌ها را تا پایان تراکنش نگه می‌دارد؛ به همین دلیل مثال در تراکنش جداگانه و با `ROLLBACK` پایان می‌یابد. اجرا فقط روی دیتابیس disposable و با رکوردهای نمایندهٔ واجد شرایط انجام شود. این فایل/متن، Plan اجراشده محسوب نمی‌شود و هیچ نتیجهٔ Performance یا توصیهٔ Index از آن استنتاج نشده است.
