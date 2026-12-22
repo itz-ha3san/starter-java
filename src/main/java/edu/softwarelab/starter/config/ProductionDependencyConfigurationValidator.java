@@ -28,6 +28,7 @@ public final class ProductionDependencyConfigurationValidator {
             @Value("${s2.rest.base-url:}") String s2RestBaseUrl,
             @Value("${s2.rest.service-token:}") String s2RestServiceToken,
             @Value("${s2.rest.clearing-account-id:}") String s2RestClearingAccountId,
+            @Value("${s2.rest.contract-accepted:false}") boolean s2RestContractAccepted,
             @Value("${s2.rest.hold-ttl-seconds:10800}") long s2RestHoldTtlSeconds,
             @Value("${s4.rsk.base-url:}") String s4BaseUrl,
             @Value("${s4.rsk.allow-insecure-http:false}") boolean s4AllowInsecureHttp,
@@ -43,6 +44,7 @@ public final class ProductionDependencyConfigurationValidator {
                 s4CallbackJwtVerifier != null && s4CallbackJwtVerifier.isConfigured(),
                 s5WebhookBearerToken, neighborStatusBearerToken);
         if (s2Transport != null && "REST".equalsIgnoreCase(s2Transport.trim())) {
+            requireRestContractAccepted(s2RestContractAccepted);
             requireRestHoldTtl(s2RestHoldTtlSeconds);
         }
     }
@@ -171,6 +173,20 @@ public final class ProductionDependencyConfigurationValidator {
                 throw new IllegalStateException(
                         "Production KAFKA_BOOTSTRAP_SERVERS must not point to loopback or wildcard addresses");
             }
+        }
+    }
+
+    /**
+     * The currently supplied S2 1.0.0 contract does not define the operation
+     * receipt endpoints or service-token authentication used by this adapter.
+     * Enabling the REST Saga therefore requires an explicit deployment-time
+     * acknowledgement after S2 publishes and jointly accepts the complete v3 contract.
+     */
+    static void requireRestContractAccepted(boolean accepted) {
+        if (!accepted) {
+            throw new IllegalStateException(
+                    "S2 REST transport is disabled until the complete S2 v3 REST contract is jointly accepted; "
+                            + "set S2_REST_CONTRACT_ACCEPTED=true only after provider validation");
         }
     }
 
