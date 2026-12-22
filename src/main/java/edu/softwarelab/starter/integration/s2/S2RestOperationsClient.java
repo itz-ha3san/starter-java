@@ -164,6 +164,21 @@ public class S2RestOperationsClient {
         return response;
     }
 
+    /** Also binds the released Hold to the immutable source account and amount in S3. */
+    public HoldResponse validateReleaseResponse(HoldResponse response, UUID expectedTransferId,
+                                                UUID expectedHoldId, UUID expectedSourceAccountId,
+                                                long expectedAmount) {
+        validateReleaseResponse(response, expectedTransferId, expectedHoldId);
+        if (expectedSourceAccountId == null || expectedAmount <= 0
+                || !expectedSourceAccountId.equals(response.accountId())
+                || response.amount() == null || response.amount().amount() != expectedAmount
+                || !"IRR".equals(response.amount().currency())) {
+            throw new S2RestOutcomeUnknownException(
+                    "S2 Release response does not match the persisted source account and amount");
+        }
+        return response;
+    }
+
     public CaptureResponse validateCaptureResponse(CaptureResponse response, UUID expectedTransferId,
                                                    UUID expectedHoldId, TransferType transferType,
                                                    UUID correlationId) {
@@ -194,6 +209,25 @@ public class S2RestOperationsClient {
                 ? "TRANSFER_INTERNAL" : "TRANSFER_EXTERNAL";
         if (!expectedType.equals(response.entry().entryType())) {
             throw new S2RestOutcomeUnknownException("S2 Capture returned a journal entry with the wrong entry_type");
+        }
+        return response;
+    }
+
+    /** Also binds the Hold and journal total to S3's immutable source account and amount. */
+    public CaptureResponse validateCaptureResponse(CaptureResponse response, UUID expectedTransferId,
+                                                   UUID expectedHoldId, TransferType transferType,
+                                                   UUID correlationId, UUID expectedSourceAccountId,
+                                                   long expectedAmount) {
+        validateCaptureResponse(response, expectedTransferId, expectedHoldId, transferType, correlationId);
+        if (expectedSourceAccountId == null || expectedAmount <= 0
+                || !expectedSourceAccountId.equals(response.hold().accountId())
+                || response.hold().amount() == null
+                || response.hold().amount().amount() != expectedAmount
+                || !"IRR".equals(response.hold().amount().currency())
+                || response.entry().total().amount() != expectedAmount
+                || !"IRR".equals(response.entry().total().currency())) {
+            throw new S2RestOutcomeUnknownException(
+                    "S2 Capture response does not match the persisted source account and transfer amount");
         }
         return response;
     }
