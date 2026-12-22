@@ -96,6 +96,7 @@ class S2RestMutationServiceTest {
         order.verify(client).prepareRelease(TRANSFER_ID, HOLD_ID, null);
         order.verify(operations).prepare(TRANSFER_ID, CORRELATION_ID, "RELEASE", command.idempotencyKey(), HOLD_ID, "");
         order.verify(client).release(command, CORRELATION_ID);
+        order.verify(client).validateReleaseResponse(released, TRANSFER_ID, HOLD_ID, SOURCE_ID, 2_500_000L);
         order.verify(operations).markApplied(eq(TRANSFER_ID), eq("RELEASE"), eq(HOLD_ID), anyString());
     }
 
@@ -185,7 +186,22 @@ class S2RestMutationServiceTest {
         order.verify(operations).prepare(TRANSFER_ID, CORRELATION_ID, "CAPTURE", captureCommand.idempotencyKey(),
                 HOLD_ID, captureCommand.requestBody());
         order.verify(client).capture(captureCommand, CORRELATION_ID);
+        order.verify(client).validateCaptureResponse(captureResponse, TRANSFER_ID, HOLD_ID,
+                TransferType.INTERNAL, CORRELATION_ID, SOURCE_ID, 2_500_000L);
         order.verify(operations).markApplied(eq(TRANSFER_ID), eq("CAPTURE"), eq(entryId), anyString());
+    }
+
+    @Test
+    void refusesMutationWhenThePersistedHoldIsNotConfirmedApplied() {
+        when(holdOperations.findByTransferId(TRANSFER_ID)).thenReturn(java.util.Optional.of(
+                new HoldOperation(TRANSFER_ID, TRANSFER_ID + ":hold", "{}", "UNKNOWN", HOLD_ID,
+                        null, "OUTCOME_UNKNOWN", pending.createdAt(), pending.updatedAt())));
+
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> service.release(TRANSFER_ID, HOLD_ID, CORRELATION_ID, null));
+
+        verify(client, never()).release(any(), any());
+        verify(operations, never()).prepare(any(), any(), anyString(), anyString(), any(), anyString());
     }
 
     @Test
