@@ -1,0 +1,16 @@
+{
+  "name": "after-final-150c381",
+  "time": "2026-12-22T08:49:48.521Z",
+  "offered_rps": 20,
+  "duration_s": 180,
+  "p50_ms": 3546.3,
+  "p95_ms": 11986.2,
+  "p99_ms": 13242.7,
+  "max_ms": 15492.1,
+  "throughput_rps": 18.7,
+  "error_rate": 0.4132,
+  "checks_pass_rate": 0.5868,
+  "dropped_iterations": 231,
+  "nfr_p95_ms": 800,
+  "nfr_met": false
+}

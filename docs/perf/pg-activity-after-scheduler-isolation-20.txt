@@ -1,0 +1,6 @@
+ state  | wait_event_type | wait_event | sessions 
+--------+-----------------+------------+----------
+ idle   | Client          | ClientRead |       20
+ active |                 |            |        1
+(2 rows)
+

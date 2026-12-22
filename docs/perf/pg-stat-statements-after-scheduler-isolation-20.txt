@@ -1,0 +1,9 @@
+ calls | total_ms | mean_ms | rows  |                                                                                                                      query                                                                                                                       
+-------+----------+---------+-------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+  4077 | 25413.52 |   6.233 |  4077 | UPDATE transfers SET status = $1 WHERE id = $2 AND status NOT IN ($4,$5,$6,$7) AND version = $3
+  4077 | 22749.16 |   5.580 |  4077 | INSERT INTO transfers ( id, source_account_number, dest_account_number, dest_iban, source_account_id, dest_account_id, amount, currency, status, is_internal, description, idempotency_key, correlation_id, risk_decision, risk_score, external_
+ 12231 | 22314.98 |   1.824 | 12231 | INSERT INTO transfer_events (id, transfer_id, event_type, payload, occurred_at) VALUES ($1, $2, $3, $4::jsonb, $5)
+  4077 | 19426.93 |   4.765 |  4077 | UPDATE transfers SET risk_decision = $1, risk_decision_id = $2, status = $3, review_reason = $4, review_deadline_at = $5, failure_reason = $8 WHERE id = $6 AND status = $9 AND version = $7
+  4077 |  8758.12 |   2.148 |  4077 | INSERT INTO outbox_messages (id, aggregate_id, topic, message_key, payload, status) VALUES ($1, $2, $3, $4, $5::jsonb, $6) ON CONFLICT (id) DO NOTHING
+(5 rows)
+
