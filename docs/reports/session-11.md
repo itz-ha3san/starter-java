@@ -42,6 +42,8 @@
 
 سه اجرای `EXPLAIN` برای Lookup ناموجود Idempotency از Index موجود `uq_transfers_idempotency_key` استفاده کردند و Execution Time بین ۰٫۰۶۶ و ۰٫۰۸۷ ms بود. این آزمایش Lookup ناموجود را پوشش می‌دهد. در Snapshot مربوط به `pg_stat_statements`، میانگین چهار Query عملیاتی اصلی بین ۰٫۱۱۴ و ۰٫۲۸۷ ms ثبت شد؛ Query اعتبارسنجی Seed با میانگین ۵۸۶٫۳۳۵ ms مربوط به بار k6 نبود. متن Query مربوط به `lockTimedOutRiskChecks` نیز در مستند فنی کارایی نگهداری شده است.
 
+Artifactهای پروفایل و سنجش Baseline در مخزن: [خلاصهٔ k6](https://github.com/itz-ha3san/starter-java/blob/main/docs/perf/baseline-k6.json)، [خلاصهٔ JFR](https://github.com/itz-ha3san/starter-java/blob/main/docs/perf/jfr-summary-baseline.json)، [پروفایل Wall-clock](https://github.com/itz-ha3san/starter-java/blob/main/docs/perf/wall-clock-profile-baseline.json) و [Flame Graph](https://github.com/itz-ha3san/starter-java/blob/main/docs/perf/flamegraph-baseline-wallclock.svg).
+
 ## ۳. داشبورد RED و شواهد Grafana
 
 داشبورد RED برای نمایش نرخ درخواست، نرخ خطا و latency بر اساس مسیر Endpoint طراحی شده است. نمودارهای Histogram در Prometheus برای مشاهدهٔ روند و برآورد percentile استفاده می‌شوند؛ برای ارزیابی مستقیم `PAY-NFR-01`، مقدار p95 خام k6 ملاک این گزارش است.
