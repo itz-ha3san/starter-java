@@ -165,6 +165,43 @@ class S5SettlementResultServiceTest {
     }
 
     @Test
+    void appliedResultMustEchoTheExactPersistedDestinationIban() {
+        Transfer transfer = transfer(TransferStatus.FUNDS_RESERVED);
+        when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
+        when(transfers.registerProcessedEvent(eq("S5"), eq(EVENT_ID), eq(TRANSFER_ID), anyString()))
+                .thenReturn(true);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.receive(EVENT_ID, envelope("APPLIED", "ACCEPTED",
+                        java.util.Collections.singletonMap("dest_iban", null))));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.receive(SECOND_EVENT_ID, envelope(SECOND_EVENT_ID, "APPLIED", "ACCEPTED",
+                        Map.of("dest_iban", "IR430120000000000000000002"))));
+
+        verify(transfers, never()).registerS5FinalDecision(any(), anyString(), any(), anyString());
+        verify(transfers, never()).updateExternalReferenceAndStatus(any(), any(), any(), anyLong());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void resultEnvelopeMustContainTheRequiredOccurredAtTimestamp() {
+        MessageEnvelope malformed = MessageEnvelope.builder()
+                .messageId(EVENT_ID)
+                .schemaVersion("3.0")
+                .transactionId(TRANSFER_ID)
+                .correlationId(CORRELATION_ID)
+                .causationId(commands.messageId("s5-external-transfer", TRANSFER_ID))
+                .producer("S5-STL")
+                .messageType("ExecuteExternalTransferResult.v3")
+                .operationId(commands.operationId("s5-external-transfer", TRANSFER_ID))
+                .outcome("PENDING")
+                .build();
+
+        assertThrows(IllegalArgumentException.class, () -> service.receive(EVENT_ID, malformed));
+        verifyNoInteractions(transfers, outbox);
+    }
+
+    @Test
     void duplicateDeliveryReturnsDuplicateAndDoesNotQueueSecondEffect() {
         when(transfers.findByIdForUpdate(TRANSFER_ID))
                 .thenReturn(Optional.of(transfer(TransferStatus.FUNDS_RESERVED)));
