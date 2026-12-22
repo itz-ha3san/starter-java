@@ -62,6 +62,7 @@ Seed با استفاده از PostgreSQL و دادهٔ تکرارپذیر تول
 
 ### ۳.۲ Wall-clock و انتظار شبکه
 
+
 با توجه به فرضیهٔ I/O، رخدادهای jdk.SocketRead در دو JFR و فقط در سه پنجرهٔ اندازه‌گیری 180ثانیه‌ای تحلیل شدند؛ Warm-up از تحلیل حذف شد. رخدادهای مرتبط با neighbours:9000 روی Thread با نام scheduling-1 چنین بودند:
 
 | Replica | رخداد SocketRead | زمان تجمعی انتظار | میانگین هر رخداد |
@@ -130,10 +131,13 @@ PR #123 مسیر S4 را از Dispatcher ترتیبی Kafka جدا کرد و ب�
 
 | شاخص | اندازه / امتیاز |
 |---|---:|
+rmance | 100 |
+=======
 | JavaScript اصلی | 248.54 kB خام / 77.02 kB gzip (پیش از `#124`) → **313.22 kB خام / 93.93 kB gzip (فعلی)** |
 | CSS | 7.05 kB خام / 2.10 kB gzip (پیش از `#124`) → **46.85 kB خام / 9.64 kB gzip (فعلی)** |
 | HTML | 0.69 kB خام / 0.43 kB gzip → 0.72 kB خام / 0.46 kB gzip |
 | Lighthouse Performance | 100 (اندازه‌گیری ۲۰ دسامبر؛ پیش از تغییر UI در `#124`) |
+
 | Accessibility | 100 |
 | Best Practices | 100 |
 | SEO | 63 |
@@ -141,6 +145,7 @@ PR #123 مسیر S4 را از Dispatcher ترتیبی Kafka جدا کرد و ب�
 | TBT | 0 ms |
 | CLS | 0 |
 | تعداد درخواست در Capture موجود | 5 |
+
 
 امتیاز SEO برابر 63 به‌علت Disallow: / در robots.txt محیط CI است و امتیاز SEO Production محسوب نمی‌شود. Capture موجود پنج درخواست اولیه دارد و در آن XHR/Fetch زنجیره‌ای ثبت نشده است. عددهای Lighthouse و Waterfall فعلی مربوط به بستهٔ پیش از `#124` بوده و روی بستهٔ فعلی بازاندازی نشده‌اند؛ CI در هر Run آزمون Lighthouse Mobile و Waterfall را اجرا و Artifact `s3-frontend-lighthouse-mobile` را منتشر می‌کند.
 
@@ -192,3 +197,4 @@ CONFIRM_DISPOSABLE_DB=YES RATE=20 RUNS=3 CAPTURE_JFR=0 bash perf/run-measurement
 **موارد باقی‌مانده برای تکمیل رسمی:** تکرار سه اجرای ۲۰ RPS و تأیید تخلیهٔ Outbox روی Commit نهایی، ضبط JFR After، اجرای `EXPLAIN (ANALYZE, BUFFERS)` برای `lockTimedOutRiskChecks` روی دیتاست نماینده، مقایسهٔ Waterfall پیش/پس فرانت‌اند در صورت بازیابی Capture قدیمی، انتشار Image نهایی و به‌روزرسانی خط `PAYMENT_IMAGE` در `labbank-platform` با Verify سبز، دریافت تأیید تدریس‌یار و زدن تگ `s11` روی `main`.
 
 **وضعیت الزام (`PAY-NFR-01`):** در همهٔ اجراهای ثبت‌شدهٔ ۲۰، ۴۰ و ۸۰ RPS برآورده شده است (`p95` میانهٔ ۵۸٫۱ ms در ۲۰ RPS در برابر آستانهٔ ۸۰۰ ms)؛ بااین‌حال پس از اصلاحات ۲۲ دسامبر، تأیید نهایی با سه اجرای تکرارشده روی Commit نهایی الزامی است.
+
