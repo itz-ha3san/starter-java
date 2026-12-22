@@ -170,6 +170,8 @@ class S5SettlementResultServiceTest {
         when(transfers.findByIdForUpdate(TRANSFER_ID)).thenReturn(Optional.of(transfer));
         when(transfers.registerProcessedEvent(eq("S5"), eq(EVENT_ID), eq(TRANSFER_ID), anyString()))
                 .thenReturn(true);
+        when(transfers.registerProcessedEvent(eq("S5"), eq(SECOND_EVENT_ID), eq(TRANSFER_ID), anyString()))
+                .thenReturn(true);
 
         assertThrows(IllegalArgumentException.class,
                 () -> service.receive(EVENT_ID, envelope("APPLIED", "ACCEPTED",
