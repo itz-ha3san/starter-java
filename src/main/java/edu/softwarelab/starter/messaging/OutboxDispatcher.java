@@ -94,7 +94,7 @@ public class OutboxDispatcher implements DisposableBean {
      * Kafka delivery remains serial and keeps its existing polling cadence.
      * S4 REST rows are excluded and handled by the bounded worker pool below.
      */
-    @Scheduled(fixedDelayString = "${s3.outbox.poll-interval-ms:500}")
+    @Scheduled(fixedDelayString = "${s3.outbox.poll-interval-ms:500}", scheduler = "outboxTaskScheduler")
     public void dispatch() {
         List<OutboxMessage> batch = outboxRepository.claimBatchExcludingTopic(
                 batchSize, S4RiskAssessmentClient.OUTBOX_TOPIC);
@@ -108,7 +108,7 @@ public class OutboxDispatcher implements DisposableBean {
      * worker slot before claiming a row; this prevents leased rows accumulating
      * in an in-memory queue while the remote S4 service is slow.
      */
-    @Scheduled(fixedDelayString = "${s3.outbox.s4-poll-interval-ms:50}")
+    @Scheduled(fixedDelayString = "${s3.outbox.s4-poll-interval-ms:50}", scheduler = "outboxTaskScheduler")
     public void dispatchS4() {
         int reservedSlots = reserveS4WorkerSlots();
         if (reservedSlots == 0) {
