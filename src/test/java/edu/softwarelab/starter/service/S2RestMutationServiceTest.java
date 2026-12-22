@@ -189,6 +189,23 @@ class S2RestMutationServiceTest {
     }
 
     @Test
+    void inconsistentReleaseAccountOrAmountNeverBecomesApplied() {
+        HoldResponse wrongAccount = new HoldResponse(HOLD_ID, UUID.randomUUID(),
+                new Money(2_500_000L, "IRR"), "RELEASED", TRANSFER_ID,
+                released.expiresAt(), null, released.createdAt(), released.resolvedAt());
+        when(client.release(command, CORRELATION_ID)).thenReturn(wrongAccount);
+        when(client.validateReleaseResponse(wrongAccount, TRANSFER_ID, HOLD_ID, SOURCE_ID, 2_500_000L))
+                .thenThrow(new S2RestOperationsClient.S2RestOutcomeUnknownException("wrong account"));
+        when(operations.markUnknown(TRANSFER_ID, "RELEASE", "OUTCOME_UNKNOWN"))
+                .thenReturn(operation("UNKNOWN", null));
+
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> service.release(TRANSFER_ID, HOLD_ID, CORRELATION_ID, null));
+
+        verify(operations, never()).markApplied(any(), anyString(), any(), anyString());
+    }
+
+    @Test
     void databaseFailureAfterProviderSuccessRemainsOutcomeUnknownAndLeavesRecoveryIdentity() {
         when(client.release(command, CORRELATION_ID)).thenReturn(released);
         when(operations.markApplied(eq(TRANSFER_ID), eq("RELEASE"), eq(HOLD_ID), anyString()))
@@ -317,7 +334,7 @@ class S2RestMutationServiceTest {
 
     private HoldResponse releasedWithStatus(String status, UUID captureEntryId) {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        return new HoldResponse(HOLD_ID, UUID.randomUUID(), new Money(2_500_000L, "IRR"),
+        return new HoldResponse(HOLD_ID, SOURCE_ID, new Money(2_500_000L, "IRR"),
                 status, TRANSFER_ID, now.plusMinutes(15), captureEntryId, now, now);
     }
 
