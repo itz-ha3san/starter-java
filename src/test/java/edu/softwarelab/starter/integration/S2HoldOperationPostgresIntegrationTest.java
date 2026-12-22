@@ -95,8 +95,8 @@ class S2HoldOperationPostgresIntegrationTest extends TestcontainersSupport {
         assertEquals(applied, operations.markApplied(transferId, holdId, immutableResponse),
                 "an identical duplicate receipt must be idempotent");
         assertThrows(IllegalStateException.class,
-                () -> operations.markApplied(transferId, holdId, "{\\"hold_id\\":\\"" + holdId
-                        + "\\",\\"status\\":\\"DIFFERENT\\"}"));
+                () -> operations.markApplied(transferId, holdId, "{\"hold_id\":\"" + holdId
+                        + "\",\"status\":\"DIFFERENT\"}"));
         assertThrows(IllegalStateException.class,
                 () -> operations.markApplied(transferId, UUID.randomUUID(), immutableResponse));
         assertEquals(immutableResponse, operations.findByTransferId(transferId).orElseThrow().responseBody(),
@@ -112,7 +112,7 @@ class S2HoldOperationPostgresIntegrationTest extends TestcontainersSupport {
     @Test
     void definitiveHoldRejectionCodeCannotBeRewritten() {
         String key = transferId + ":hold";
-        String body = "{\\"transfer_id\\":\\"" + transferId + "\\"}";
+        String body = "{\"transfer_id\":\"" + transferId + "\"}";
         operations.prepare(transferId, key, body);
 
         var rejected = operations.markRejected(transferId, "INSUFFICIENT_FUNDS");
