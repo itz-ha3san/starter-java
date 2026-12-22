@@ -372,6 +372,22 @@ class S2SettlementResultServiceTest {
         }
     }
 
+    @Test
+    void appliedS2ResultRejectsAdditionalFieldsBeforeInboxOrSagaMutation() {
+        when(transfers.findByIdForUpdate(TRANSFER_ID))
+                .thenReturn(Optional.of(transfer(TransferStatus.HOLDING, false)));
+
+        MessageEnvelope malformed = envelope("HoldFundsResult.v3", "s2-hold", "APPLIED", "HELD");
+        malformed.setData(Map.of("status", "HELD", "unexpected", "must-not-be-ignored"));
+
+        assertThrows(IllegalArgumentException.class, () -> service.apply(malformed));
+
+        verify(transfers, never()).registerS2ResultMessage(any(), any(), any(), anyString());
+        verify(steps, never()).recordResult(any(), anyString(), anyString(), anyString());
+        verify(transfers, never()).updateStatus(any(), any(), anyLong());
+        verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
+    }
+
     private MessageEnvelope envelope(String messageType, String step, String outcome, String ledgerStatus) {
         Object data = ledgerStatus == null ? null : Map.of("status", ledgerStatus);
         String commandType = switch (messageType) {
