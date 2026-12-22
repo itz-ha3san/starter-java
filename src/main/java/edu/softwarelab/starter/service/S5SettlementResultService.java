@@ -293,8 +293,11 @@ public class S5SettlementResultService {
 
         if (result.externalReference() == null || result.externalReference().isBlank() || result.updatedAt() == null
                 || result.amount() != transfer.amount() || !"IRR".equals(result.currency())
-                || !java.util.Objects.equals(result.destIban(), transfer.destIban()))
-            throw new IllegalArgumentException("S5 result does not match the persisted transfer intent");
+                || !java.util.Objects.equals(result.destIban(), transfer.destIban())
+                || (transfer.externalReference() != null
+                    && !transfer.externalReference().equals(result.externalReference())))
+            throw new IllegalArgumentException(
+                    "S5 result does not match the persisted transfer intent or changed its stable external reference");
     }
 
     private static boolean isTerminal(TransferStatus status) {
