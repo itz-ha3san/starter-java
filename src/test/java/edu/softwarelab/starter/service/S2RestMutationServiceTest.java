@@ -141,6 +141,31 @@ class S2RestMutationServiceTest {
     }
 
     @Test
+    void concurrentAppliedReceiptIsStillValidatedBeforeReturningAfterTimeout() {
+        HoldResponse wrongAccount = new HoldResponse(HOLD_ID, DESTINATION_ID,
+                new Money(2_500_000L, "IRR"), "RELEASED", TRANSFER_ID,
+                released.expiresAt(), null, released.createdAt(), released.resolvedAt());
+        when(client.release(command, CORRELATION_ID))
+                .thenThrow(new S2RestOperationsClient.S2RestOutcomeUnknownException("timeout"));
+        when(operations.markUnknown(TRANSFER_ID, "RELEASE", "OUTCOME_UNKNOWN"))
+                .thenReturn(operation("APPLIED", json(wrongAccount)));
+        doAnswer(invocation -> {
+            HoldResponse response = invocation.getArgument(0);
+            if (!SOURCE_ID.equals(response.accountId())) {
+                throw new S2RestOperationsClient.S2RestOutcomeUnknownException(
+                        "concurrent APPLIED receipt has the wrong source account");
+            }
+            return response;
+        }).when(client).validateReleaseResponse(
+                any(HoldResponse.class), eq(TRANSFER_ID), eq(HOLD_ID), eq(SOURCE_ID), eq(2_500_000L));
+
+        assertThrows(S2RestOperationsClient.S2RestOutcomeUnknownException.class,
+                () -> service.release(TRANSFER_ID, HOLD_ID, CORRELATION_ID, null));
+
+        verify(client).validateReleaseResponse(wrongAccount, TRANSFER_ID, HOLD_ID, SOURCE_ID, 2_500_000L);
+    }
+
+    @Test
     void definitiveRejectionIsPersistedButDoesNotOverwriteAnAppliedRace() {
         when(client.release(command, CORRELATION_ID)).thenThrow(
                 new S2RestOperationsClient.S2RestMutationRejectedException(409, "HOLD_ALREADY_CAPTURED", null));
