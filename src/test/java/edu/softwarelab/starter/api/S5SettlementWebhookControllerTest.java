@@ -55,7 +55,7 @@ class S5SettlementWebhookControllerTest {
                 .thenReturn(S5SettlementResultService.Outcome.DUPLICATE);
 
         var response = controller.receiveSettlement(
-                EVENT_ID, CORRELATION_ID.toString(), envelope);
+                EVENT_ID, CORRELATION_ID.toString(), AUTHORIZATION, envelope);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals("DUPLICATE", response.getBody().result());
