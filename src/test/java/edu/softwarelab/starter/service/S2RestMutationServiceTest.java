@@ -35,6 +35,7 @@ class S2RestMutationServiceTest {
     private static final UUID DESTINATION_ID = UUID.randomUUID();
     private static final UUID CORRELATION_ID = UUID.randomUUID();
     private static final UUID SOURCE_ID = UUID.randomUUID();
+    private static final UUID CLEARING_ACCOUNT_ID = UUID.randomUUID();
 
     private S2RestOperationsClient client;
     private S2RestOperationRepository operations;
@@ -55,7 +56,8 @@ class S2RestMutationServiceTest {
         transfers = mock(TransferRepository.class);
         holdOperations = mock(S2HoldOperationRepository.class);
         mapper = new ObjectMapper().findAndRegisterModules();
-        service = new S2RestMutationService(client, operations, transfers, holdOperations, mapper);
+        service = new S2RestMutationService(client, operations, transfers, holdOperations, mapper,
+                CLEARING_ACCOUNT_ID.toString());
         command = new ReleaseCommand(TRANSFER_ID + ":release", TRANSFER_ID, HOLD_ID, "");
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         transfer = new Transfer(TRANSFER_ID, "001200456789", "001200987654", null,
@@ -76,7 +78,7 @@ class S2RestMutationServiceTest {
         when(client.validateReleaseResponse(any(HoldResponse.class), eq(TRANSFER_ID), eq(HOLD_ID),
                 eq(SOURCE_ID), eq(2_500_000L))).thenAnswer(invocation -> invocation.getArgument(0));
         when(client.validateCaptureResponse(any(CaptureResponse.class), eq(TRANSFER_ID), eq(HOLD_ID),
-                any(TransferType.class), eq(CORRELATION_ID), eq(SOURCE_ID), eq(2_500_000L)))
+                any(TransferType.class), eq(CORRELATION_ID), eq(SOURCE_ID), eq(DESTINATION_ID), eq(2_500_000L)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         when(client.prepareRelease(TRANSFER_ID, HOLD_ID, null)).thenReturn(command);
         when(operations.prepare(TRANSFER_ID, CORRELATION_ID, "RELEASE", command.idempotencyKey(), HOLD_ID, ""))
@@ -188,7 +190,11 @@ class S2RestMutationServiceTest {
         CaptureResponse captureResponse = new CaptureResponse(releasedWithStatus("CAPTURED", entryId),
                 new JournalEntryResponse(entryId, 1L, "TRANSFER_INTERNAL", "TRANSFER", TRANSFER_ID,
                         "internal transfer", new Money(2_500_000L, "IRR"), now, now.toLocalDate(),
-                        null, false, CORRELATION_ID.toString(), java.util.List.of()));
+                        null, false, CORRELATION_ID.toString(), java.util.List.of(
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        1, SOURCE_ID, "DEBIT", 2_500_000L, 7_500_000L),
+                                new S2RestOperationsClient.JournalLineResponse(
+                                        2, DESTINATION_ID, "CREDIT", 2_500_000L, 2_500_000L))));
         RestOperation capturePending = new RestOperation(UUID.randomUUID(), TRANSFER_ID, CORRELATION_ID, "CAPTURE",
                 captureCommand.idempotencyKey(), HOLD_ID, captureCommand.requestBody(), "PENDING",
                 null, null, null, now, now);
@@ -212,7 +218,7 @@ class S2RestMutationServiceTest {
                 HOLD_ID, captureCommand.requestBody());
         order.verify(client).capture(captureCommand, CORRELATION_ID);
         order.verify(client).validateCaptureResponse(captureResponse, TRANSFER_ID, HOLD_ID,
-                TransferType.INTERNAL, CORRELATION_ID, SOURCE_ID, 2_500_000L);
+                TransferType.INTERNAL, CORRELATION_ID, SOURCE_ID, DESTINATION_ID, 2_500_000L);
         order.verify(operations).markApplied(eq(TRANSFER_ID), eq("CAPTURE"), eq(entryId), anyString());
     }
 
