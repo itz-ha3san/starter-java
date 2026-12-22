@@ -397,10 +397,10 @@ public class S2SettlementResultService {
         Object rawDetail = problem.get("detail");
         Object rawCorrelationId = problem.get("correlation_id");
         if (!(rawType instanceof String type) || type.isBlank()
-                || !(rawTitle instanceof String title) || title.isBlank()
+                || !(rawTitle instanceof String)
                 || !(rawStatus instanceof Number status)
-                || !(rawProblemCode instanceof String problemCode)
-                || !(rawDetail instanceof String detail) || detail.isBlank()
+                || !(rawProblemCode instanceof String problemCode) || problemCode.isBlank()
+                || !(rawDetail instanceof String)
                 || !(rawCorrelationId instanceof String problemCorrelationId)) {
             return false;
         }
