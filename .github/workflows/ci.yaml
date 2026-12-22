@@ -401,6 +401,7 @@ jobs:
           risk_response="$(curl --connect-timeout 2 -fsS \
             -H 'Content-Type: application/json' \
             -H 'Accept: application/json' \
+            -H 'Idempotency-Key: 11111111-2222-4333-8444-555555555555' \
             -d '{"transaction_id":"11111111-2222-4333-8444-555555555555"}' \
             http://localhost:9000/api/v1/risk-assessments)"
           printf '%s' "$risk_response" | jq -e '.decision == "REVIEW" and .transaction_id == "11111111-2222-4333-8444-555555555555"' >/dev/null
