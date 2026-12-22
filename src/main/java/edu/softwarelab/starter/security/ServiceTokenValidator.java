@@ -1,0 +1,78 @@
+package edu.softwarelab.starter.security;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+/**
+ * Fail-closed authentication for internal service-to-service HTTP endpoints.
+ * Tokens are supplied out-of-band and must be transported over HTTPS.
+ */
+@Component
+public final class ServiceTokenValidator {
+    private static final String BEARER_PREFIX = "Bearer ";
+    private static final int MAX_AUTHORIZATION_LENGTH = 8192;
+
+    private final byte[] s5WebhookToken;
+    private final byte[] neighborStatusToken;
+
+    public ServiceTokenValidator(
+            @Value("${s5.webhook.bearer-token:}") String s5WebhookToken,
+            @Value("${s3.neighbor.status-bearer-token:}") String neighborStatusToken) {
+        this.s5WebhookToken = encodeConfiguredToken(s5WebhookToken, "S5_WEBHOOK_BEARER_TOKEN");
+        this.neighborStatusToken = encodeConfiguredToken(
+                neighborStatusToken, "S3_NEIGHBOR_STATUS_BEARER_TOKEN");
+    }
+
+    public void requireS5WebhookToken(String authorization) {
+        requireConfiguredBearer(authorization, s5WebhookToken, "S5 webhook");
+    }
+
+    public void requireNeighborStatusToken(String authorization) {
+        requireConfiguredBearer(authorization, neighborStatusToken, "neighbor status");
+    }
+
+    private static byte[] encodeConfiguredToken(String token, String propertyName) {
+        if (token == null || token.isBlank()) return null;
+        if (token.length() < 32 || token.length() > 4096
+                || token.chars().anyMatch(Character::isWhitespace)) {
+            throw new IllegalStateException(propertyName
+                    + " must contain 32-4096 non-whitespace characters");
+        }
+        return token.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static void requireConfiguredBearer(String authorization, byte[] expected, String capability) {
+        if (expected == null) {
+            throw new ServiceTokenConfigurationException(
+                    "The " + capability + " service identity is not configured");
+        }
+        if (authorization == null || authorization.length() > MAX_AUTHORIZATION_LENGTH
+                || !authorization.startsWith(BEARER_PREFIX)) {
+            throw new UnauthorizedServiceTokenException();
+        }
+        String supplied = authorization.substring(BEARER_PREFIX.length());
+        if (supplied.isEmpty() || supplied.chars().anyMatch(Character::isWhitespace)) {
+            throw new UnauthorizedServiceTokenException();
+        }
+        byte[] actual = supplied.getBytes(StandardCharsets.UTF_8);
+        if (!MessageDigest.isEqual(expected, actual)) {
+            throw new UnauthorizedServiceTokenException();
+        }
+    }
+
+    public static final class UnauthorizedServiceTokenException extends RuntimeException {
+        public UnauthorizedServiceTokenException() {
+            super("A valid service Bearer token is required");
+        }
+    }
+
+    public static final class ServiceTokenConfigurationException extends RuntimeException {
+        public ServiceTokenConfigurationException(String message) {
+            super(message);
+        }
+    }
+}
