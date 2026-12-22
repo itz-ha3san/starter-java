@@ -16,6 +16,8 @@ class ProductionDependencyConfigurationValidatorTest {
     private static final String S5_TOKEN = "s5-webhook-service-token-for-tests-012345";
     private static final String NEIGHBOR_TOKEN = "neighbor-status-service-token-tests-123456";
     private static final String S2_TOKEN = "s2-rest-service-token-for-tests-012345678";
+    private static final String S2_CLEARING_ACCOUNT_ID =
+            "11111111-2222-4333-8444-555555555555";
 
     private static void validate(
             String s1, boolean s1Http, String s1Jwks, boolean ownerAuth,
@@ -24,7 +26,8 @@ class ProductionDependencyConfigurationValidatorTest {
             String s5Token, String neighborToken) {
         ProductionDependencyConfigurationValidator.validate(
                 s1, s1Http, s1Jwks, ownerAuth, transport, kafka, s2, s2Token,
-                s4, s4Http, s4User, s4Password, callbackJwks, s5Token, neighborToken);
+                S2_CLEARING_ACCOUNT_ID, s4, s4Http, s4User, s4Password,
+                callbackJwks, true, s5Token, neighborToken);
     }
 
     @Test
@@ -71,7 +74,7 @@ class ProductionDependencyConfigurationValidatorTest {
     void rejectsIncompleteS4CallbackJwtVerifierEvenWhenTheJwksUrlIsValid() {
         assertThrows(IllegalStateException.class, () -> ProductionDependencyConfigurationValidator.validate(
                 S1_HTTPS, false, "", false,
-                "KAFKA", "kafka.internal:9092", "", "",
+                "KAFKA", "kafka.internal:9092", "", "", "",
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, false, S5_TOKEN, NEIGHBOR_TOKEN));
     }
@@ -128,6 +131,30 @@ class ProductionDependencyConfigurationValidatorTest {
                 "AMQP", "kafka.internal:9092", "", "",
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
+    }
+
+    @Test
+    void restSagaRequiresTheAuthoritativeClearingAccountUuid() {
+        IllegalStateException missing = assertThrows(IllegalStateException.class,
+                () -> ProductionDependencyConfigurationValidator.validate(
+                        S1_HTTPS, false, "", false,
+                        "REST", "", S2_REST_HTTPS, S2_TOKEN, "",
+                        S4_HTTPS, false, "s3-payment", "strong-s4-password",
+                        CALLBACK_JWKS_HTTPS, true, S5_TOKEN, NEIGHBOR_TOKEN));
+        assertTrue(missing.getMessage().contains("S2_REST_CLEARING_ACCOUNT_ID"));
+
+        assertThrows(IllegalStateException.class,
+                () -> ProductionDependencyConfigurationValidator.validate(
+                        S1_HTTPS, false, "", false,
+                        "REST", "", S2_REST_HTTPS, S2_TOKEN, "not-a-uuid",
+                        S4_HTTPS, false, "s3-payment", "strong-s4-password",
+                        CALLBACK_JWKS_HTTPS, true, S5_TOKEN, NEIGHBOR_TOKEN));
+
+        assertDoesNotThrow(() -> ProductionDependencyConfigurationValidator.validate(
+                S1_HTTPS, false, "", false,
+                "REST", "", S2_REST_HTTPS, S2_TOKEN, S2_CLEARING_ACCOUNT_ID,
+                S4_HTTPS, false, "s3-payment", "strong-s4-password",
+                CALLBACK_JWKS_HTTPS, true, S5_TOKEN, NEIGHBOR_TOKEN));
     }
 
     @Test
