@@ -241,58 +241,33 @@ public class S2RestMutationService {
         }
         HoldOperation hold = holdOperations.findByTransferId(transfer.id()).orElse(null);
         if (hold == null || !"APPLIED".equals(hold.status())
-                || !expectedHoldId.equals(hold.holdId())
-                || !transfer.sourceAccountId().equals(extractHoldAccount(hold))
-                || !transfer.id().equals(extractHoldTransfer(hold))
-                || transfer.amount() != extractHoldAmount(hold)
-                || !"IRR".equals(extractHoldCurrency(hold))) {
+                || !transfer.id().equals(hold.transferId())
+                || !expectedHoldId.equals(hold.holdId())) {
             throw new S2RestOperationsClient.S2RestOutcomeUnknownException(
-                    "S2 mutation does not match the persisted applied Hold and transfer facts");
+                    "S2 mutation does not match a persisted applied Hold");
         }
-    }
 
-    private UUID extractHoldAccount(HoldOperation hold) {
+        final HoldResponse receipt;
         try {
-            return mapper.readValue(hold.responseBody(), HoldResponse.class).accountId();
+            receipt = mapper.readValue(hold.responseBody(), HoldResponse.class);
         } catch (Exception ex) {
             throw new S2RestOperationsClient.S2RestOutcomeUnknownException(
                     "Persisted S2 Hold receipt cannot be decoded", ex);
         }
-    }
-
-    private UUID extractHoldTransfer(HoldOperation hold) {
-        try {
-            return mapper.readValue(hold.responseBody(), HoldResponse.class).transferId();
-        } catch (Exception ex) {
+        if (receipt == null || !expectedHoldId.equals(receipt.holdId())
+                || !transfer.id().equals(receipt.transferId())
+                || !transfer.sourceAccountId().equals(receipt.accountId())
+                || receipt.amount() == null || receipt.amount().amount() != transfer.amount()
+                || !"IRR".equals(receipt.amount().currency())
+                || !"ACTIVE".equals(receipt.status())) {
             throw new S2RestOperationsClient.S2RestOutcomeUnknownException(
-                    "Persisted S2 Hold receipt cannot be decoded", ex);
-        }
-    }
-
-    private long extractHoldAmount(HoldOperation hold) {
-        try {
-            HoldResponse response = mapper.readValue(hold.responseBody(), HoldResponse.class);
-            return response.amount() == null ? -1 : response.amount().amount();
-        } catch (Exception ex) {
-            throw new S2RestOperationsClient.S2RestOutcomeUnknownException(
-                    "Persisted S2 Hold receipt cannot be decoded", ex);
-        }
-    }
-
-    private String extractHoldCurrency(HoldOperation hold) {
-        try {
-            HoldResponse response = mapper.readValue(hold.responseBody(), HoldResponse.class);
-            return response.amount() == null ? null : response.amount().currency();
-        } catch (Exception ex) {
-            throw new S2RestOperationsClient.S2RestOutcomeUnknownException(
-                    "Persisted S2 Hold receipt cannot be decoded", ex);
+                    "Persisted S2 Hold receipt does not match immutable S3 transfer facts");
         }
     }
 
     private HoldResponse validateRelease(HoldResponse response, Transfer transfer, UUID holdId) {
-        HoldResponse validated = client.validateReleaseResponse(response, transfer.id(), holdId,
+        return client.validateReleaseResponse(response, transfer.id(), holdId,
                 transfer.sourceAccountId(), transfer.amount());
-        return validated;
     }
 
     private CaptureResponse validateCapture(CaptureResponse response, Transfer transfer,
