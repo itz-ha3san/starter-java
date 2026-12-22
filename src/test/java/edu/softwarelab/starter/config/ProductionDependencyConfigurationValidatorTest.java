@@ -114,6 +114,32 @@ class ProductionDependencyConfigurationValidatorTest {
     }
 
     @Test
+    void productionKafkaBootstrapRejectsInvalidPortsAndWildcardIpv6() {
+        for (String endpoint : java.util.List.of(
+                "kafka.internal:",
+                "kafka.internal:abc",
+                "kafka.internal:0",
+                "kafka.internal:65536",
+                "[::]:9092")) {
+            assertThrows(IllegalStateException.class,
+                    () -> validate(S1_HTTPS, false, "", false,
+                            "KAFKA", endpoint, "", "",
+                            S4_HTTPS, false, "s3-payment", "strong-s4-password",
+                            CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN),
+                    "must reject unsafe Kafka endpoint: " + endpoint);
+        }
+    }
+
+    @Test
+    void restHoldMustOutliveTheMaximumS5InquiryWindowWithRecoveryBuffer() {
+        assertDoesNotThrow(() -> ProductionDependencyConfigurationValidator.requireRestHoldTtl(10_800));
+        assertThrows(IllegalStateException.class,
+                () -> ProductionDependencyConfigurationValidator.requireRestHoldTtl(7_200));
+        assertThrows(IllegalStateException.class,
+                () -> ProductionDependencyConfigurationValidator.requireRestHoldTtl(900));
+    }
+
+    @Test
     void requiresTheSelectedS2TransportConfiguration() {
         assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
                 "KAFKA", "", "", "",
