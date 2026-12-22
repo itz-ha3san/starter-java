@@ -36,7 +36,7 @@ S3 Payment (Spring Boot) ──┬── REST → S1 (auth/me + transfer-check)
 
 فایل `env.example` قالب متغیرهای محیطی است؛ آن را به `.env` کپی کنید و مقادیر واقعی را فقط در محیط محلی یا secret store قرار دهید. هیچ secret واقعی نباید commit شود.
 
-برای webhook ورودی S5 و endpoint وضعیت همسایه، دو secret مستقل و حداقل ۳۲ کاراکتری تنظیم کنید: `S5_WEBHOOK_BEARER_TOKEN` و `S3_NEIGHBOR_STATUS_BEARER_TOKEN`. secret مربوط به webhook باید از مسیر امن با تیم S5 مشترک شود. این مقادیر را در Git یا issue قرار ندهید.
+برای webhook ورودی S5 و endpoint وضعیت همسایه، دو secret مستقل و حداقل ۳۲ کاراکتری تنظیم کنید: `S5_WEBHOOK_BEARER_TOKEN` و `S3_NEIGHBOR_STATUS_BEARER_TOKEN`. secret مربوط به webhook باید از مسیر امن با تیم S5 مشترک شود. این مقادیر را در Git یا issue قرار ندهید. مقدارها باید متفاوت باشند؛ endpointها در صورت نبود secret با پاسخ 503 fail-closed می‌شوند و token نامعتبر 401 می‌گیرد.
 
 | متغیر | مقدار نمونه | کاربرد و محدودیت |
 |---|---|---|
@@ -251,17 +251,14 @@ curl -sS -i -H "Authorization: Bearer $S3_NEIGHBOR_STATUS_BEARER_TOKEN" http://l
 
 ### Provider-side API tests (committed to `main`)
 
-Class: `edu.softwarelab.starter.api.NeighborTransferStatusControllerTest`
+Classes:
+- `edu.softwarelab.starter.api.NeighborTransferStatusControllerMvcTest` — HTTP binding, service-token authentication, 401 before DB access, and minimal 200/404 responses.
+- `edu.softwarelab.starter.api.NeighborTransferStatusControllerTest` — direct controller behavior with a valid and invalid service token.
 
-| Test name | Path | Expected |
-|-----------|------|----------|
-| `requiresNeighborServiceAuthenticationBeforeReadingTransfer` | Missing/invalid Bearer token is rejected before DB access |
-| `returnsMinimalSnapshotForAuthenticatedNeighbor` | Valid token returns `200 OK` with the minimal transfer snapshot |
-
-Run them with:
+Run both with:
 
 ```bash
-mvn -Dtest=NeighborTransferStatusControllerTest test
+mvn -Dtest=NeighborTransferStatusControllerMvcTest,NeighborTransferStatusControllerTest test
 ```
 
 ### OpenAPI
