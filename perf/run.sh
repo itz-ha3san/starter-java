@@ -81,7 +81,18 @@ for ((i=1;i<=runs;i++)); do
   fi
   # Reset counters and the local S4 idempotency cache only after the previous
   # run's outbox was drained; this makes neighbour statistics specific to run i.
-  if ! curl --noproxy '*' --connect-timeout 2 --max-time 5 -fsS -X POST http://localhost:9000/stub/stats/reset >/dev/null; then
+  # A 409 means a dispatcher still has an S4 request in flight; retry briefly
+  # instead of failing the whole measurement setup.
+  reset_ok=0
+  for attempt in 1 2 3 4 5; do
+    if curl --noproxy '*' --connect-timeout 2 --max-time 5 -fsS -X POST http://localhost:9000/stub/stats/reset >/dev/null; then
+      reset_ok=1
+      break
+    fi
+    echo "Waiting for local neighbour stub to finish in-flight work before run $i ($attempt/5)."
+    sleep 1
+  done
+  if [[ "$reset_ok" != "1" ]]; then
     fail_dataset_setup "Could not reset the local neighbour stub before run $i."
   fi
   echo "=== run $i of $runs: $script"
