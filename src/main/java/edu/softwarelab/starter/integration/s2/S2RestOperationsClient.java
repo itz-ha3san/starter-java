@@ -263,7 +263,7 @@ public class S2RestOperationsClient {
         long debitTotal = 0;
         long creditTotal = 0;
         for (JournalLineResponse line : lines) {
-            if (line == null || line.lineNo() < 1 || !lineNumbers.add(line.lineNo())
+            if (line == null || !lineNumbers.add(line.lineNo())
                     || line.accountId() == null || line.amount() <= 0) {
                 throw new S2RestOutcomeUnknownException("S2 Capture returned an invalid journal line");
             }
