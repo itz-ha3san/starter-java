@@ -318,7 +318,7 @@ public class S5InquiryResultService {
 
     private ExternalTransferResultData convertData(Object data) {
         try {
-            return objectMapper.convertValue(data, ExternalTransferResultData.class);
+            return ExternalTransferResultData.fromContract(data, objectMapper);
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException("S5 inquiry data does not match ExternalTransferSnapshot", ex);
         }
