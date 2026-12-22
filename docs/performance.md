@@ -130,10 +130,10 @@ PR #123 مسیر S4 را از Dispatcher ترتیبی Kafka جدا کرد و ب�
 
 | شاخص | اندازه / امتیاز |
 |---|---:|
-| JavaScript اصلی | 248.54 kB خام / 77.02 kB gzip |
-| CSS | 7.05 kB خام / 2.10 kB gzip |
-| HTML | 0.69 kB خام / 0.43 kB gzip |
-| Lighthouse Performance | 100 |
+| JavaScript اصلی | 248.54 kB خام / 77.02 kB gzip (پیش از `#124`) → **313.22 kB خام / 93.93 kB gzip (فعلی)** |
+| CSS | 7.05 kB خام / 2.10 kB gzip (پیش از `#124`) → **46.85 kB خام / 9.64 kB gzip (فعلی)** |
+| HTML | 0.69 kB خام / 0.43 kB gzip → 0.72 kB خام / 0.46 kB gzip |
+| Lighthouse Performance | 100 (اندازه‌گیری ۲۰ دسامبر؛ پیش از تغییر UI در `#124`) |
 | Accessibility | 100 |
 | Best Practices | 100 |
 | SEO | 63 |
@@ -142,7 +142,7 @@ PR #123 مسیر S4 را از Dispatcher ترتیبی Kafka جدا کرد و ب�
 | CLS | 0 |
 | تعداد درخواست در Capture موجود | 5 |
 
-امتیاز SEO برابر 63 به‌علت Disallow: / در robots.txt محیط CI است و امتیاز SEO Production محسوب نمی‌شود. Capture موجود پنج درخواست اولیه دارد و در آن XHR/Fetch زنجیره‌ای ثبت نشده است.
+امتیاز SEO برابر 63 به‌علت Disallow: / در robots.txt محیط CI است و امتیاز SEO Production محسوب نمی‌شود. Capture موجود پنج درخواست اولیه دارد و در آن XHR/Fetch زنجیره‌ای ثبت نشده است. عددهای Lighthouse و Waterfall فعلی مربوط به بستهٔ پیش از `#124` بوده و روی بستهٔ فعلی بازاندازی نشده‌اند؛ CI در هر Run آزمون Lighthouse Mobile و Waterfall را اجرا و Artifact `s3-frontend-lighthouse-mobile` را منتشر می‌کند.
 
 صفحهٔ تاریخچه در frontend/src/pages/HistoryPage.tsx از limit=20، cursor و next_cursor و دکمهٔ «نمایش موارد بیشتر» استفاده می‌کند و OFFSET ندارد. دو Health probe صفحهٔ اصلی در frontend/src/lib/health.ts با Promise.all هم‌زمان اجرا می‌شوند.
 
