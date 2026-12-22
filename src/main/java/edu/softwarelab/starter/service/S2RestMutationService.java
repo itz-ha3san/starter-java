@@ -191,16 +191,18 @@ public class S2RestMutationService {
             if (!"APPLIED".equals(applied.status())) {
                 throw new IllegalStateException("S2 operation result did not become APPLIED");
             }
-            return readResponse(applied, responseType);
+            return validate.apply(readResponse(applied, responseType));
         } catch (S2RestOperationsClient.S2RestMutationRejectedException ex) {
             RestOperation latest = operations.markRejected(persisted.transferId(), persisted.operation(),
                     ex.httpStatus() + ":" + ex.code());
-            if ("APPLIED".equals(latest.status())) return readResponse(latest, responseType);
+            if ("APPLIED".equals(latest.status())) {
+                return validate.apply(readResponse(latest, responseType));
+            }
             throw ex;
         } catch (S2RestOperationsClient.S2RestAuthenticationException ex) {
             RestOperation latest = markUnknownSafely(persisted,
                     "AUTHENTICATION_FAILED_HTTP_" + ex.httpStatus(), ex);
-            return resolveConcurrentResultOrThrow(latest, responseType, ex);
+            return resolveConcurrentResultOrThrow(latest, responseType, validate, ex);
         } catch (S2RestOperationsClient.S2RestOutcomeUnknownException ex) {
             RestOperation latest = markUnknownSafely(persisted, "OUTCOME_UNKNOWN", ex);
             return resolveConcurrentResultOrThrow(latest, responseType, ex);
@@ -294,8 +296,11 @@ public class S2RestMutationService {
     }
 
     private <T> T resolveConcurrentResultOrThrow(RestOperation latest, Class<T> responseType,
+                                                  Function<T, T> validate,
                                                   RuntimeException original) {
-        if ("APPLIED".equals(latest.status())) return readResponse(latest, responseType);
+        if ("APPLIED".equals(latest.status())) {
+            return validate.apply(readResponse(latest, responseType));
+        }
         if ("REJECTED".equals(latest.status())) throw rejected(latest);
         throw original;
     }
