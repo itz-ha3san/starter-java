@@ -201,8 +201,8 @@ class S5SettlementResultServiceTest {
                 () -> service.receive(EVENT_ID, envelope("APPLIED", "SETTLED",
                         Map.of("external_reference", "S5-REF-CHANGED"))));
 
-        verify(transfers, never()).registerProcessedEvent(eq("S5"), any(UUID.class),
-                eq(TRANSFER_ID), anyString());
+        // The inbox claim happens before payload validation and rolls back with the transaction on rejection.
+        verify(transfers).registerProcessedEvent(eq("S5"), eq(EVENT_ID), eq(TRANSFER_ID), anyString());
         verify(transfers, never()).registerS5FinalDecision(any(), anyString(), any(), anyString());
         verify(transfers, never()).updateExternalReferenceAndStatus(any(), any(), any(), anyLong());
         verify(outbox, never()).enqueue(any(), any(), anyString(), anyString(), anyString());
