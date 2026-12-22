@@ -10,7 +10,11 @@ COPY .mvn-settings.xml /root/.m2/settings.xml
 
 COPY pom.xml ./
 COPY src ./src
-RUN mvn -B package -DskipTests
+# Retry transient mirror/network errors (Iran-friendly mirror chain in settings.xml).
+RUN mvn -B -U package -DskipTests \
+    -Dmaven.wagon.http.retryHandler.count=5 \
+    -Daether.connector.resumeDownloads=true \
+    -Daether.connector.http.reuseConnections=false
 
 # Official Apache Kafka image, republished to GHCR by the release workflow.
 # The default Docker build target remains the application runtime below.
