@@ -340,6 +340,64 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /transfers/{transactionId}/risk-decision:
+    post:
+      operationId: receiveS4ManualRiskDecision
+      summary: Receive an authenticated S4 manual risk decision
+      description: >-
+        S4 delivers the final APPROVE or REJECT decision for an existing
+        RISK_MANUAL_REVIEW transfer. The callback is authenticated with the
+        dedicated S4 callback RS256 JWT and S4-specific pinned JWKS; it must
+        not use a customer JWT or the S3-to-S4 service credential. The delivery
+        UUID is the Idempotency-Key and is also the durable delivery identity.
+      tags: [webhooks]
+      security:
+        - s4CallbackAuth: []
+      parameters:
+        - name: transactionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Canonical UUIDv7 delivery_id; reused unchanged for retries.
+          schema:
+            type: string
+            format: uuid
+        - name: X-Correlation-ID
+          in: header
+          required: true
+          description: Original transfer correlation ID, propagated through the review callback.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/S4ManualRiskDecisionRequest'
+      responses:
+        '200':
+          description: The decision was durably applied or recognized as a duplicate.
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Review expired or callback conflicts with the current review.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /transfers/{id}/status:
     get:
       operationId: getTransferStatus
@@ -825,9 +883,7 @@ components:
                 format: uuid
               rule_revision:
                 type: integer
-                minimum: 1
-              rule_snapshot:
-                type: object
+              rule_snapshot: {}
             required: [code, message]
       required: [decision_id, transaction_id, decision, evaluated_at, reasons]
     S5SettlementResultEnvelope:
