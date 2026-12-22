@@ -131,6 +131,14 @@ class ProductionDependencyConfigurationValidatorTest {
     }
 
     @Test
+    void productionRestTransportRequiresExplicitProviderV3ContractAcceptance() {
+        assertDoesNotThrow(() -> ProductionDependencyConfigurationValidator.requireRestContractAccepted(true));
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> ProductionDependencyConfigurationValidator.requireRestContractAccepted(false));
+        assertTrue(error.getMessage().contains("S2 v3 REST contract"));
+    }
+
+    @Test
     void restHoldMustOutliveTheMaximumS5InquiryWindowWithRecoveryBuffer() {
         assertDoesNotThrow(() -> ProductionDependencyConfigurationValidator.requireRestHoldTtl(10_800));
         assertThrows(IllegalStateException.class,
