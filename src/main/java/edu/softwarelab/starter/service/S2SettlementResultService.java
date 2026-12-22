@@ -178,9 +178,24 @@ public class S2SettlementResultService {
                     envelope.getMessageId());
             return;
         }
-        if (!steps.recordResult(transferId, expectedStep, outcome, resultJson)) {
+
+        boolean invalidOperationError = ("REJECTED".equals(outcome) || "UNKNOWN".equals(outcome))
+                && !isValidOperationError(envelope);
+        String persistedOutcome = invalidOperationError ? "UNKNOWN" : outcome;
+        if (!steps.recordResult(transferId, expectedStep, persistedOutcome, resultJson)) {
             audit(transferId, TransferEventType.S2_RESULT_UNKNOWN, envelope,
                     Map.of("reason", "late result ignored because saga step is already terminal"));
+            return;
+        }
+
+        if (invalidOperationError) {
+            // A malformed REJECTED must never start compensation or mark a
+            // transfer failed. Preserve it as UNKNOWN and wait for a valid
+            // provider result/inquiry under the same logical operation.
+            audit(transferId, TransferEventType.S2_RESULT_UNKNOWN, envelope,
+                    Map.of("reason", "invalid OperationError schema, code or correlation binding; rejection was not trusted"));
+            log.warn("S2 {} result has an invalid OperationError; retained as UNKNOWN transfer={} message_id={}",
+                    outcome, transferId, envelope.getMessageId());
             return;
         }
 
@@ -351,6 +366,54 @@ public class S2SettlementResultService {
                     Map.of("reason", "S2 rejected or could not confirm release; transfer remains non-terminal"));
             default -> log.warn("Rejected S2 result for unknown step: {}", envelope.getMessageType());
         }
+    }
+
+    /**
+     * Enforces the S2 v3 OperationError contract before a REJECTED/UNKNOWN
+     * result can influence saga state. A rejected result is definitive only
+     * when its complete machine-readable problem identity is consistent.
+     */
+    private boolean isValidOperationError(MessageEnvelope envelope) {
+        Map<String, Object> error = envelope.getError();
+        if (error == null || !error.keySet().equals(java.util.Set.of(
+                "code", "retryable", "public_message", "problem"))) {
+            return false;
+        }
+        Object rawCode = error.get("code");
+        Object retryable = error.get("retryable");
+        Object rawPublicMessage = error.get("public_message");
+        Object rawProblem = error.get("problem");
+        if (!(rawCode instanceof String code) || code.isBlank()
+                || !(retryable instanceof Boolean)
+                || !(rawPublicMessage instanceof String publicMessage) || publicMessage.isBlank()
+                || !(rawProblem instanceof Map<?, ?> problem)) {
+            return false;
+        }
+
+        Object rawType = problem.get("type");
+        Object rawTitle = problem.get("title");
+        Object rawStatus = problem.get("status");
+        Object rawProblemCode = problem.get("code");
+        Object rawDetail = problem.get("detail");
+        Object rawCorrelationId = problem.get("correlation_id");
+        if (!(rawType instanceof String type) || type.isBlank()
+                || !(rawTitle instanceof String title) || title.isBlank()
+                || !(rawStatus instanceof Number status)
+                || !(rawProblemCode instanceof String problemCode)
+                || !(rawDetail instanceof String detail) || detail.isBlank()
+                || !(rawCorrelationId instanceof String problemCorrelationId)) {
+            return false;
+        }
+        try {
+            if (!java.net.URI.create(type).isAbsolute()) return false;
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+        double statusValue = status.doubleValue();
+        return statusValue == Math.rint(statusValue)
+                && statusValue >= 400 && statusValue <= 599
+                && code.equals(problemCode)
+                && envelope.getCorrelationId().toString().equals(problemCorrelationId);
     }
 
     private String dataStatus(MessageEnvelope envelope) {
