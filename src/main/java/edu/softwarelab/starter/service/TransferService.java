@@ -18,6 +18,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 import edu.softwarelab.starter.domain.Transfer;
@@ -62,6 +64,7 @@ public class TransferService {
     private final OutboxRepository outboxRepository;
     private final ObjectMapper objectMapper;
     private final S1TransferAccountCheckService s1TransferAccountCheckService;
+    private final TransactionTemplate writeTransactionTemplate;
 
     /** Backward-compatible constructor for isolated legacy service tests. */
     public TransferService(TransferRepository transferRepository,
@@ -70,7 +73,7 @@ public class TransferService {
         this(transferRepository, outboxRepository, objectMapper, null);
     }
 
-    @Autowired
+    /** Constructor retained for unit tests and non-Spring callers. */
     public TransferService(TransferRepository transferRepository,
                            OutboxRepository outboxRepository,
                            ObjectMapper objectMapper,
@@ -79,6 +82,24 @@ public class TransferService {
         this.outboxRepository = outboxRepository;
         this.objectMapper = objectMapper;
         this.s1TransferAccountCheckService = s1TransferAccountCheckService;
+        this.writeTransactionTemplate = null;
+    }
+
+    /**
+     * Production constructor. The write transaction is opened only after the
+     * synchronous S1 ownership/account checks have completed.
+     */
+    @Autowired
+    public TransferService(TransferRepository transferRepository,
+                           OutboxRepository outboxRepository,
+                           ObjectMapper objectMapper,
+                           S1TransferAccountCheckService s1TransferAccountCheckService,
+                           PlatformTransactionManager transactionManager) {
+        this.transferRepository = transferRepository;
+        this.outboxRepository = outboxRepository;
+        this.objectMapper = objectMapper;
+        this.s1TransferAccountCheckService = s1TransferAccountCheckService;
+        this.writeTransactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     /* -----------------------------------------------------------------
@@ -162,7 +183,6 @@ public class TransferService {
      * Backward-compatible production entry point. Owner-aware HTTP paths use
      * the overload below; existing callers still provide the S1 customer token.
      */
-    @Transactional
     public Transfer createTransfer(CreateTransferRequest req,
                                    String idempotencyKey,
                                    UUID correlationId,
@@ -174,7 +194,6 @@ public class TransferService {
      * Owner-aware production entry point. The authenticated identity is
      * persisted in the transfer INSERT and is never inferred from bank details.
      */
-    @Transactional
     public Transfer createTransfer(CreateTransferRequest req,
                                    String idempotencyKey,
                                    UUID correlationId,
@@ -211,7 +230,15 @@ public class TransferService {
         if (!"IRR".equals(checked.currency())) {
             throw new IllegalStateException("S1 returned an unsupported account currency");
         }
-        return createTransferInternal(req, idempotencyKey, correlationId, checked, true, ownerId);
+        // Do not hold a JDBC connection or database transaction while waiting
+        // for the S1 HTTP dependency. The second idempotency lookup and every
+        // durable write remain atomic inside this short write transaction.
+        if (writeTransactionTemplate == null) {
+            // Compatibility path for plain unit tests/non-Spring construction.
+            return createTransferInternal(req, idempotencyKey, correlationId, checked, true, ownerId);
+        }
+        return writeTransactionTemplate.execute(status ->
+                createTransferInternal(req, idempotencyKey, correlationId, checked, true, ownerId));
     }
 
     private Transfer createTransferInternal(CreateTransferRequest req,
