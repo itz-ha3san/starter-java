@@ -1,0 +1,3 @@
+# Synthetic deterministic HMAC fixture used by WebhookSignatureTest.sharedTestVectorMatchesContract.
+# This is a public test-only value, not a deployed credential; the shared contract vector must remain reproducible.
+dc214e69d40b9b2698b9272ce43afd13c11e2556:src/test/java/edu/softwarelab/starter/security/WebhookSignatureTest.java:generic-api-key:64
