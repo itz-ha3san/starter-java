@@ -43,7 +43,7 @@ jobs:
 
       - name: Regenerate npm lockfile with patched dependency versions
         working-directory: frontend
-        run: npm install --package-lock-only --ignore-scripts
+        run: npm audit fix --package-lock-only --ignore-scripts
 
       - name: Upload regenerated frontend lockfile
         if: always()
