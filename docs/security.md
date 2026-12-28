@@ -38,3 +38,16 @@ The Trivy HIGH/CRITICAL scan is newly enabled. Findings are not waived by defaul
 - Verify that the deployed S5 and S3 instances receive the same current webhook secret through an approved secret channel.
 - Remove the previous webhook key after the rotation overlap window.
 - Keep production service-to-service traffic encrypted; local Compose PLAINTEXT is a development-only accepted risk.
+
+
+## Browser security headers and CORS
+
+The frontend Nginx server applies the shared `frontend/security-headers.conf` snippet to every response location, including the SPA, fingerprinted assets, API proxy, health/readiness proxy, robots file, and static images. It sends:
+
+- Content Security Policy with same-origin defaults, no plugins/objects, no framing, and no external script or connection origins.
+- `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: strict-origin-when-cross-origin`.
+- Restrictive `Permissions-Policy`, `Cross-Origin-Opener-Policy`, and `Cross-Origin-Resource-Policy`.
+
+The application is same-origin by default: frontend Nginx proxies `/api/` to S3, so `S3_CORS_ALLOWED_ORIGINS` is empty in the checked-in `env.example`. If a separately hosted trusted browser client is required, set `S3_CORS_ALLOWED_ORIGINS` to a comma-separated list of exact `http://` or `https://` origins (including any required port, without a path). Wildcards, credentials, and arbitrary request headers are not allowed. The allowlist applies only to `/api/**`; it does not change health/readiness reachability or service-to-service authentication.
+
+CI verifies the browser security headers on the served frontend and confirms an untrusted cross-origin preflight receives no `Access-Control-Allow-Origin` response header. Unit tests cover exact allowlist matching, default deny, wildcard rejection, and invalid origin forms.
