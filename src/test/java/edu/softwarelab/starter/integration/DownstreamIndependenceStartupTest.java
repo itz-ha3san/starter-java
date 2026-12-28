@@ -80,8 +80,9 @@ class DownstreamIndependenceStartupTest {
         registry.add("S4_CALLBACK_JWKS_URI",
                 () -> "https://risk.unavailable.invalid/.well-known/callback-jwks.json");
 
-        registry.add("S5_WEBHOOK_BEARER_TOKEN",
-                () -> "s5-test-webhook-token-not-a-production-secret");
+        // Production startup now requires the HMAC webhook secret (not the retired Bearer token).
+        registry.add("S5_TO_S3_WEBHOOK_SECRET",
+                () -> "s5-webhook-test-secret-not-for-production-32chars");
         registry.add("S3_NEIGHBOR_STATUS_BEARER_TOKEN",
                 () -> "neighbor-test-status-token-not-a-real-secret");
 
