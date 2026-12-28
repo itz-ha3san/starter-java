@@ -243,6 +243,13 @@ jobs:
           grep -Eiq "^Content-Security-Policy:.*default-src 'self'" "$security_headers"
           grep -Eiq '^Permissions-Policy:' "$security_headers"
 
+          # The same headers must survive Nginx proxy locations too.
+          api_response_headers="$(mktemp)"
+          curl --connect-timeout 2 --max-time 10 -fsS -D "$api_response_headers" -o /dev/null http://127.0.0.1:3000/health
+          grep -Eiq '^X-Content-Type-Options: *nosniff' "$api_response_headers"
+          grep -Eiq '^X-Frame-Options: *DENY' "$api_response_headers"
+          grep -Eiq "^Content-Security-Policy:.*default-src 'self'" "$api_response_headers"
+
           # Verify the Nginx API proxy does not grant an untrusted browser origin.
           cors_headers="$(mktemp)"
           curl --connect-timeout 2 --max-time 10 -sS -X OPTIONS \
