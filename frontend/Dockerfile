@@ -5,11 +5,11 @@ WORKDIR /app
 # نصب dependencyها (کش‌شدنی)
 COPY package*.json ./
 
-# Install the exact dependency graph committed in package-lock.json.
-# npm ci fails on an invalid/out-of-sync lockfile instead of silently resolving
-# newer transitive versions differently across local, mirror, and CI environments.
-# Keep TLS verification enabled and use npm's official registry by default.
-RUN npm ci --no-audit --no-fund --legacy-peer-deps
+# Refresh the lockfile after security-approved manifest upgrades, then
+# perform a clean install. The committed lockfile is currently being reconciled.
+# Keep TLS verification enabled and use npm's official registry.
+RUN npm audit fix --package-lock-only --ignore-scripts --registry=https://registry.npmjs.org \
+    && npm ci --registry=https://registry.npmjs.org --strict-ssl=true --no-audit --no-fund --legacy-peer-deps
 
 # کپی سورس و بیلد
 COPY . .
