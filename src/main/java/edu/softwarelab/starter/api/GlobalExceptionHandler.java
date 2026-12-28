@@ -102,6 +102,21 @@ public class GlobalExceptionHandler {
                 "The internal service endpoint is not configured for authenticated access");
     }
 
+    @ExceptionHandler(edu.softwarelab.starter.security.S5WebhookSignatureVerifier.UnauthorizedWebhookSignatureException.class)
+    public ResponseEntity<ProblemDetail> handleS5WebhookAuthentication(
+            edu.softwarelab.starter.security.S5WebhookSignatureVerifier.UnauthorizedWebhookSignatureException ignored) {
+        return problem(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Webhook authentication failed",
+                "A valid webhook signature is required");
+    }
+
+    @ExceptionHandler(edu.softwarelab.starter.security.S5WebhookSignatureVerifier.WebhookSignatureConfigurationException.class)
+    public ResponseEntity<ProblemDetail> handleS5WebhookConfiguration(
+            edu.softwarelab.starter.security.S5WebhookSignatureVerifier.WebhookSignatureConfigurationException ignored) {
+        log.error("S5 to S3 webhook signing secret is not configured");
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Webhook authentication unavailable",
+                "The webhook receiver is not configured for authenticated access");
+    }
+
     @ExceptionHandler(S1CustomerIdentityResolver.AuthenticationException.class)
     public ResponseEntity<ProblemDetail> handleS1CustomerAuthentication(
             S1CustomerIdentityResolver.AuthenticationException ignored) {
