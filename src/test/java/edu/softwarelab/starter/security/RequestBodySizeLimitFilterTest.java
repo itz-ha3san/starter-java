@@ -9,12 +9,14 @@ import jakarta.servlet.FilterChain;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 class RequestBodySizeLimitFilterTest {
     private final RequestBodySizeLimitFilter filter =
-            new RequestBodySizeLimitFilter(32, () -> new ObjectMapper());
+            new RequestBodySizeLimitFilter(32, new DefaultListableBeanFactory().getBeanProvider(ObjectMapper.class));
 
     @Test
     void oversizedBodyReturns413ProblemAndNeverInvokesDownstreamChain() throws Exception {
