@@ -30,7 +30,7 @@ jobs:
           gitleaks version
 
       - name: Scan every reachable Git history
-        run: gitleaks git --log-opts="--all" --redact --exit-code 1 .
+        run: gitleaks git --log-opts="--all" --redact --verbose --gitleaks-ignore-path .gitleaksignore --exit-code 1 .
 
   dependency-scan:
     name: Dependency vulnerabilities (Maven + npm)
@@ -51,3 +51,5 @@ jobs:
           ignore-unfixed: false
           exit-code: '1'
           format: table
+        env:
+          TRIVY_INCLUDE_DEV_DEPS: 'true'
