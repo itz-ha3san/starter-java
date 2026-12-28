@@ -30,7 +30,7 @@ import edu.softwarelab.starter.messaging.dto.AssessRiskData;
  * {@link org.springframework.kafka.core.KafkaTemplate.SendResult} future that
  * is logged on success and failure. The TransferService does not block the HTTP
  * request on the broker ack — the saga continues asynchronously when S4's
- * reply arrives on the result topic (consumed by {@link S4ResultConsumer}).
+ * reply arrives via the signed HTTP callback endpoint.
  */
 @Component
 public class S4RiskAssessmentProducer {

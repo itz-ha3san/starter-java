@@ -326,6 +326,12 @@ public class GlobalExceptionHandler {
                 "The event id was already used with a different transfer or payload");
     }
 
+    @ExceptionHandler(edu.softwarelab.starter.service.OperatorReviewService.InvalidOperatorActionException.class)
+    public ResponseEntity<ProblemDetail> handleInvalidOperatorAction(
+            edu.softwarelab.starter.service.OperatorReviewService.InvalidOperatorActionException ex) {
+        return problem(HttpStatus.CONFLICT, "CONFLICT", "Invalid operator action", ex.getMessage());
+    }
+
     @ExceptionHandler(IdempotencyKeyReusedException.class)
     public ResponseEntity<ProblemDetail> handleIdempotencyKeyReused(IdempotencyKeyReusedException ex) {
         return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED", "Idempotency key reused",
