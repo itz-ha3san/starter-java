@@ -80,7 +80,7 @@ Authentication failures use 401. Missing server-side credentials/configuration f
 ## 5. Accepted risks and known gaps
 
 1. **Plaintext inside local Compose:** the local Compose Kafka listeners use PLAINTEXT and the sample stack is a development topology. Do not treat this as a production network design; production service traffic must use the deployment platform's private networking and transport encryption.
-2. **No application-level request-body size cap verified:** this review did not find an S3-specific configured maximum body size or a corresponding 413 attack test. Enforce a limit at the application/proxy boundary and add a test before treating oversized-body protection as complete.
+2. **Request body size:** the application enforces a configurable 1 MiB cap before MVC processing and returns 413 without invoking downstream handlers; this is covered by RequestBodySizeLimitFilterTest.
 3. **BOLA coverage:** customer status has an explicit cross-owner-vs-missing 404 test, and PostgreSQL integration tests verify owner-scoped history and detail lookup. Keep these tests in the required CI suite.
 4. **Mass assignment:** the request DTO excludes protected state fields and the MVC attack test verifies that client-supplied owner_id, status, and balance values do not reach the service.
 5. **Rate limiting:** no application-level rate-limiting control was verified in this repository. Apply rate limits at the edge/API gateway according to deployment requirements.
