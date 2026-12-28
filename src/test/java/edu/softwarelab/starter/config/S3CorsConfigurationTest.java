@@ -3,6 +3,7 @@ package edu.softwarelab.starter.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
@@ -50,8 +51,14 @@ class S3CorsConfigurationTest {
     }
 
     private static CorsConfiguration corsFor(String origins) {
-        CorsRegistry registry = new CorsRegistry();
+        TestCorsRegistry registry = new TestCorsRegistry();
         new S3CorsConfiguration(origins).addCorsMappings(registry);
-        return registry.getCorsConfigurations().get("/api/**");
+        return registry.configurations().get("/api/**");
+    }
+
+    private static final class TestCorsRegistry extends CorsRegistry {
+        Map<String, CorsConfiguration> configurations() {
+            return super.getCorsConfigurations();
+        }
     }
 }
