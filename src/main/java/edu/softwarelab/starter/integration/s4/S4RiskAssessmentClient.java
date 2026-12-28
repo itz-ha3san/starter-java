@@ -100,7 +100,10 @@ public class S4RiskAssessmentClient {
                 };
         requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
         requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
-        this.restClient = builder.requestFactory(requestFactory).baseUrl(endpoint.toString()).build();
+        this.restClient = builder
+                .requestFactory(new org.springframework.http.client.BufferingClientHttpRequestFactory(requestFactory))
+                .baseUrl(endpoint.toString())
+                .build();
         this.username = username == null ? "" : username;
         this.password = password == null ? "" : password;
         this.maxAttempts = maxAttempts;
