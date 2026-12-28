@@ -18,7 +18,12 @@ class RequestBodySizeLimitFilterTest {
 
     @Test
     void oversizedBodyReturns413ProblemAndNeverInvokesDownstreamChain() throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v1/transfers");
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v1/transfers") {
+            @Override
+            public long getContentLengthLong() {
+                return -1L; // Simulate chunked transfer with no declared Content-Length.
+            }
+        };
         request.setContentType("application/json");
         request.setContent("{\"amount\":123456789012345678901234567890}".getBytes(StandardCharsets.UTF_8));
         MockHttpServletResponse response = new MockHttpServletResponse();
