@@ -1,0 +1,40 @@
+# S3 Security Scan Record
+
+Last updated: 2026-12-28
+
+## Automated checks
+
+The Security workflow runs two independent jobs for pull requests and pushes to main:
+
+1. **Gitleaks** — checks every reachable Git ref/history (checkout uses fetch-depth 0; scanner uses git log --all).
+2. **Trivy dependency scan** — scans the repository filesystem for Maven and npm dependency vulnerabilities, failing on HIGH and CRITICAL findings.
+
+Workflow: .github/workflows/security.yml
+
+## Secret scan exceptions
+
+| Fingerprint | Location | Reason | Decision date |
+|---|---|---|---|
+| dc214e69d40b9b2698b9272ce43afd13c11e2556:src/test/java/edu/softwarelab/starter/security/WebhookSignatureTest.java:generic-api-key:64 | WebhookSignatureTest | Synthetic public HMAC test vector required for deterministic cross-team contract testing. | 2026-12-28 |
+| 23abeaa61a852bc18a5be51a458114b715290e42:stub/test_perf_stub.py:generic-api-key:60 | Performance stub | Test-only idempotency key string, not an authentication credential. | 2026-12-28 |
+| dbdc11799612351883691944b9b01bdb30a573f0:docs/contracts/source/s1-account.openapi.yaml:generic-api-key:70 | S1 OpenAPI example | Deliberately invalid JWT-shaped refresh-token placeholder ending in the literal word signature. | 2026-12-28 |
+| dbdc11799612351883691944b9b01bdb30a573f0:docs/contracts/source/s1-account.openapi.yaml:generic-api-key:742 | S1 OpenAPI example | Deliberately invalid JWT-shaped access-token placeholder; no valid signature or credential. | 2026-12-28 |
+| dbdc11799612351883691944b9b01bdb30a573f0:docs/contracts/source/s1-account.openapi.yaml:generic-api-key:743 | S1 OpenAPI example | Deliberately invalid JWT-shaped refresh-token placeholder; no valid signature or credential. | 2026-12-28 |
+| 9639ff62fd5226e4cfcad7ad97a08316533d2359:openapi/S1.yaml:generic-api-key:74 | Historical S1 OpenAPI example | Truncated JWT-like access-token placeholder ending with ellipsis, not a usable token. | 2026-12-28 |
+| 9351054680d7410c932cb1ec083665acba36053b:docs/resilience.md:generic-api-key:18 | Resilience documentation | Generic prose listing pending webhook auth/signature/key-rotation decisions; contains no key value. | 2026-12-28 |
+| 2273d61bd0f9f3f821793eeb454d572066099c01:env.example:generic-api-key:23 | Historical env.example | Empty S3_JWT_SECRET variable placeholder; no value was committed. Current env.example removes this obsolete setting. | 2026-12-28 |
+| 2273d61bd0f9f3f821793eeb454d572066099c01:src/test/java/edu/softwarelab/starter/security/JwtOwnerResolverTest.java:generic-api-key:20 | JWT owner resolver unit test | Fixed synthetic test key used only by the unit test; not used in runtime configuration. | 2026-12-28 |
+| ddfec6d1cddb75719c6d30fe9822993eb4271cb9:src/test/java/edu/softwarelab/starter/api/S4RiskDecisionCallbackControllerMvcTest.java:generic-api-key:114 | S4 callback MVC test | UUIDv7 idempotency marker deliberately supplied as invalid test input, not a secret. | 2026-12-28 |
+| ddfec6d1cddb75719c6d30fe9822993eb4271cb9:src/test/java/edu/softwarelab/starter/integration/s4/S4CallbackJwtVerifierTest.java:generic-api-key:19 | S4 callback verifier unit test | Fixed synthetic HMAC test key used only by unit tests; not provisioned to any environment. | 2026-12-28 |
+
+The exception is mirrored in .gitleaksignore with an explanatory comment. Do not add real credentials to the ignore file. Any real credential found in Git history must be revoked/rotated through its owning service and must not be treated as a false positive.
+
+## Dependency findings
+
+The Trivy HIGH/CRITICAL scan is newly enabled. Findings are not waived by default. For each accepted exception, record the exact vulnerability ID, affected package/version, reason it cannot currently be upgraded, compensating control, and review date here. Otherwise upgrade the dependency and retain the failing threshold.
+
+## Manual review items
+
+- Verify that the deployed S5 and S3 instances receive the same current webhook secret through an approved secret channel.
+- Remove the previous webhook key after the rotation overlap window.
+- Keep production service-to-service traffic encrypted; local Compose PLAINTEXT is a development-only accepted risk.

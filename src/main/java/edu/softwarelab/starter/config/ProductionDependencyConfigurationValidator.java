@@ -36,13 +36,15 @@ public final class ProductionDependencyConfigurationValidator {
             @Value("${s4.rsk.password:}") String s4Password,
             @Value("${s4.callback.jwks-uri:}") String s4CallbackJwksUri,
             S4CallbackJwtVerifier s4CallbackJwtVerifier,
-            @Value("${s5.webhook.bearer-token:}") String s5WebhookBearerToken,
+            @Value("${s5.webhook.current-secret:}") String s5WebhookCurrentSecret,
+            @Value("${s5.webhook.previous-secret:}") String s5WebhookPreviousSecret,
             @Value("${s3.neighbor.status-bearer-token:}") String neighborStatusBearerToken) {
         validate(s1BaseUrl, s1AllowInsecureHttp, s1OwnerJwksUri, ownerJwtAuthenticationEnabled,
                 s2Transport, kafkaBootstrapServers, s2RestBaseUrl, s2RestServiceToken,
                 s2RestClearingAccountId, s4BaseUrl, s4AllowInsecureHttp, s4Username, s4Password, s4CallbackJwksUri,
                 s4CallbackJwtVerifier != null && s4CallbackJwtVerifier.isConfigured(),
-                s5WebhookBearerToken, neighborStatusBearerToken);
+                s5WebhookCurrentSecret, neighborStatusBearerToken);
+        validatePreviousWebhookSecret(s5WebhookCurrentSecret, s5WebhookPreviousSecret, neighborStatusBearerToken);
         if (s2Transport != null && "REST".equalsIgnoreCase(s2Transport.trim())) {
             requireRestContractAccepted(s2RestContractAccepted);
             requireRestHoldTtl(s2RestHoldTtlSeconds);
@@ -65,7 +67,7 @@ public final class ProductionDependencyConfigurationValidator {
             String s4Password,
             String s4CallbackJwksUri,
             boolean s4CallbackJwtVerifierConfigured,
-            String s5WebhookBearerToken,
+            String s5WebhookCurrentSecret,
             String neighborStatusBearerToken) {
         if (s1AllowInsecureHttp) {
             throw new IllegalStateException("Production must not enable S1_ALLOW_INSECURE_HTTP");
@@ -90,11 +92,11 @@ public final class ProductionDependencyConfigurationValidator {
                     "Production requires a complete S4 callback RS256 verifier (JWKS, issuer, audience, subject, and safe clock skew)");
         }
 
-        requireSecret(s5WebhookBearerToken, "S5_WEBHOOK_BEARER_TOKEN");
+        requireSecret(s5WebhookCurrentSecret, "S5_TO_S3_WEBHOOK_SECRET");
         requireSecret(neighborStatusBearerToken, "S3_NEIGHBOR_STATUS_BEARER_TOKEN");
-        if (s5WebhookBearerToken.equals(neighborStatusBearerToken)) {
+        if (s5WebhookCurrentSecret.equals(neighborStatusBearerToken)) {
             throw new IllegalStateException(
-                    "S5_WEBHOOK_BEARER_TOKEN and S3_NEIGHBOR_STATUS_BEARER_TOKEN must be different secrets");
+                    "S5_TO_S3_WEBHOOK_SECRET and S3_NEIGHBOR_STATUS_BEARER_TOKEN must be different secrets");
         }
 
         String transport = s2Transport == null ? "" : s2Transport.trim().toUpperCase(java.util.Locale.ROOT);
@@ -106,6 +108,17 @@ public final class ProductionDependencyConfigurationValidator {
                 requireCanonicalUuid(s2RestClearingAccountId, "S2_REST_CLEARING_ACCOUNT_ID");
             }
             default -> throw new IllegalStateException("S2_TRANSPORT must be KAFKA or REST in production");
+        }
+    }
+
+
+    private static void validatePreviousWebhookSecret(
+            String currentSecret, String previousSecret, String neighborStatusSecret) {
+        if (previousSecret == null || previousSecret.isBlank()) return;
+        requireSecret(previousSecret, "S5_TO_S3_WEBHOOK_PREVIOUS_SECRET");
+        if (previousSecret.equals(currentSecret) || previousSecret.equals(neighborStatusSecret)) {
+            throw new IllegalStateException(
+                    "S5_TO_S3_WEBHOOK_PREVIOUS_SECRET must differ from the current webhook and neighbor secrets");
         }
     }
 
