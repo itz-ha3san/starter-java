@@ -234,7 +234,28 @@ jobs:
           grep -Eiq '^Cache-Control:.*max-age=31536000.*immutable' "$headers"
           robots="$(curl --retry 3 --retry-connrefused --retry-all-errors --retry-delay 1 --connect-timeout 2 --max-time 10 -fsS http://127.0.0.1:3000/robots.txt)"
           printf '%s\n' "$robots" | grep -Fxq 'Disallow: /'
-          echo "Frontend Gzip, immutable cache headers and robots policy are valid."
+          # Verify security headers on the SPA response.
+          security_headers="$(mktemp)"
+          curl --connect-timeout 2 --max-time 10 -fsS -D "$security_headers" -o /dev/null http://127.0.0.1:3000/
+          grep -Eiq '^X-Content-Type-Options: *nosniff' "$security_headers"
+          grep -Eiq '^X-Frame-Options: *DENY' "$security_headers"
+          grep -Eiq "^Referrer-Policy: *strict-origin-when-cross-origin" "$security_headers"
+          grep -Eiq "^Content-Security-Policy:.*default-src 'self'" "$security_headers"
+          grep -Eiq '^Permissions-Policy:' "$security_headers"
+
+          # Verify the Nginx API proxy does not grant an untrusted browser origin.
+          cors_headers="$(mktemp)"
+          curl --connect-timeout 2 --max-time 10 -sS -X OPTIONS \
+            -H 'Origin: https://untrusted.example' \
+            -H 'Access-Control-Request-Method: POST' \
+            -H 'Access-Control-Request-Headers: authorization,content-type' \
+            -D "$cors_headers" -o /dev/null http://127.0.0.1:3000/api/v1/transfers
+          if grep -Eiq '^Access-Control-Allow-Origin:' "$cors_headers"; then
+            echo "Untrusted cross-origin request unexpectedly received Access-Control-Allow-Origin." >&2
+            cat "$cors_headers" >&2
+            exit 1
+          fi
+          echo "Frontend security headers and default-deny CORS policy are valid."
       - name: Set up Node.js 22 for Lighthouse
         uses: actions/setup-node@v4
         with:
