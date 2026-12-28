@@ -91,7 +91,16 @@ class S5SettlementWebhookControllerTest {
     }
 
     @Test
-    void rejectsCorrelationHeaderThatDoesNotMatchEnvelope() {
+    void rejectsEventIdHeaderThatDoesNotMatchEnvelopeMessageId() {
+        assertThrows(IllegalArgumentException.class,
+                () -> deliver(UUID.randomUUID().toString(), CORRELATION_ID.toString(), rawBody, sign(rawBody)));
+        verifyNoInteractions(results);
+    }
+
+    @Test
+    void rejectsMissingOrMismatchedCorrelationHeader() {
+        assertThrows(IllegalArgumentException.class,
+                () -> deliver(EVENT_ID.toString(), null, rawBody, sign(rawBody)));
         assertThrows(IllegalArgumentException.class,
                 () -> deliver(EVENT_ID.toString(), UUID.randomUUID().toString(), rawBody, sign(rawBody)));
         verifyNoInteractions(results);
