@@ -38,3 +38,4 @@ The Trivy HIGH/CRITICAL scan is newly enabled. Findings are not waived by defaul
 - Verify that the deployed S5 and S3 instances receive the same current webhook secret through an approved secret channel.
 - Remove the previous webhook key after the rotation overlap window.
 - Keep production service-to-service traffic encrypted; local Compose PLAINTEXT is a development-only accepted risk.
+\n## HTTP request body limit\n\nThe API enforces a 1 MiB maximum request body by default (`s3.http.max-request-body-bytes`, configurable with `S3_HTTP_MAX_REQUEST_BODY_BYTES`). The servlet filter applies the limit to fixed-length and chunked requests before MVC controllers or business services run. Oversized requests receive a generic `413 Payload Too Large` Problem Details response; the body is not logged or passed downstream.\n
