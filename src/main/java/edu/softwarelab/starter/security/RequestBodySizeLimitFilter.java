@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -34,12 +35,12 @@ public class RequestBodySizeLimitFilter extends OncePerRequestFilter {
 
     public RequestBodySizeLimitFilter(
             @Value("${s3.http.max-request-body-bytes:1048576}") int maxRequestBodyBytes,
-            ObjectMapper objectMapper) {
+            ObjectProvider<ObjectMapper> objectMapperProvider) {
         if (maxRequestBodyBytes < 1) {
             throw new IllegalArgumentException("s3.http.max-request-body-bytes must be positive");
         }
         this.maxRequestBodyBytes = maxRequestBodyBytes;
-        this.objectMapper = objectMapper;
+        this.objectMapper = objectMapperProvider.getIfAvailable(ObjectMapper::new);
     }
 
     @Override
