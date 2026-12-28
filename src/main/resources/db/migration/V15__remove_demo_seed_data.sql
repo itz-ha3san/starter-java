@@ -1,6 +1,11 @@
 -- Removes the demo/neighbor seed rows originally inserted by V2__seed_neighbor_data.sql
 -- so staging and production databases do not contain synthetic transfers (issue #26 / PR #22 feedback).
 -- Preserves V2's Flyway checksum for existing databases.
+-- Both immutability/no-delete triggers are temporarily disabled only for these exact seed IDs
+-- within this atomic Flyway transaction and immediately re-enabled.
+
+ALTER TABLE transfer_events DISABLE TRIGGER trg_transfer_events_immutable;
+ALTER TABLE transfers DISABLE TRIGGER trg_transfers_no_delete;
 
 DELETE FROM transfer_events
 WHERE id IN (
@@ -17,3 +22,6 @@ WHERE idempotency_key IN (
     'seed-rejected-001',
     'seed-pending-001'
 );
+
+ALTER TABLE transfer_events ENABLE TRIGGER trg_transfer_events_immutable;
+ALTER TABLE transfers ENABLE TRIGGER trg_transfers_no_delete;
