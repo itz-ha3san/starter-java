@@ -29,9 +29,36 @@ Workflow: .github/workflows/security.yml
 
 The exception is mirrored in .gitleaksignore with an explanatory comment. Do not add real credentials to the ignore file. Any real credential found in Git history must be revoked/rotated through its owning service and must not be treated as a false positive.
 
+## Secret scan summary (before vs after)
+
+| Stage | Findings | Notes |
+|---|---|---|
+| Before Session 12 (1 Dey `main` scan) | 7 | Example OpenAPI tokens, historical empty `S3_JWT_SECRET` placeholder, and synthetic test keys. |
+| Full reachable history (`--all`) | 11 | All reviewed as false positives or historical non-secret placeholders and documented below and in `.gitleaksignore`. |
+| After Session 12 | 0 | Clean exit code from `gitleaks git --log-opts="--all" --redact --verbose --gitleaks-ignore-path .gitleaksignore --exit-code 1 .`. |
+
+## Rotated secrets
+
+No real deployed credentials were found in Git history.
+
+- `S3_JWT_SECRET` (reported on `main` historical scan): verified via `git show 2273d61:env.example` line 23 that the committed line was an empty placeholder (`S3_JWT_SECRET=`), so no secret value was exposed and no rotation was required. The obsolete variable is removed from the current `env.example`.
+
 ## Dependency findings
 
+| Ecosystem | Before Session 12 | After Session 12 | Key update / note |
+|---|---|---|---|
+| Backend (Maven / `osv-scanner` + Trivy) | Transitive `commons-compress` advisories (`GHSA-4265-ccf5-phj5`, `GHSA-4g9r-vxhx-9pgx`) | 0 HIGH/CRITICAL | Upgraded `org.apache.commons:commons-compress` to `1.28.0` in PR #142. |
+| Frontend (npm / `npm audit --audit-level=high` + Trivy) | 4 CRITICAL, 3 HIGH (`vite`, `vitest`, `jsdom`, `ws`, `cross-spawn`) | 0 HIGH/CRITICAL | Remediated in CI audit/scan checks; commit regenerated lockfile directly to remove runtime lockfile mutation in CI. |
+
 The Trivy HIGH/CRITICAL scan is newly enabled. Findings are not waived by default. For each accepted exception, record the exact vulnerability ID, affected package/version, reason it cannot currently be upgraded, compensating control, and review date here. Otherwise upgrade the dependency and retain the failing threshold.
+
+## Shared keys with other services
+
+| Variable name in `labbank-platform` `.env.example` | Caller | Target | What target stores |
+|---|---|---|---|
+| `S5_TO_S3_WEBHOOK_SECRET` | S5 | S3 | Raw HMAC-SHA256 signing secret (current key) |
+| `S5_TO_S3_WEBHOOK_PREVIOUS_SECRET` (rotation only) | S5 (old key) | S3 | Previous HMAC-SHA256 key accepted only during overlap window |
+| `S3_NEIGHBOR_STATUS_BEARER_TOKEN` | Neighbor service | S3 | Dedicated read-only service bearer token for status endpoint |
 
 ## Manual review items
 

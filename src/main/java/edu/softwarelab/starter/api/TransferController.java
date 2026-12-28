@@ -1,5 +1,6 @@
 package edu.softwarelab.starter.api;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.format.DateTimeFormatter;
@@ -33,11 +34,17 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.JsonDeserializer;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.security.S1CustomerIdentityResolver;
 import edu.softwarelab.starter.service.TransferHistoryFilter;
 import edu.softwarelab.starter.service.TransferHistoryPage;
+import edu.softwarelab.starter.service.TransferHistoryPagination;
 import edu.softwarelab.starter.service.TransferService;
 
 /**
@@ -86,6 +93,7 @@ public class TransferController {
             String destIban,
 
             @JsonProperty("amount")
+            @JsonDeserialize(using = StrictIntegerAmountDeserializer.class)
             @NotNull(message = "amount is required")
             @Positive(message = "amount must be a positive integer")
             @Digits(integer = 19, fraction = 0, message = "amount must be an integer")
@@ -267,6 +275,7 @@ public class TransferController {
             @RequestParam(value = "limit", required = false) Integer limit
     ) {
         UUID ownerId = identityResolver.authenticate(authorization, null).userId();
+        TransferHistoryPagination.resolveLimit(limit);
         TransferHistoryFilter filter = TransferHistoryFilter.fromQueryParameters(from, to, statuses);
         TransferHistoryPage<Transfer> page =
                 transferService.getTransferHistory(ownerId, filter, cursor, limit);
@@ -291,11 +300,26 @@ public class TransferController {
             @RequestParam(value = "limit", required = false) Integer limit
     ) {
         UUID ownerId = identityResolver.authenticate(authorization, null).userId();
+        TransferHistoryPagination.resolveLimit(limit);
         TransferService.EventPage page = transferService.getTransferEvents(id, cursor, limit, ownerId);
         return ResponseEntity.ok(EventPageDto.from(page));
     }
 
     /* ----------------------------------------------------------------- */
+
+    /**
+     * Rejects JSON strings, decimals, booleans, and floating-point literals for
+     * monetary amounts instead of letting Jackson silently coerce them to integers.
+     */
+    static final class StrictIntegerAmountDeserializer extends JsonDeserializer<BigDecimal> {
+        @Override
+        public BigDecimal deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+            if (parser.currentToken() != JsonToken.VALUE_NUMBER_INT) {
+                return (BigDecimal) context.handleUnexpectedToken(BigDecimal.class, parser);
+            }
+            return parser.getDecimalValue();
+        }
+    }
 
     private static UUID parseCorrelationId(String header) {
         if (header == null || header.isBlank()) {

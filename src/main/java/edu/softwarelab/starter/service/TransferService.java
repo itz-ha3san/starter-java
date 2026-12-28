@@ -549,7 +549,7 @@ public class TransferService {
      * @param transferId transfer id
      * @param cursor     ISO-8601 offset-date-time string of the oldest event in
      *                   the previous page; {@code null} for the first page
-     * @param limit      page size (clamped to 1..200)
+     * @param limit      page size (1..200; values outside this range are rejected with 400)
      */
     public EventPage getTransferEvents(UUID transferId, String cursor, Integer limit) {
         return getTransferEventsInternal(transferId, cursor, limit);
@@ -567,7 +567,7 @@ public class TransferService {
     }
 
     private EventPage getTransferEventsInternal(UUID transferId, String cursor, Integer limit) {
-        int pageSize = clamp(limit == null ? 50 : limit, 1, 200);
+        int pageSize = TransferHistoryPagination.resolveLimit(limit);
 
         if (transferRepository.findById(transferId).isEmpty()) {
             throw new NoSuchElementException("Transfer not found: " + transferId);
@@ -764,10 +764,6 @@ public class TransferService {
         public IdempotencyKeyReusedException(String message) {
             super(message);
         }
-    }
-
-    private static int clamp(int v, int min, int max) {
-        return Math.max(min, Math.min(max, v));
     }
 
 }
