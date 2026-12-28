@@ -375,7 +375,9 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ProblemDetail> handleGeneric(Exception ex, WebRequest req) {
-        log.error("Unhandled exception type={}", ex.getClass().getSimpleName(), ex);
+        // Do not serialize exception messages or causes: HTTP/database exceptions may carry request data.
+        log.error("Unhandled exception type={} correlation_id={}",
+                ex.getClass().getSimpleName(), MDC.get("correlationId"));
         return problem(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Internal server error",
                 "An unexpected error occurred");
     }
