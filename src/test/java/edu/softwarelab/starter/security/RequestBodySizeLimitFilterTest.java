@@ -14,7 +14,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 
 class RequestBodySizeLimitFilterTest {
     private final RequestBodySizeLimitFilter filter =
-            new RequestBodySizeLimitFilter(32, new ObjectMapper());
+            new RequestBodySizeLimitFilter(32, ObjectProvider.of(new ObjectMapper()));
 
     @Test
     void oversizedBodyReturns413ProblemAndNeverInvokesDownstreamChain() throws Exception {
