@@ -33,7 +33,7 @@ public class S5SettlementWebhookController {
     @PostMapping("/settlement")
     public ResponseEntity<WebhookReceipt> receiveSettlement(
             @RequestHeader("X-LabBank-Event-Id") String eventIdHeader,
-            @RequestHeader(value = "X-Correlation-ID", required = false) String correlationId,
+            @RequestHeader("X-Correlation-ID") String correlationId,
             @RequestHeader(value = "X-LabBank-Signature", required = false) String signature,
             @RequestBody byte[] rawBody) {
         // Verify the exact bytes received on the wire before JSON parsing or re-serialization.
@@ -48,9 +48,12 @@ public class S5SettlementWebhookController {
             throw new IllegalArgumentException("Invalid S5 Webhook event id or JSON body", ex);
         }
 
-        if (correlationId != null && !correlationId.isBlank()
-                && envelope.getCorrelationId() != null
-                && !correlationId.equals(envelope.getCorrelationId().toString())) {
+        if (envelope.getMessageId() == null || !eventId.equals(envelope.getMessageId())) {
+            throw new IllegalArgumentException("X-LabBank-Event-Id must match envelope.message_id");
+        }
+        if (correlationId == null || correlationId.isBlank()
+                || envelope.getCorrelationId() == null
+                || !correlationId.equals(envelope.getCorrelationId().toString())) {
             throw new IllegalArgumentException("X-Correlation-ID must match envelope.correlation_id");
         }
 
