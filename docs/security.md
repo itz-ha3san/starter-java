@@ -15,7 +15,7 @@ Workflow: .github/workflows/security.yml
 
 | Fingerprint | Location | Reason | Decision date |
 |---|---|---|---|
-| dc214e69d40b9b2698b9272ce43afd13c11e2556:src/test/java/edu/softwarelab/starter/security/WebhookSignatureTest.java:generic-api-key:64 | WebhookSignatureTest | Synthetic public HMAC test vector required for deterministic cross-team contract testing. | 2026-12-28 |
+| de53f66cb6be8570a7a5ee6174c602ccfea25e91:src/test/java/edu/softwarelab/starter/security/WebhookSignatureTest.java:generic-api-key:64 | WebhookSignatureTest | Synthetic public HMAC test vector required for deterministic cross-team contract testing. | 2026-12-28 |
 | 23abeaa61a852bc18a5be51a458114b715290e42:stub/test_perf_stub.py:generic-api-key:60 | Performance stub | Test-only idempotency key string, not an authentication credential. | 2026-12-28 |
 | dbdc11799612351883691944b9b01bdb30a573f0:docs/contracts/source/s1-account.openapi.yaml:generic-api-key:70 | S1 OpenAPI example | Deliberately invalid JWT-shaped refresh-token placeholder ending in the literal word signature. | 2026-12-28 |
 | dbdc11799612351883691944b9b01bdb30a573f0:docs/contracts/source/s1-account.openapi.yaml:generic-api-key:742 | S1 OpenAPI example | Deliberately invalid JWT-shaped access-token placeholder; no valid signature or credential. | 2026-12-28 |
