@@ -124,6 +124,44 @@ class TransferControllerMvcTest {
     }
 
     @Test
+    void createTransferIgnoresClientSuppliedOwnerStatusAndBalanceFields() throws Exception {
+        when(transferService.createTransfer(
+                any(), eq("idem-mass-assignment"), eq(CORRELATION_ID), eq("customer-token"), eq(OWNER_ID)))
+                .thenReturn(sampleTransfer());
+
+        mockMvc.perform(post("/api/v1/transfers")
+                        .header("Idempotency-Key", "idem-mass-assignment")
+                        .header("X-Correlation-ID", CORRELATION_ID.toString())
+                        .header("Authorization", "Bearer customer-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "source_account_number": "1234567890",
+                                  "dest_account_number": "0987654321",
+                                  "source_sheba": "IR120990000000000000000001",
+                                  "destination_sheba": "IR330990000000000000000002",
+                                  "amount": 250000,
+                                  "currency": "IRR",
+                                  "description": "mass assignment attempt",
+                                  "owner_id": "0192f5a0-9999-7aaa-8bbb-0123456789ab",
+                                  "status": "COMPLETED",
+                                  "balance": 999999999
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("RISK_CHECKING"));
+
+        verify(transferService).createTransfer(
+                new TransferService.CreateTransferRequest(
+                        "1234567890", "0987654321", null, 250000L, "IRR", "mass assignment attempt",
+                        "IR120990000000000000000001", "IR330990000000000000000002"),
+                "idem-mass-assignment",
+                CORRELATION_ID,
+                "customer-token",
+                OWNER_ID);
+    }
+
+    @Test
     void createTransferRejectsMissingCustomerBearerToken() throws Exception {
 
         mockMvc.perform(post("/api/v1/transfers")
