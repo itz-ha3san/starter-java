@@ -53,6 +53,17 @@ jobs:
           path: frontend/package-lock.json
           if-no-files-found: error
 
+      - name: Set up JDK 17 and cache Maven dependencies
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: pom.xml
+
+      - name: Resolve Maven dependencies before vulnerability scan
+        run: mvn -s .mvn-settings.xml -B -ntp dependency:go-offline
+
       - name: Verify Trivy container image
         run: docker run --rm aquasec/trivy:0.77.0 --version
 
@@ -62,6 +73,7 @@ jobs:
           docker run --rm \
             -v "$PWD:/work" \
             -v "$HOME/.cache/trivy:/root/.cache/" \
+            -v "$HOME/.m2/repository:/root/.m2/repository:ro" \
             -e TRIVY_INCLUDE_DEV_DEPS=true \
             aquasec/trivy:0.77.0 \
             fs --scanners vuln --severity CRITICAL,HIGH --exit-code 1 --format table /work
