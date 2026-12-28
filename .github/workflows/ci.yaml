@@ -550,5 +550,5 @@ jobs:
       - name: Run required security attack tests
         run: >-
           mvn -s .mvn-settings.xml -B -ntp
-          -Dtest=CustomerTransferStatusControllerMvcTest,TransferControllerMvcTest,NeighborTransferStatusControllerMvcTest,S5SettlementWebhookControllerTest,WebhookSignatureTest,ServiceTokenValidatorTest
+          -Dtest=CustomerTransferStatusControllerMvcTest,TransferControllerMvcTest,NeighborTransferStatusControllerMvcTest,S5SettlementWebhookControllerTest,WebhookSignatureTest,ServiceTokenValidatorTest,RequestBodySizeLimitFilterTest
           test
