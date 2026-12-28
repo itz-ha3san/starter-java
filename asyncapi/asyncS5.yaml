@@ -96,6 +96,7 @@ components:
             dest_iban: IR430120000000000000000001
             amount: 2500000
             currency: IRR
+            settlement_type: RTGS
     ExecuteExternalTransferResult:
       name: ExecuteExternalTransferResult
       contentType: application/json
@@ -400,10 +401,20 @@ components:
               type: string
               const: IRR
               description: ISO 4217 currency; all amounts in this draft are Iranian rials.
+            settlement_type:
+              type: string
+              enum:
+              - RTGS
+              - SATNA
+              - PAYA
+              - ACH
+              default: RTGS
+              description: Settlement rail required by S5. S3 defaults to RTGS.
           required:
           - dest_iban
           - amount
           - currency
+          - settlement_type
       required:
       - message_id
       - schema_version
