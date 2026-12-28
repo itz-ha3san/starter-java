@@ -86,6 +86,28 @@ class S4RiskAssessmentClientTest {
         assertDoesNotThrow(() -> new S4RiskAssessmentClient(
                 RestClient.builder(), s4.baseUrl(), "s3-payment", "test-password"));
     }
+
+    @Test
+    void sendsExplicitContentLengthInsteadOfChunkedEncoding() {
+        stubToken("access-cl", "refresh-cl");
+        s4.stubFor(post(urlEqualTo("/api/v1/risk-assessments"))
+                .withHeader("Content-Length", matching("[1-9][0-9]*"))
+                .withHeader("Transfer-Encoding", absent())
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(initialDecision("APPROVE"))));
+
+        S4RiskAssessmentClient.RiskAssessment response =
+                client.assess(internalRequest(), IDEMPOTENCY_KEY, CORRELATION_ID);
+
+        assertEquals("APPROVE", response.decision());
+        s4.verify(postRequestedFor(urlEqualTo("/api/v1/auth/token/"))
+                .withHeader("Content-Length", matching("[1-9][0-9]*"))
+                .withoutHeader("Transfer-Encoding"));
+        s4.verify(postRequestedFor(urlEqualTo("/api/v1/risk-assessments"))
+                .withHeader("Content-Length", matching("[1-9][0-9]*"))
+                .withoutHeader("Transfer-Encoding"));
+    }
     @Test
     void missingS4ConfigurationDisablesOnlyTheRiskCapability() {
         S4RiskAssessmentClient disabled =

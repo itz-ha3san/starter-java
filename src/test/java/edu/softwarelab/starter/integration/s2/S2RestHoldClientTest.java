@@ -42,6 +42,25 @@ class S2RestHoldClientTest {
     }
 
     @Test
+    void acceptsPlatformLedgerDnsOverHttpAndEnforcesOverrideElsewhere() {
+        assertDoesNotThrow(() -> new S2RestHoldClient(
+                org.springframework.web.client.RestClient.builder(),
+                "http://ledger:8082", 500, 1_000, 3, 900, "test-token", false));
+        assertDoesNotThrow(() -> new S2RestHoldClient(
+                org.springframework.web.client.RestClient.builder(),
+                "http://host.docker.internal:8082", 500, 1_000, 3, 900, "test-token", false));
+        assertThrows(IllegalArgumentException.class, () -> new S2RestHoldClient(
+                org.springframework.web.client.RestClient.builder(),
+                "http://ledger:9999", 500, 1_000, 3, 900, "test-token", false));
+        assertThrows(IllegalArgumentException.class, () -> new S2RestHoldClient(
+                org.springframework.web.client.RestClient.builder(),
+                "http://ledger.example.test:8082", 500, 1_000, 3, 900, "test-token", false));
+        assertDoesNotThrow(() -> new S2RestHoldClient(
+                org.springframework.web.client.RestClient.builder(),
+                "http://ledger.example.test:8082", 500, 1_000, 3, 900, "test-token", true));
+    }
+
+    @Test
     void createsHoldUsingTheDocumentedBodyAndStableHeaders() {
         s2Stub.stubFor(post(urlEqualTo(S2RestHoldClient.HOLD_PATH))
                 .willReturn(aResponse().withStatus(201)

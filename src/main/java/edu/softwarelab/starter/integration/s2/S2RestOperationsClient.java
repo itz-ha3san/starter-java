@@ -47,7 +47,8 @@ public class S2RestOperationsClient {
             @Value("${s2.rest.connect-timeout-ms:500}") int connectTimeoutMs,
             @Value("${s2.rest.read-timeout-ms:2000}") int readTimeoutMs,
             @Value("${s2.rest.max-attempts:3}") int maxAttempts,
-            @Value("${s2.rest.service-token:}") String serviceToken) {
+            @Value("${s2.rest.service-token:}") String serviceToken,
+            @Value("${s2.rest.allow-insecure-http:false}") boolean allowInsecureHttp) {
         if (connectTimeoutMs < 1 || readTimeoutMs < 1 || maxAttempts < 1 || maxAttempts > 3) {
             throw new IllegalArgumentException("S2 REST client configuration is outside safe bounds");
         }
@@ -73,8 +74,15 @@ public class S2RestOperationsClient {
                     && ("localhost".equalsIgnoreCase(host)
                     || "127.0.0.1".equals(host)
                     || "::1".equals(host));
-            if (!"https".equalsIgnoreCase(scheme) && !loopbackHttp) {
-                throw new IllegalArgumentException("S2 service credentials may only be sent over HTTPS");
+            boolean platformLedgerService = "http".equalsIgnoreCase(scheme)
+                    && ("ledger".equalsIgnoreCase(host)
+                    || "host.docker.internal".equalsIgnoreCase(host))
+                    && endpoint.getPort() == 8082;
+            if (!"https".equalsIgnoreCase(scheme) && !loopbackHttp
+                    && !platformLedgerService && !allowInsecureHttp) {
+                throw new IllegalArgumentException(
+                        "S2 service credentials may only be sent over HTTPS outside loopback or ledger:8082; "
+                                + "S2_REST_ALLOW_INSECURE_HTTP is development-only");
             }
         }
         HttpClient httpClient = HttpClient.newBuilder()
@@ -88,9 +96,14 @@ public class S2RestOperationsClient {
         this.configured = endpointConfigured && !this.serviceToken.isBlank();
     }
 
+    public S2RestOperationsClient(RestClient.Builder builder, String baseUrl, int connectTimeoutMs,
+                                  int readTimeoutMs, int maxAttempts, String serviceToken) {
+        this(builder, baseUrl, connectTimeoutMs, readTimeoutMs, maxAttempts, serviceToken, false);
+    }
+
     public S2RestOperationsClient(String baseUrl, int connectTimeoutMs, int readTimeoutMs,
                                   int maxAttempts, String serviceToken) {
-        this(RestClient.builder(), baseUrl, connectTimeoutMs, readTimeoutMs, maxAttempts, serviceToken);
+        this(RestClient.builder(), baseUrl, connectTimeoutMs, readTimeoutMs, maxAttempts, serviceToken, false);
     }
 
     public ReleaseCommand prepareRelease(UUID transferId, UUID holdId, String reason) {

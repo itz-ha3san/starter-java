@@ -41,7 +41,8 @@ public class S2RestHoldClient {
             @Value("${s2.rest.read-timeout-ms:2000}") int readTimeoutMs,
             @Value("${s2.rest.max-attempts:3}") int maxAttempts,
             @Value("${s2.rest.hold-ttl-seconds:10800}") long holdTtlSeconds,
-            @Value("${s2.rest.service-token:}") String serviceToken) {
+            @Value("${s2.rest.service-token:}") String serviceToken,
+            @Value("${s2.rest.allow-insecure-http:false}") boolean allowInsecureHttp) {
         if (connectTimeoutMs < 1 || readTimeoutMs < 1
                 || maxAttempts < 1 || maxAttempts > 3
                 || holdTtlSeconds < 1) {
@@ -69,8 +70,15 @@ public class S2RestHoldClient {
                     && ("localhost".equalsIgnoreCase(host)
                     || "127.0.0.1".equals(host)
                     || "::1".equals(host));
-            if (!"https".equalsIgnoreCase(scheme) && !loopbackHttp) {
-                throw new IllegalArgumentException("S2 service credentials may only be sent over HTTPS");
+            boolean platformLedgerService = "http".equalsIgnoreCase(scheme)
+                    && ("ledger".equalsIgnoreCase(host)
+                    || "host.docker.internal".equalsIgnoreCase(host))
+                    && endpoint.getPort() == 8082;
+            if (!"https".equalsIgnoreCase(scheme) && !loopbackHttp
+                    && !platformLedgerService && !allowInsecureHttp) {
+                throw new IllegalArgumentException(
+                        "S2 service credentials may only be sent over HTTPS outside loopback or ledger:8082; "
+                                + "S2_REST_ALLOW_INSECURE_HTTP is development-only");
             }
         }
         HttpClient httpClient = HttpClient.newBuilder()
@@ -85,10 +93,16 @@ public class S2RestHoldClient {
         this.holdTtlSeconds = holdTtlSeconds;
     }
 
+    public S2RestHoldClient(RestClient.Builder builder, String baseUrl, int connectTimeoutMs,
+                            int readTimeoutMs, int maxAttempts, long holdTtlSeconds, String serviceToken) {
+        this(builder, baseUrl, connectTimeoutMs, readTimeoutMs,
+                maxAttempts, holdTtlSeconds, serviceToken, false);
+    }
+
     public S2RestHoldClient(String baseUrl, int connectTimeoutMs, int readTimeoutMs,
                             int maxAttempts, long holdTtlSeconds, String serviceToken) {
         this(RestClient.builder(), baseUrl, connectTimeoutMs, readTimeoutMs,
-                maxAttempts, holdTtlSeconds, serviceToken);
+                maxAttempts, holdTtlSeconds, serviceToken, false);
     }
 
     /** Backward-compatible convenience method for adapter-level tests. */

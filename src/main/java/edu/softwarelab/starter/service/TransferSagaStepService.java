@@ -30,7 +30,7 @@ public class TransferSagaStepService {
                                    S2TransportSelectionRepository selections,
                                    TransferSagaStepKafkaService kafka,
                                    S2RestSagaCoordinator rest,
-                                   @Value("${s2.transport:KAFKA}") String configuredTransport) {
+                                   @Value("${s2.transport:REST}") String configuredTransport) {
         this.transfers = transfers;
         this.selections = selections;
         this.kafka = kafka;
