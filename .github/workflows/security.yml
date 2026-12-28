@@ -53,8 +53,15 @@ jobs:
           path: frontend/package-lock.json
           if-no-files-found: error
 
-      - name: Install Trivy
-        uses: aquasecurity/setup-trivy@v0.2.3
-
       - name: Scan backend and frontend dependencies (including dev dependencies)
-        run: trivy fs --include-dev-deps --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed=false --exit-code 1 --format table .
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: false
+          exit-code: '1'
+          format: table
+        env:
+          TRIVY_INCLUDE_DEV_DEPS: 'true'
