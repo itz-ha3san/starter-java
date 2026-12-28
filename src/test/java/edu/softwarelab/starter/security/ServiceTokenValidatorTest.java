@@ -60,4 +60,19 @@ class ServiceTokenValidatorTest {
         assertThrows(IllegalStateException.class,
                 () -> new ServiceTokenValidator(S5_TOKEN, " " + NEIGHBOR_TOKEN));
     }
+
+    @Test
+    void matchesOnlyDedicatedS6ServiceTokenInConstantTime() {
+        String s6Token = "s6-reconciliation-test-token-0123456789abcdef";
+        ServiceTokenValidator validator = new ServiceTokenValidator(S5_TOKEN, NEIGHBOR_TOKEN, s6Token);
+
+        assertTrue(validator.matchesS6ServiceToken("Bearer " + s6Token));
+        assertTrue(validator.matchesS6ServiceToken("bearer " + s6Token));
+        assertFalse(validator.matchesS6ServiceToken("Bearer " + NEIGHBOR_TOKEN));
+        assertFalse(validator.matchesS6ServiceToken("Bearer " + S5_TOKEN));
+        assertFalse(validator.matchesS6ServiceToken(null));
+        assertFalse(validator.matchesS6ServiceToken("Bearer " + s6Token + " "));
+        assertThrows(IllegalStateException.class,
+                () -> new ServiceTokenValidator(S5_TOKEN, NEIGHBOR_TOKEN, NEIGHBOR_TOKEN));
+    }
 }

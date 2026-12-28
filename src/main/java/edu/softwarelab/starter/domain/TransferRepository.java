@@ -167,6 +167,25 @@ public class TransferRepository {
             edu.softwarelab.starter.service.TransferHistoryCursor cursor,
             int limit) {
         Objects.requireNonNull(ownerId, "ownerId is required");
+        return findHistoryInternal(ownerId, filter, cursor, limit);
+    }
+
+    /**
+     * Service-to-service read-only transfer history for S6 reconciliation.
+     * Callers must authenticate the dedicated S6 service credential before invoking.
+     */
+    public List<Transfer> findHistoryForService(
+            edu.softwarelab.starter.service.TransferHistoryFilter filter,
+            edu.softwarelab.starter.service.TransferHistoryCursor cursor,
+            int limit) {
+        return findHistoryInternal(null, filter, cursor, limit);
+    }
+
+    private List<Transfer> findHistoryInternal(
+            UUID ownerId,
+            edu.softwarelab.starter.service.TransferHistoryFilter filter,
+            edu.softwarelab.starter.service.TransferHistoryCursor cursor,
+            int limit) {
         Objects.requireNonNull(filter, "history filter is required");
         if (limit < 1 || limit > 201) {
             throw new IllegalArgumentException("history query limit must be between 1 and 201");
@@ -180,10 +199,13 @@ public class TransferRepository {
                        request_hash, created_at, updated_at, version,
                        owner_id, risk_decision_id, review_reason, review_deadline_at, failure_reason
                   FROM transfers
-                 WHERE owner_id = ?
+                 WHERE 1=1
                 """);
         List<Object> parameters = new ArrayList<>();
-        parameters.add(ownerId);
+        if (ownerId != null) {
+            sql.append(" AND owner_id = ?");
+            parameters.add(ownerId);
+        }
 
         if (filter.fromInclusive() != null) {
             sql.append(" AND created_at >= ?");
