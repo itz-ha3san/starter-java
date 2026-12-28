@@ -534,3 +534,21 @@ jobs:
       - name: Stop performance stack
         if: always()
         run: docker compose -f docker-compose.yml -f docker-compose.perf.yml --profile perf down --volumes --remove-orphans
+
+  security-attack-tests:
+    name: Security attack tests (BOLA, auth, input, webhook)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - name: Run required security attack tests
+        run: >-
+          mvn -s .mvn-settings.xml -B -ntp
+          -Dtest=CustomerTransferStatusControllerMvcTest,TransferControllerMvcTest,NeighborTransferStatusControllerMvcTest,S5SettlementWebhookControllerTest,WebhookSignatureTest,ServiceTokenValidatorTest
+          test
