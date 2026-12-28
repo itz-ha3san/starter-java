@@ -20,10 +20,17 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Scan Git history for secrets
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Gitleaks
+        run: |
+          curl --fail --silent --show-error --location \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz \
+            --output /tmp/gitleaks.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          sudo install /tmp/gitleaks /usr/local/bin/gitleaks
+          gitleaks version
+
+      - name: Scan every reachable Git history
+        run: gitleaks git --log-opts="--all" --redact --exit-code 1 .
 
   dependency-scan:
     name: Dependency vulnerabilities (Maven + npm)
@@ -35,7 +42,7 @@ jobs:
           fetch-depth: 1
 
       - name: Scan backend and frontend dependencies
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: .
