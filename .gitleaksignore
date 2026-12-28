@@ -1,3 +1,25 @@
 # Synthetic deterministic HMAC fixture used by WebhookSignatureTest.sharedTestVectorMatchesContract.
 # This is a public test-only value, not a deployed credential; the shared contract vector must remain reproducible.
 dc214e69d40b9b2698b9272ce43afd13c11e2556:src/test/java/edu/softwarelab/starter/security/WebhookSignatureTest.java:generic-api-key:64
+
+# Test-only idempotency key in the performance stub; not an authentication credential.
+23abeaa61a852bc18a5be51a458114b715290e42:stub/test_perf_stub.py:generic-api-key:60
+
+# Deliberately invalid JWT-shaped placeholders in the S1 OpenAPI contract examples.
+dbdc11799612351883691944b9b01bdb30a573f0:docs/contracts/source/s1-account.openapi.yaml:generic-api-key:70
+dbdc11799612351883691944b9b01bdb30a573f0:docs/contracts/source/s1-account.openapi.yaml:generic-api-key:742
+dbdc11799612351883691944b9b01bdb30a573f0:docs/contracts/source/s1-account.openapi.yaml:generic-api-key:743
+9639ff62fd5226e4cfcad7ad97a08316533d2359:openapi/S1.yaml:generic-api-key:74
+
+# Generic documentation wording describing pending webhook authentication decisions; contains no credential.
+9351054680d7410c932cb1ec083665acba36053b:docs/resilience.md:generic-api-key:18
+
+# Historical empty environment-variable placeholder; the current env.example no longer defines this setting.
+2273d61bd0f9f3f821793eeb454d572066099c01:env.example:generic-api-key:23
+
+# Synthetic HS256 test keys used only by unit tests; never provisioned to an environment.
+2273d61bd0f9f3f821793eeb454d572066099c01:src/test/java/edu/softwarelab/starter/security/JwtOwnerResolverTest.java:generic-api-key:20
+ddfec6d1cddb75719c6d30fe9822993eb4271cb9:src/test/java/edu/softwarelab/starter/integration/s4/S4CallbackJwtVerifierTest.java:generic-api-key:19
+
+# UUIDv7 idempotency marker used as invalid input in an authentication validation test.
+ddfec6d1cddb75719c6d30fe9822993eb4271cb9:src/test/java/edu/softwarelab/starter/api/S4RiskDecisionCallbackControllerMvcTest.java:generic-api-key:114
