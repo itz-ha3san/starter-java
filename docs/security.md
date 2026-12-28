@@ -15,7 +15,7 @@ Workflow: .github/workflows/security.yml
 
 | Fingerprint | Location | Reason | Decision date |
 |---|---|---|---|
-| dc214e69d40b9b2698b9272ce43afd13c11e2556:src/test/java/edu/softwarelab/starter/security/WebhookSignatureTest.java:generic-api-key:64 | WebhookSignatureTest | Synthetic public HMAC test vector required for deterministic cross-team contract testing. | 2026-12-28 |
+| de53f66cb6be8570a7a5ee6174c602ccfea25e91:src/test/java/edu/softwarelab/starter/security/WebhookSignatureTest.java:generic-api-key:64 | WebhookSignatureTest | Synthetic public HMAC test vector required for deterministic cross-team contract testing. | 2026-12-28 |
 | 23abeaa61a852bc18a5be51a458114b715290e42:stub/test_perf_stub.py:generic-api-key:60 | Performance stub | Test-only idempotency key string, not an authentication credential. | 2026-12-28 |
 | dbdc11799612351883691944b9b01bdb30a573f0:docs/contracts/source/s1-account.openapi.yaml:generic-api-key:70 | S1 OpenAPI example | Deliberately invalid JWT-shaped refresh-token placeholder ending in the literal word signature. | 2026-12-28 |
 | dbdc11799612351883691944b9b01bdb30a573f0:docs/contracts/source/s1-account.openapi.yaml:generic-api-key:742 | S1 OpenAPI example | Deliberately invalid JWT-shaped access-token placeholder; no valid signature or credential. | 2026-12-28 |
@@ -38,3 +38,18 @@ The Trivy HIGH/CRITICAL scan is newly enabled. Findings are not waived by defaul
 - Verify that the deployed S5 and S3 instances receive the same current webhook secret through an approved secret channel.
 - Remove the previous webhook key after the rotation overlap window.
 - Keep production service-to-service traffic encrypted; local Compose PLAINTEXT is a development-only accepted risk.
+
+
+## Browser security headers and CORS
+
+The frontend Nginx server applies the shared `frontend/security-headers.conf` snippet to every response location, including the SPA, fingerprinted assets, API proxy, health/readiness proxy, robots file, and static images. It sends:
+
+- Content Security Policy with same-origin defaults, no plugins/objects, no framing, and no external script or connection origins.
+- `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: strict-origin-when-cross-origin`.
+- Restrictive `Permissions-Policy`, `Cross-Origin-Opener-Policy`, and `Cross-Origin-Resource-Policy`.
+
+The application is same-origin by default: frontend Nginx proxies `/api/` to S3, so `S3_CORS_ALLOWED_ORIGINS` is empty in the checked-in `env.example`. If a separately hosted trusted browser client is required, set `S3_CORS_ALLOWED_ORIGINS` to a comma-separated list of exact `http://` or `https://` origins (including any required port, without a path). Wildcards, credentials, and arbitrary request headers are not allowed. The allowlist applies only to `/api/**`; it does not change health/readiness reachability or service-to-service authentication.
+
+CI verifies the browser security headers on the served frontend and confirms an untrusted cross-origin preflight receives no `Access-Control-Allow-Origin` response header. Unit tests cover exact allowlist matching, default deny, wildcard rejection, and invalid origin forms.
+
+The CSP keeps scripts and network connections same-origin; inline scripts and `eval` are not permitted. Inline styles remain allowed for compatibility with the current UI. HSTS is intentionally configured at the external TLS termination layer rather than this container, whose Nginx listener is plain HTTP; the TLS edge must set HSTS after confirming HTTPS deployment.
