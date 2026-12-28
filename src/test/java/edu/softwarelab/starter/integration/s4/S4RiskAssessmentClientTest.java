@@ -86,6 +86,37 @@ class S4RiskAssessmentClientTest {
         assertDoesNotThrow(() -> new S4RiskAssessmentClient(
                 RestClient.builder(), s4.baseUrl(), "s3-payment", "test-password"));
     }
+
+    @Test
+    void sendsExplicitContentLengthInsteadOfChunkedEncoding() {
+        s4.stubFor(post(urlEqualTo("/api/v1/auth/login"))
+                .withHeader("Content-Length", matching("[1-9][0-9]*"))
+                .withHeader("Transfer-Encoding", absent())
+                .willReturn(okJson("{\"access\":\"access-cl\",\"refresh\":\"refresh-cl\"}")));
+        s4.stubFor(post(urlEqualTo("/api/v1/risk-assessments"))
+                .withHeader("Content-Length", matching("[1-9][0-9]*"))
+                .withHeader("Transfer-Encoding", absent())
+                .willReturn(okJson("""
+                        {
+                          "decision_id": "0192f5a0-8a11-7b6c-8e4d-1a2b3c4d5e6f",
+                          "transaction_id": "0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a8b",
+                          "decision": "APPROVE",
+                          "risk_score": 10,
+                          "decided_at": "2026-12-28T12:00:00Z"
+                        }
+                        """)));
+
+        S4RiskAssessmentClient.RiskAssessmentResponse response =
+                client.assess(internalRequest(), IDEMPOTENCY_KEY, CORRELATION_ID);
+
+        assertEquals("APPROVE", response.decision());
+        s4.verify(postRequestedFor(urlEqualTo("/api/v1/auth/login"))
+                .withHeader("Content-Length", matching("[1-9][0-9]*"))
+                .withoutHeader("Transfer-Encoding"));
+        s4.verify(postRequestedFor(urlEqualTo("/api/v1/risk-assessments"))
+                .withHeader("Content-Length", matching("[1-9][0-9]*"))
+                .withoutHeader("Transfer-Encoding"));
+    }
     @Test
     void missingS4ConfigurationDisablesOnlyTheRiskCapability() {
         S4RiskAssessmentClient disabled =

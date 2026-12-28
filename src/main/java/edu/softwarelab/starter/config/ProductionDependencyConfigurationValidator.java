@@ -23,9 +23,10 @@ public final class ProductionDependencyConfigurationValidator {
             @Value("${s1.allow-insecure-http:false}") boolean s1AllowInsecureHttp,
             @Value("${s1.owner-jwt.jwks-uri:}") String s1OwnerJwksUri,
             @Value("${s3.auth.enabled:false}") boolean ownerJwtAuthenticationEnabled,
-            @Value("${s2.transport:KAFKA}") String s2Transport,
+            @Value("${s2.transport:REST}") String s2Transport,
             @Value("${spring.kafka.bootstrap-servers:}") String kafkaBootstrapServers,
             @Value("${s2.rest.base-url:}") String s2RestBaseUrl,
+            @Value("${s2.rest.allow-insecure-http:false}") boolean s2RestAllowInsecureHttp,
             @Value("${s2.rest.service-token:}") String s2RestServiceToken,
             @Value("${s2.rest.clearing-account-id:}") String s2RestClearingAccountId,
             @Value("${s2.rest.contract-accepted:false}") boolean s2RestContractAccepted,
@@ -45,6 +46,9 @@ public final class ProductionDependencyConfigurationValidator {
                 s4CallbackJwtVerifier != null && s4CallbackJwtVerifier.isConfigured(),
                 s5WebhookCurrentSecret, neighborStatusBearerToken);
         validatePreviousWebhookSecret(s5WebhookCurrentSecret, s5WebhookPreviousSecret, neighborStatusBearerToken);
+        if (s2RestAllowInsecureHttp) {
+            throw new IllegalStateException("Production must not enable S2_REST_ALLOW_INSECURE_HTTP");
+        }
         if (s2Transport != null && "REST".equalsIgnoreCase(s2Transport.trim())) {
             requireRestContractAccepted(s2RestContractAccepted);
             requireRestHoldTtl(s2RestHoldTtlSeconds);

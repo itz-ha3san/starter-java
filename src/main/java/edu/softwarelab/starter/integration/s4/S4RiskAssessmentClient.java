@@ -85,17 +85,20 @@ public class S4RiskAssessmentClient {
         log.info("s4_risk_endpoint scheme={} host={} port={}",
                 endpoint.getScheme(), endpoint.getHost(),
                 endpoint.getPort() < 0 ? ("https".equalsIgnoreCase(endpoint.getScheme()) ? 443 : 80) : endpoint.getPort());
-        // A shared JDK HttpClient pools keep-alive connections across the
-        // bounded S4 outbox workers, reducing socket churn and TLS handshakes
-        // under load. Redirects are disabled so a service Bearer token is never
-        // forwarded to another origin.
-        java.net.http.HttpClient httpClient = java.net.http.HttpClient.newBuilder()
-                .connectTimeout(Duration.ofMillis(connectTimeoutMs))
-                .followRedirects(java.net.http.HttpClient.Redirect.NEVER)
-                .version(java.net.http.HttpClient.Version.HTTP_1_1)
-                .build();
-        org.springframework.http.client.JdkClientHttpRequestFactory requestFactory =
-                new org.springframework.http.client.JdkClientHttpRequestFactory(httpClient);
+        // Use a buffered HTTP/1.1 request factory so requests carry an explicit
+        // Content-Length header instead of Transfer-Encoding: chunked (Django S4
+        // rejects chunked request bodies as empty). Redirects are disabled so a
+        // service Bearer token is never forwarded to another origin.
+        org.springframework.http.client.SimpleClientHttpRequestFactory requestFactory =
+                new org.springframework.http.client.SimpleClientHttpRequestFactory() {
+                    @Override
+                    protected void prepareConnection(java.net.HttpURLConnection connection, String httpMethod)
+                            throws java.io.IOException {
+                        super.prepareConnection(connection, httpMethod);
+                        connection.setInstanceFollowRedirects(false);
+                    }
+                };
+        requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
         requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
         this.restClient = builder.requestFactory(requestFactory).baseUrl(endpoint.toString()).build();
         this.username = username == null ? "" : username;
