@@ -1,6 +1,7 @@
 package edu.softwarelab.starter.api;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -23,6 +24,12 @@ import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.slf4j.LoggerFactory;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
@@ -78,6 +85,55 @@ class TransferControllerMvcTest {
                 });
     }
 
+
+    @Test
+    void createTransferLogDoesNotContainTokenIdempotencyKeyOrTransactionDetails() throws Exception {
+        Transfer transfer = sampleTransfer();
+        when(transferService.createTransfer(
+                any(), anyString(), eq(CORRELATION_ID), eq("sensitive-customer-token"), eq(OWNER_ID)))
+                .thenReturn(transfer);
+
+        Logger logger = (Logger) LoggerFactory.getLogger(TransferController.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            mockMvc.perform(post("/api/v1/transfers")
+                            .header("Idempotency-Key", "sensitive-idempotency-marker")
+                            .header("X-Correlation-ID", CORRELATION_ID.toString())
+                            .header("Authorization", "Bearer sensitive-customer-token")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "source_account_number": "1234567890",
+                                      "dest_account_number": "0987654321",
+                                      "source_sheba": "IR120990000000000000000001",
+                                      "destination_sheba": "IR330990000000000000000002",
+                                      "amount": 250000,
+                                      "currency": "IRR",
+                                      "description": "sensitive-transfer-description"
+                                    }
+                                    """))
+                    .andExpect(status().isCreated());
+
+            String logs = appender.list.stream()
+                    .map(ILoggingEvent::getFormattedMessage)
+                    .collect(Collectors.joining("\\n"));
+            assertThat(logs).contains(CORRELATION_ID.toString());
+            assertThat(logs).doesNotContain(
+                    "sensitive-customer-token",
+                    "sensitive-idempotency-marker",
+                    "1234567890",
+                    "0987654321",
+                    "IR120990000000000000000001",
+                    "IR330990000000000000000002",
+                    "250000",
+                    "sensitive-transfer-description");
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
 
     @Test
     void createTransferReturns201LocationAndSnakeCaseBody() throws Exception {

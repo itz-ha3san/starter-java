@@ -237,8 +237,8 @@ public class TransferController {
                 identityResolver.authenticate(authorization, correlationId.toString());
         UUID ownerId = customer.userId();
         String customerToken = customer.accessToken();
-        log.info("POST /transfers idempotencyKey={} correlationId={} amount={}",
-                idempotencyKey, correlationId, body.amount());
+        // Keep transfer amounts and client-supplied idempotency values out of application logs.
+        log.info("POST /transfers correlationId={}", correlationId);
 
         TransferService.CreateTransferRequest serviceReq = body.toServiceRequest();
         Transfer created = transferService.createTransfer(

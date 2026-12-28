@@ -53,3 +53,15 @@ The application is same-origin by default: frontend Nginx proxies `/api/` to S3,
 CI verifies the browser security headers on the served frontend and confirms an untrusted cross-origin preflight receives no `Access-Control-Allow-Origin` response header. Unit tests cover exact allowlist matching, default deny, wildcard rejection, and invalid origin forms.
 
 The CSP keeps scripts and network connections same-origin; inline scripts and `eval` are not permitted. Inline styles remain allowed for compatibility with the current UI. HSTS is intentionally configured at the external TLS termination layer rather than this container, whose Nginx listener is plain HTTP; the TLS edge must set HSTS after confirming HTTPS deployment.
+
+## Sensitive-data logging policy
+
+Application logs must never contain customer Bearer tokens, service credentials, passwords, full account/IBAN values, national identifiers, request bodies, or raw upstream response bodies.
+
+- Transfer creation logs only the correlation ID. Amounts and client-supplied idempotency keys are deliberately excluded.
+- Upstream S1/S2/S4/S5 integration events log destination, operation/result, HTTP status where relevant, retryability, and correlation ID only; they do not log Authorization headers or payloads.
+- Authentication and webhook failure handlers log fixed event descriptions, not credentials or token claims.
+- The generic exception handler records only the exception type and correlation ID. It does not serialize exception messages or cause chains, which can contain data supplied by HTTP clients or upstream systems.
+- Correlation IDs are operational trace identifiers, not authentication credentials. They must not be used as authorization material.
+
+A regression test sends sentinel token, idempotency, account, IBAN, amount, and description values through transfer creation and asserts none appear in the controller's log output.
