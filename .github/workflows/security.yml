@@ -43,7 +43,7 @@ jobs:
 
       - name: Regenerate npm lockfile with patched dependency versions
         working-directory: frontend
-        run: npm audit fix --package-lock-only --ignore-scripts
+        run: npm audit fix --package-lock-only --ignore-scripts --registry=https://registry.npmjs.org
 
       - name: Upload regenerated frontend lockfile
         if: always()
@@ -53,15 +53,8 @@ jobs:
           path: frontend/package-lock.json
           if-no-files-found: error
 
-      - name: Scan backend and frontend dependencies
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          scan-type: fs
-          scan-ref: .
-          scanners: vuln
-          severity: CRITICAL,HIGH
-          ignore-unfixed: false
-          exit-code: '1'
-          format: table
-        env:
-          TRIVY_INCLUDE_DEV_DEPS: 'true'
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@v0.2.3
+
+      - name: Scan backend and frontend dependencies (including dev dependencies)
+        run: trivy fs --include-dev-deps --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed=false --exit-code 1 --format table .
