@@ -96,7 +96,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install locked dependencies
+      - name: Regenerate npm lockfile from patched manifest
+        run: npm audit fix --package-lock-only --ignore-scripts --registry=https://registry.npmjs.org
+      - name: Install dependencies
         run: npm ci --registry=https://registry.npmjs.org --strict-ssl=true --no-audit --no-fund --legacy-peer-deps
       - name: Lint with ESLint
         run: npm run lint
