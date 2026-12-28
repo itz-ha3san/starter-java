@@ -38,3 +38,16 @@ The Trivy HIGH/CRITICAL scan is newly enabled. Findings are not waived by defaul
 - Verify that the deployed S5 and S3 instances receive the same current webhook secret through an approved secret channel.
 - Remove the previous webhook key after the rotation overlap window.
 - Keep production service-to-service traffic encrypted; local Compose PLAINTEXT is a development-only accepted risk.
+
+
+## Sensitive-data logging policy
+
+Application logs must never contain customer Bearer tokens, service credentials, passwords, full account/IBAN values, national identifiers, request bodies, or raw upstream response bodies.
+
+- Transfer creation logs only the correlation ID. Amounts and client-supplied idempotency keys are deliberately excluded.
+- Upstream S1/S2/S4/S5 integration events log destination, operation/result, HTTP status where relevant, retryability, and correlation ID only; they do not log Authorization headers or payloads.
+- Authentication and webhook failure handlers log fixed event descriptions, not credentials or token claims.
+- The generic exception handler records only the exception type and correlation ID. It does not serialize exception messages or cause chains, which can contain data supplied by HTTP clients or upstream systems.
+- Correlation IDs are operational trace identifiers, not authentication credentials. They must not be used as authorization material.
+
+A regression test sends sentinel token, idempotency, account, IBAN, amount, and description values through transfer creation and asserts none appear in the controller's log output.
