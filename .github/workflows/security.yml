@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  gitleaks:
-    name: Gitleaks (full Git history)
+  secrets:
+    name: secrets
     runs-on: ubuntu-latest
     steps:
       - name: Checkout full repository history
@@ -32,8 +32,8 @@ jobs:
       - name: Scan every reachable Git history
         run: gitleaks git --log-opts="--all" --redact --verbose --gitleaks-ignore-path .gitleaksignore --exit-code 1 .
 
-  dependency-scan:
-    name: Dependency vulnerabilities (Maven + npm)
+  dependencies:
+    name: dependencies
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -64,10 +64,36 @@ jobs:
       - name: Resolve Maven dependencies before vulnerability scan
         run: mvn -s .mvn-settings.xml -B -ntp dependency:go-offline
 
+      - name: Install OSV-Scanner
+        run: |
+          curl --fail --silent --show-error --location \
+            https://github.com/google/osv-scanner/releases/download/v2.0.2/osv-scanner_linux_amd64 \
+            --output /usr/local/bin/osv-scanner
+          sudo chmod +x /usr/local/bin/osv-scanner
+          osv-scanner --version
+
+      - name: Scan Maven dependencies with OSV-Scanner
+        run: osv-scanner scan source --lockfile pom.xml
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --registry=https://registry.npmjs.org --strict-ssl=true --no-fund --legacy-peer-deps
+
+      - name: Audit frontend dependencies
+        working-directory: frontend
+        run: npm audit --audit-level=high --registry=https://registry.npmjs.org
+
       - name: Verify Trivy container image
         run: docker run --rm aquasec/trivy:0.77.0 --version
 
-      - name: Scan backend and frontend dependencies (including dev dependencies)
+      - name: Scan backend and frontend dependencies with Trivy
         run: |
           mkdir -p "$HOME/.cache/trivy"
           docker run --rm \

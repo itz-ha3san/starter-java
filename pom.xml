@@ -29,6 +29,12 @@
 
     <dependencyManagement>
         <dependencies>
+            <!-- Override the transitive version reported by OSV; 1.28.0 includes the fixes for GHSA-4265-ccf5-phj5 and GHSA-4g9r-vxhx-9pgx. -->
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-compress</artifactId>
+                <version>1.28.0</version>
+            </dependency>
             <dependency>
                 <groupId>at.yawk.lz4</groupId>
                 <artifactId>lz4-java</artifactId>
