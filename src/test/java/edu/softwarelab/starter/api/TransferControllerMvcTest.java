@@ -403,6 +403,28 @@ class TransferControllerMvcTest {
     }
 
     @Test
+    void listTransfersAndEventsRejectOutOfRangeLimitWith400BeforeCallingService() throws Exception {
+        for (String invalidLimit : List.of("0", "-1", "201", "100000")) {
+            mockMvc.perform(get("/api/v1/transfers")
+                            .header("Authorization", "Bearer owner-token")
+                            .param("limit", invalidLimit))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+            mockMvc.perform(get("/api/v1/transfers/{id}/events", TRANSFER_ID)
+                            .header("Authorization", "Bearer owner-token")
+                            .param("limit", invalidLimit))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        }
+
+        verify(transferService, never()).getTransferHistory(any(), any(), any(), any());
+        verify(transferService, never()).getTransferEvents(any(), any(), any(), any());
+    }
+
+    @Test
     void createTransferRejectsEveryBoundaryAndCrossFieldViolationBeforeCallingService() throws Exception {
         List<String> invalidRequests = List.of(
                 // Zero amount.
@@ -419,6 +441,16 @@ class TransferControllerMvcTest {
                 """
                 {"source_account_number":"1234567890","dest_account_number":"0987654321",
                  "amount":1.5,"currency":"IRR"}
+                """,
+                // JSON float literal with zero fraction must not be coerced to an integer.
+                """
+                {"source_account_number":"1234567890","dest_account_number":"0987654321",
+                 "amount":10.0,"currency":"IRR"}
+                """,
+                // JSON string amount must not be coerced to an integer.
+                """
+                {"source_account_number":"1234567890","dest_account_number":"0987654321",
+                 "amount":"1000","currency":"IRR"}
                 """,
                 // Integer token outside signed int64 range.
                 """
