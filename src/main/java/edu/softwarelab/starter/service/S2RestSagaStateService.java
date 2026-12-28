@@ -148,11 +148,37 @@ public class S2RestSagaStateService {
 
     @Transactional
     public void recordUnknown(UUID transferId, String operation, String reason) {
-        append(transferId, TransferEventType.S2_RESULT_UNKNOWN, Map.of(
+        Map<String, Object> payload = Map.of(
                 "transport", "S2_REST",
                 "operation", operation,
                 "reason", safeReason(reason),
-                "financial_effect_final", false));
+                "financial_effect_final", false);
+        try {
+            String serialized = mapper.writeValueAsString(payload);
+            var recent = transfers.findEvents(transferId, null, 1);
+            if (!recent.isEmpty()) {
+                TransferEvent latest = recent.get(0);
+                if (latest.eventType() == TransferEventType.S2_RESULT_UNKNOWN
+                        && sameUnknownOutcome(latest.payload(), operation, safeReason(reason))) {
+                    return;
+                }
+            }
+            transfers.saveEvent(new TransferEvent(UUID.randomUUID(), transferId,
+                    TransferEventType.S2_RESULT_UNKNOWN, serialized, OffsetDateTime.now(ZoneOffset.UTC)));
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Could not persist REST Saga event " + TransferEventType.S2_RESULT_UNKNOWN, ex);
+        }
+    }
+
+    private boolean sameUnknownOutcome(String json, String operation, String reason) {
+        if (json == null || json.isBlank()) return false;
+        try {
+            var node = mapper.readTree(json);
+            return operation.equals(node.path("operation").asText(null))
+                    && reason.equals(node.path("reason").asText(null));
+        } catch (JsonProcessingException ex) {
+            return false;
+        }
     }
 
     @Transactional

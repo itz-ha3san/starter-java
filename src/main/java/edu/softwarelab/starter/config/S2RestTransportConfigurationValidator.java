@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 public class S2RestTransportConfigurationValidator {
 
     public S2RestTransportConfigurationValidator(
-            @Value("${s2.transport:KAFKA}") String configuredTransport,
+            @Value("${s2.transport:REST}") String configuredTransport,
             @Value("${s2.rest.service-token:}") String serviceToken) {
         validate(configuredTransport, serviceToken);
     }

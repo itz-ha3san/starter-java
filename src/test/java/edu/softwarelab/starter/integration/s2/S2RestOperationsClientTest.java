@@ -35,6 +35,22 @@ class S2RestOperationsClientTest {
     }
 
     @Test
+    void acceptsPlatformLedgerDnsOverHttpAndEnforcesOverrideElsewhere() {
+        assertDoesNotThrow(() -> new S2RestOperationsClient(
+                org.springframework.web.client.RestClient.builder(),
+                "http://ledger:8082", 500, 1_000, 3, "test-token", false));
+        assertThrows(IllegalArgumentException.class, () -> new S2RestOperationsClient(
+                org.springframework.web.client.RestClient.builder(),
+                "http://ledger:9999", 500, 1_000, 3, "test-token", false));
+        assertThrows(IllegalArgumentException.class, () -> new S2RestOperationsClient(
+                org.springframework.web.client.RestClient.builder(),
+                "http://ledger.example.test:8082", 500, 1_000, 3, "test-token", false));
+        assertDoesNotThrow(() -> new S2RestOperationsClient(
+                org.springframework.web.client.RestClient.builder(),
+                "http://ledger.example.test:8082", 500, 1_000, 3, "test-token", true));
+    }
+
+    @Test
     void getsHoldWithServiceAuthAndCorrelationHeaders() {
         s2Stub.stubFor(get(urlEqualTo(S2RestOperationsClient.HOLDS_PATH + "/" + HOLD_ID))
                 .willReturn(okJson(holdResponse("ACTIVE", null))));

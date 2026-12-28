@@ -45,7 +45,7 @@ S3 Payment (Spring Boot) ──┬── REST → S1 (auth/me + transfer-check)
 | `S1_ALLOW_INSECURE_HTTP` | `false` | حالت امن پیش‌فرض؛ در production باید false باقی بماند. |
 | `S1_CONNECT_TIMEOUT_MS` | `500` | Timeout اتصال S3 به S1. |
 | `S1_READ_TIMEOUT_MS` | `2000` | Timeout دریافت پاسخ S1. |
-| `S4_CALLBACK_JWKS_URI` | `http://host.docker.internal:8084/.well-known/jwks-s3-callback.json` | JWKS اختصاصی امضای callbackهای S4؛ در محیط غیرمحلی HTTPS اجباری است. |
+| `S4_CALLBACK_JWKS_URI` | `http://host.docker.internal:8084/.well-known/jwks.json` | JWKS اختصاصی امضای callbackهای S4؛ در محیط غیرمحلی HTTPS اجباری است. |
 | `S4_CALLBACK_JWT_ISSUER` | `labbank-s4-rsk` | Issuer اختصاصی callback S4. |
 | `S4_CALLBACK_JWT_AUDIENCE` | `labbank-s3-pay-callback` | Audience مخصوص endpoint تصمیم انسانی S3. |
 | `S4_CALLBACK_JWT_SUBJECT` | `s4-review-service` | هویت سرویس صادرکننده callback. |
@@ -54,7 +54,8 @@ S3 Payment (Spring Boot) ──┬── REST → S1 (auth/me + transfer-check)
 | `S3_REVIEW_TIMEOUT_HOURS` | `24` | مهلت بررسی انسانی؛ پس از انقضا، انتقال fail-closed می‌شود. |
 | `S3_REVIEW_TIMEOUT_BATCH_SIZE` | `50` | حداکثر تعداد انتقال‌های بررسی‌شده در هر sweep. |
 | `S3_RISK_ASSESSMENT_TIMEOUT_SECONDS` | `10` | مهلت پاسخ ارزیابی ریسک S4. |
-| `S2_TRANSPORT` | `KAFKA` | transport یکپارچه Saga؛ Kafka پیش‌فرض می‌ماند تا پذیرش مشترک REST انجام شود. |
+| `S2_TRANSPORT` | `REST` | transport یکپارچه Saga (پیش‌فرض REST؛ برای شبکه‌ی داخلی `http://ledger:8082` مجاز است). |
+| `S2_REST_ALLOW_INSECURE_HTTP` | `false` | فقط برای توسعه‌ی محلی؛ در production باید `false` بماند. |
 | `S2_REST_CONTRACT_ACCEPTED` | `false` | در production مسیر REST تا دریافت قرارداد کامل v3 و پذیرش end-to-end توسط S2/S3/S6 قفل است؛ فقط پس از پذیرش رسمی `true` شود. |
 | `S2_REST_SERVICE_TOKEN` | خالی | توکن opaque سرویس S3؛ فقط secret store؛ scopeهای لازم ledger.holds و ledger.read؛ هرگز ledger.reverse ندهید. |
 | `S2_REST_CLEARING_ACCOUNT_ID` | خالی | فقط در `S2_TRANSPORT=REST` اجباری است؛ UUID canonical حساب سیستمی CLEARING که S2 برای credit انتقال خارجی استفاده می‌کند. مقدار رسمی را از S2 بگیرید؛ حدس نزنید. |
