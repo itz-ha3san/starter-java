@@ -350,12 +350,14 @@ class TransferControllerMvcTest {
     void listTransfersAndEventsRejectOutOfRangeLimitWith400BeforeCallingService() throws Exception {
         for (String invalidLimit : List.of("0", "-1", "201", "100000")) {
             mockMvc.perform(get("/api/v1/transfers")
+                            .header("Authorization", "Bearer owner-token")
                             .param("limit", invalidLimit))
                     .andExpect(status().isBadRequest())
                     .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
                     .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
 
             mockMvc.perform(get("/api/v1/transfers/{id}/events", TRANSFER_ID)
+                            .header("Authorization", "Bearer owner-token")
                             .param("limit", invalidLimit))
                     .andExpect(status().isBadRequest())
                     .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
