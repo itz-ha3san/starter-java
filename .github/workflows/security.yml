@@ -53,15 +53,16 @@ jobs:
           path: frontend/package-lock.json
           if-no-files-found: error
 
+      - name: Install Trivy
+        run: |
+          curl --fail --silent --show-error --location \
+            https://github.com/aquasecurity/trivy/releases/download/v0.58.2/trivy_0.58.2_Linux-64bit.tar.gz \
+            --output /tmp/trivy.tar.gz
+          tar -xzf /tmp/trivy.tar.gz -C /tmp trivy
+          sudo install /tmp/trivy /usr/local/bin/trivy
+          trivy --version
+
       - name: Scan backend and frontend dependencies (including dev dependencies)
-        uses: aquasecurity/trivy-action@v0.28.0
-        with:
-          scan-type: fs
-          scan-ref: .
-          scanners: vuln
-          severity: CRITICAL,HIGH
-          ignore-unfixed: false
-          exit-code: '1'
-          format: table
         env:
           TRIVY_INCLUDE_DEV_DEPS: 'true'
+        run: trivy fs --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed=false --exit-code 1 --format table .
