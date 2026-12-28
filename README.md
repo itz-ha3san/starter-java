@@ -19,7 +19,7 @@ S3 Payment (Spring Boot) ──┬── REST → S1 (auth/me + transfer-check)
     │  PostgreSQL           ├── REST → S4 (risk + signed callback)
     │                       ├── Kafka → S2 (Ledger; default transport)
     │                       └── Kafka → S5 (external settlement)
-                               (S5 settlement webhook is also supported with its own service Bearer token)
+                               (S5 settlement webhook is authenticated with a timestamped HMAC-SHA256 signature)
 ```
 
 ## پورت‌ها
@@ -36,7 +36,7 @@ S3 Payment (Spring Boot) ──┬── REST → S1 (auth/me + transfer-check)
 
 فایل `env.example` قالب متغیرهای محیطی است؛ آن را به `.env` کپی کنید و مقادیر واقعی را فقط در محیط محلی یا secret store قرار دهید. هیچ secret واقعی نباید commit شود.
 
-برای webhook ورودی S5 و endpoint وضعیت همسایه، دو secret مستقل و حداقل ۳۲ کاراکتری تنظیم کنید: `S5_WEBHOOK_BEARER_TOKEN` و `S3_NEIGHBOR_STATUS_BEARER_TOKEN`. secret مربوط به webhook باید از مسیر امن با تیم S5 مشترک شود. این مقادیر را در Git یا issue قرار ندهید. مقدارها باید متفاوت باشند؛ endpointها در صورت نبود secret با پاسخ 503 fail-closed می‌شوند و token نامعتبر 401 می‌گیرد.
+برای webhook ورودی S5، مقدار تصادفی حداقل ۳۲ کاراکتری `S5_TO_S3_WEBHOOK_SECRET` را در S3 و S5 از مسیر امن و مشترک تنظیم کنید. هنگام چرخش کلید، مقدار قبلی را موقتاً در `S5_TO_S3_WEBHOOK_PREVIOUS_SECRET` قرار دهید؛ S5 باید فقط با کلید جدید امضا کند. endpoint وضعیت همسایه همچنان از secret مستقل `S3_NEIGHBOR_STATUS_BEARER_TOKEN` استفاده می‌کند. هیچ‌یک از این مقادیر را در Git یا issue قرار ندهید. در نبود کلید webhook، endpoint با پاسخ 503 fail-closed می‌شود و امضای نامعتبر یا منقضی 401 می‌گیرد.
 
 | متغیر | مقدار نمونه | کاربرد و محدودیت |
 |---|---|---|
