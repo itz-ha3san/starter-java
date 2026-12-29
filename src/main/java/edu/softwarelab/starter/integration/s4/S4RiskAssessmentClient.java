@@ -39,12 +39,14 @@ public class S4RiskAssessmentClient {
     private static final String TOKEN_PATH = "/api/v1/auth/token/";
     private static final String REFRESH_PATH = "/api/v1/auth/token/refresh/";
     private static final String ASSESS_PATH = "/api/v1/risk-assessments";
+    private static final String SERVICE_KEY_HEADER = "X-Service-Key";
     public static final String OUTBOX_TOPIC = "http.s4.risk-assessments";
     private static final long ACCESS_TOKEN_LIFETIME_SECONDS = 270L;
 
     private final RestClient restClient;
     private final String username;
     private final String password;
+    private final String serviceKey;
     private final int maxAttempts;
     private final boolean configured;
 
@@ -54,7 +56,7 @@ public class S4RiskAssessmentClient {
 
     public S4RiskAssessmentClient(RestClient.Builder builder, String baseUrl,
                                   String username, String password) {
-        this(builder, baseUrl, username, password, 500, 2_000, 3, false);
+        this(builder, baseUrl, username, password, 500, 2_000, 3, false, "");
     }
 
     /** Compatibility constructor for tests and explicitly configured local callers. */
@@ -62,7 +64,16 @@ public class S4RiskAssessmentClient {
                                   String username, String password,
                                   int connectTimeoutMs, int readTimeoutMs, int maxAttempts) {
         this(builder, baseUrl, username, password,
-                connectTimeoutMs, readTimeoutMs, maxAttempts, false);
+                connectTimeoutMs, readTimeoutMs, maxAttempts, false, "");
+    }
+
+    /** Compatibility constructor for callers without an S4 X-Service-Key header. */
+    public S4RiskAssessmentClient(RestClient.Builder builder, String baseUrl,
+                                  String username, String password,
+                                  int connectTimeoutMs, int readTimeoutMs, int maxAttempts,
+                                  boolean allowInsecureHttp) {
+        this(builder, baseUrl, username, password,
+                connectTimeoutMs, readTimeoutMs, maxAttempts, allowInsecureHttp, "");
     }
 
     @Autowired
@@ -74,7 +85,8 @@ public class S4RiskAssessmentClient {
             @Value("${s4.rsk.connect-timeout-ms:500}") int connectTimeoutMs,
             @Value("${s4.rsk.read-timeout-ms:2000}") int readTimeoutMs,
             @Value("${s4.rsk.max-attempts:3}") int maxAttempts,
-            @Value("${s4.rsk.allow-insecure-http:false}") boolean allowInsecureHttp) {
+            @Value("${s4.rsk.allow-insecure-http:false}") boolean allowInsecureHttp,
+            @Value("${s4.rsk.service-key:}") String serviceKey) {
         if (connectTimeoutMs < 1 || readTimeoutMs < 1 || maxAttempts < 1 || maxAttempts > 3) {
             throw new IllegalArgumentException("S4 HTTP timeout/retry settings are outside safe bounds");
         }
@@ -106,6 +118,7 @@ public class S4RiskAssessmentClient {
                 .build();
         this.username = username == null ? "" : username;
         this.password = password == null ? "" : password;
+        this.serviceKey = serviceKey == null ? "" : serviceKey.trim();
         this.maxAttempts = maxAttempts;
         this.configured = endpointConfigured
                 && !this.username.isBlank() && !this.password.isBlank();
@@ -176,7 +189,10 @@ public class S4RiskAssessmentClient {
                                     .accept(MediaType.APPLICATION_JSON)
                                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                                     .header("Idempotency-Key", idempotencyKey.toString())
-                                    .headers(headers -> setCorrelation(headers, correlationId))
+                                    .headers(headers -> {
+                                        setServiceKey(headers, serviceKey);
+                                        setCorrelation(headers, correlationId);
+                                    })
                                     .body(request)
                                     .retrieve()
                                     .body(RiskAssessment.class);
@@ -214,7 +230,10 @@ public class S4RiskAssessmentClient {
                                     .uri(ASSESS_PATH + "/{decisionId}", decisionId)
                                     .accept(MediaType.APPLICATION_JSON)
                                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-                                    .headers(headers -> setCorrelation(headers, correlationId))
+                                    .headers(headers -> {
+                                        setServiceKey(headers, serviceKey);
+                                        setCorrelation(headers, correlationId);
+                                    })
                                     .retrieve()
                                     .toEntity(RiskAssessment.class);
                             if (response == null || !response.getStatusCode().is2xxSuccessful()
@@ -381,6 +400,12 @@ public class S4RiskAssessmentClient {
             return new S4TimeoutException("S4 request exceeded its configured deadline", ex);
         }
         return new S4UnavailableException("S4 risk assessment request failed", ex);
+    }
+
+    private static void setServiceKey(HttpHeaders headers, String serviceKey) {
+        if (serviceKey != null && !serviceKey.isBlank()) {
+            headers.set(SERVICE_KEY_HEADER, serviceKey);
+        }
     }
 
     private static void setCorrelation(HttpHeaders headers, String correlationId) {
