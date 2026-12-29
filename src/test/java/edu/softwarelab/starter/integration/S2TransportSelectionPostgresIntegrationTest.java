@@ -68,7 +68,21 @@ class S2TransportSelectionPostgresIntegrationTest extends TestcontainersSupport 
     @Test
     void migrationPinsLegacyTransfersToKafkaAndSelectionCannotSwitchAfterFirstWrite() {
         UUID legacyTransferId = UUID.randomUUID();
-        saveTransfer(legacyTransferId, TransferStatus.RISK_APPROVED);
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        jdbc.update("""
+                INSERT INTO transfers (
+                    id, source_account_number, dest_account_number, dest_iban,
+                    source_account_id, dest_account_id, amount, currency, status,
+                    is_internal, description, idempotency_key, correlation_id,
+                    risk_decision, risk_score, external_reference, request_hash, created_at, updated_at,
+                    owner_id, risk_decision_id, review_reason, review_deadline_at, failure_reason
+                ) VALUES (?, ?, ?, NULL, ?, ?, ?, 'IRR', ?, TRUE, ?, ?, ?, 'APPROVED', 10, NULL, ?, ?, ?, ?, ?, NULL, NULL, NULL)
+                """,
+                legacyTransferId, "001200456789", "001200987654",
+                UUID.randomUUID(), UUID.randomUUID(), 2_500_000L, TransferStatus.RISK_APPROVED.name(),
+                "KAN-110 transport selection integration", "s2-transport-it-" + legacyTransferId,
+                UUID.randomUUID(), "d".repeat(64), now, now,
+                UUID.randomUUID(), UUID.randomUUID());
 
         // Apply only the new transport-pin migration after the legacy transfer exists.
         Flyway.configure()
