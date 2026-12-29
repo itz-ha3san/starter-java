@@ -6,6 +6,7 @@ export type AppRoute =
   | { page: 'history' }
   | { page: 'track'; transferId?: string }
   | { page: 'session' }
+  | { page: 'operator' }
 
 export function parseHashRoute(hash: string): AppRoute {
   const cleaned = hash.replace(/^#/, '') || '/'
@@ -14,6 +15,7 @@ export function parseHashRoute(hash: string): AppRoute {
   if (cleaned === '/history') return { page: 'history' }
   if (cleaned === '/track') return { page: 'track' }
   if (cleaned === '/session') return { page: 'session' }
+  if (cleaned === '/operator') return { page: 'operator' }
 
   const transferMatch = cleaned.match(/^\/transfers\/([^/?#]+)$/)
   if (transferMatch) {
@@ -35,6 +37,8 @@ export function routeToHash(route: AppRoute): string {
       return route.transferId ? `#/transfers/${encodeURIComponent(route.transferId)}` : '#/track'
     case 'session':
       return '#/session'
+    case 'operator':
+      return '#/operator'
   }
 }
 

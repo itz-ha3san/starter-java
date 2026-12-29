@@ -29,6 +29,7 @@ import {
 import HistoryPage from './pages/HistoryPage'
 import HomePage from './pages/HomePage'
 import NewTransferPage from './pages/NewTransferPage'
+import OperatorPage from './pages/OperatorPage'
 import SessionPage from './pages/SessionPage'
 import TrackPage from './pages/TrackPage'
 import './App.css'
@@ -136,6 +137,7 @@ const PAGE_TITLES: Record<string, string> = {
   history: 'دفتر تاریخچه',
   track: 'پیگیری و رسید',
   session: 'نشست و سیستم',
+  operator: 'بررسی اپراتور',
 }
 
 export default function App() {
@@ -589,6 +591,20 @@ export default function App() {
               <IconSettings size={18} />
               {!sidebarCollapsed && <span className="nav-item-label">نشست و سیستم</span>}
             </a>
+            <a
+              href={routeToHash({ page: 'operator' })}
+              className="nav-item"
+              aria-current={route.page === 'operator' ? 'page' : undefined}
+              aria-label={sidebarCollapsed ? 'بررسی اپراتور' : undefined}
+              title={sidebarCollapsed ? 'بررسی اپراتور' : undefined}
+              onClick={(event) => {
+                event.preventDefault()
+                go({ page: 'operator' })
+              }}
+            >
+              <IconAlert size={18} />
+              {!sidebarCollapsed && <span className="nav-item-label">بررسی اپراتور</span>}
+            </a>
           </nav>
         </div>
 
@@ -798,6 +814,8 @@ export default function App() {
               onSetCurrencyUnit={setCurrencyUnit}
             />
           )}
+
+          {route.page === 'operator' && <OperatorPage />}
           </div>
         </main>
       </div>

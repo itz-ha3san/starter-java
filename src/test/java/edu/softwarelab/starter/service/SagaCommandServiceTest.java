@@ -141,6 +141,7 @@ class SagaCommandServiceTest {
         assertEquals(IBAN, firstEnvelope.path("data").path("dest_iban").asText());
         assertEquals(2_500_000L, firstEnvelope.path("data").path("amount").asLong());
         assertEquals("IRR", firstEnvelope.path("data").path("currency").asText());
+        assertEquals("RTGS", firstEnvelope.path("data").path("settlement_type").asText());
     }
 
     @Test
