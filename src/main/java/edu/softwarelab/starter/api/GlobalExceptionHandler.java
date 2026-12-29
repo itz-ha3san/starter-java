@@ -303,6 +303,12 @@ public class GlobalExceptionHandler {
                 "The event id was already used with a different transfer or payload");
     }
 
+    @ExceptionHandler(edu.softwarelab.starter.service.TransferService.TransferCancellationConflictException.class)
+    public ResponseEntity<ProblemDetail> handleTransferCancellationConflict(
+            edu.softwarelab.starter.service.TransferService.TransferCancellationConflictException ex) {
+        return problem(HttpStatus.CONFLICT, "CONFLICT", "Transfer cannot be cancelled", ex.getMessage());
+    }
+
     @ExceptionHandler(edu.softwarelab.starter.service.OperatorReviewService.InvalidOperatorActionException.class)
     public ResponseEntity<ProblemDetail> handleInvalidOperatorAction(
             edu.softwarelab.starter.service.OperatorReviewService.InvalidOperatorActionException ex) {

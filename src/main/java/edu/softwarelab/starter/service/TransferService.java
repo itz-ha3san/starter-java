@@ -564,6 +564,43 @@ public class TransferService {
     }
 
     /**
+     * Cancels an owner's transfer before funds reservation or external clearing
+     * begins. Transfers already in {@code HOLDING}, {@code FUNDS_RESERVED},
+     * {@code CLEARING}, {@code EXECUTING}, {@code COMPENSATING}, or terminal
+     * states return {@code 409 CONFLICT} so in-flight money is never orphaned.
+     */
+    @Transactional
+    public Transfer cancelTransfer(UUID id, UUID ownerId, String reason) {
+        if (ownerId == null) {
+            throw new IllegalArgumentException("Authenticated owner id is required");
+        }
+        Transfer transfer = transferRepository.findByIdAndOwnerId(id, ownerId)
+                .orElseThrow(() -> new NoSuchElementException("Transfer not found: " + id));
+        boolean cancellable = switch (transfer.status()) {
+            case PENDING, RISK_CHECKING, RISK_MANUAL_REVIEW, RISK_APPROVED, HOLD_FAILED -> true;
+            default -> false;
+        };
+        if (!cancellable) {
+            throw new TransferCancellationConflictException(
+                    "Transfer in status " + transfer.status() + " cannot be cancelled");
+        }
+        if (!transferRepository.updateStatus(id, TransferStatus.FAILED, transfer.version())) {
+            throw new TransferCancellationConflictException(
+                    "Transfer status changed concurrently and could not be cancelled");
+        }
+        String safeReason = (reason == null || reason.isBlank()) ? "Cancelled by customer" : reason.trim();
+        if (safeReason.length() > 500) {
+            safeReason = safeReason.substring(0, 500);
+        }
+        recordEvent(id, TransferEventType.TRANSFER_FAILED, Map.of(
+                "source", "CUSTOMER_CANCEL",
+                "previous_status", transfer.status().name(),
+                "reason", safeReason));
+        return transferRepository.findByIdAndOwnerId(id, ownerId)
+                .orElseThrow(() -> new IllegalStateException("Cancelled transfer could not be reloaded: " + id));
+    }
+
+    /**
      * Retrieves owner-scoped transfer history. The authenticated owner and all
      * filters are applied by the repository before ordering and pagination.
      */
@@ -855,6 +892,12 @@ public class TransferService {
 
     public static final class IdempotencyKeyReusedException extends RuntimeException {
         public IdempotencyKeyReusedException(String message) {
+            super(message);
+        }
+    }
+
+    public static final class TransferCancellationConflictException extends RuntimeException {
+        public TransferCancellationConflictException(String message) {
             super(message);
         }
     }
