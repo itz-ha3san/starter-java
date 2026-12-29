@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -18,17 +19,36 @@ public final class ServiceTokenValidator {
 
     private final byte[] s5WebhookToken;
     private final byte[] neighborStatusToken;
+    private final byte[] s6ServiceToken;
 
+    public ServiceTokenValidator(String s5WebhookToken, String neighborStatusToken) {
+        this(s5WebhookToken, neighborStatusToken, "");
+    }
+
+    @Autowired
     public ServiceTokenValidator(
             @Value("${s5.webhook.bearer-token:}") String s5WebhookToken,
-            @Value("${s3.neighbor.status-bearer-token:}") String neighborStatusToken) {
+            @Value("${s3.neighbor.status-bearer-token:}") String neighborStatusToken,
+            @Value("${s3.s6.service-bearer-token:}") String s6ServiceToken) {
         this.s5WebhookToken = encodeConfiguredToken(s5WebhookToken, "S5_WEBHOOK_BEARER_TOKEN");
         this.neighborStatusToken = encodeConfiguredToken(
                 neighborStatusToken, "S3_NEIGHBOR_STATUS_BEARER_TOKEN");
+        this.s6ServiceToken = encodeConfiguredToken(
+                s6ServiceToken, "S6_TO_S3_SERVICE_TOKEN");
         if (this.s5WebhookToken != null && this.neighborStatusToken != null
                 && MessageDigest.isEqual(this.s5WebhookToken, this.neighborStatusToken)) {
             throw new IllegalStateException(
                     "S5_WEBHOOK_BEARER_TOKEN and S3_NEIGHBOR_STATUS_BEARER_TOKEN must be different secrets");
+        }
+        if (this.s6ServiceToken != null && this.neighborStatusToken != null
+                && MessageDigest.isEqual(this.s6ServiceToken, this.neighborStatusToken)) {
+            throw new IllegalStateException(
+                    "S6_TO_S3_SERVICE_TOKEN and S3_NEIGHBOR_STATUS_BEARER_TOKEN must be different secrets");
+        }
+        if (this.s6ServiceToken != null && this.s5WebhookToken != null
+                && MessageDigest.isEqual(this.s6ServiceToken, this.s5WebhookToken)) {
+            throw new IllegalStateException(
+                    "S6_TO_S3_SERVICE_TOKEN and S5_WEBHOOK_BEARER_TOKEN must be different secrets");
         }
     }
 
@@ -38,6 +58,20 @@ public final class ServiceTokenValidator {
 
     public void requireNeighborStatusToken(String authorization) {
         requireConfiguredBearer(authorization, neighborStatusToken, "neighbor status");
+    }
+
+    /** Returns true only when S6_TO_S3_SERVICE_TOKEN is configured and matches in constant time. */
+    public boolean matchesS6ServiceToken(String authorization) {
+        if (s6ServiceToken == null || authorization == null
+                || authorization.length() > MAX_AUTHORIZATION_LENGTH
+                || !authorization.regionMatches(true, 0, BEARER_PREFIX, 0, BEARER_PREFIX.length())) {
+            return false;
+        }
+        String supplied = authorization.substring(BEARER_PREFIX.length());
+        if (supplied.isEmpty() || supplied.chars().anyMatch(Character::isWhitespace)) {
+            return false;
+        }
+        return MessageDigest.isEqual(s6ServiceToken, supplied.getBytes(StandardCharsets.UTF_8));
     }
 
     private static byte[] encodeConfiguredToken(String token, String propertyName) {
