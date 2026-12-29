@@ -49,9 +49,7 @@ describe('Transfer Console — 5-page wizard & idempotency safety', () => {
     const [path, options] = mock.post.mock.calls[0]
     expect(path).toBe('/transfers')
     expect(options.body).toEqual({
-      source_account_number: '001200456789',
       source_sheba: 'IR120990000000000000000001',
-      dest_account_number: '001200987654',
       destination_sheba: 'IR330990000000000000000002',
       amount: 2500000,
       currency: 'IRR',

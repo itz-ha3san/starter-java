@@ -20,12 +20,8 @@ type NewTransferPageProps = {
   onCustomerTokenChange: (value: string) => void
   currencyUnit: CurrencyUnit
   onToggleCurrency: () => void
-  sourceAccount: string
-  setSourceAccount: (v: string) => void
   sourceSheba: string
   setSourceSheba: (v: string) => void
-  destAccount: string
-  setDestAccount: (v: string) => void
   destinationSheba: string
   setDestinationSheba: (v: string) => void
   destIban: string
@@ -70,9 +66,6 @@ export default function NewTransferPage(props: NewTransferPageProps) {
   const hasToken = Boolean(props.customerToken.trim())
 
   function validateStep1(): string {
-    if (!/^[0-9]{10,12}$/.test(props.sourceAccount)) {
-      return 'شماره حساب مبدأ باید ۱۰ تا ۱۲ رقم باشد.'
-    }
     if (!/^IR[0-9]{24}$/.test(props.sourceSheba)) {
       return 'شبای مبدأ باید با IR شروع شود و ۲۴ رقم داشته باشد.'
     }
@@ -80,15 +73,15 @@ export default function NewTransferPage(props: NewTransferPageProps) {
       if (!/^IR[0-9]{24}$/.test(props.destIban)) {
         return 'شبای مقصد باید با IR شروع شود و ۲۴ رقم داشته باشد.'
       }
-    } else {
-      if (!/^[0-9]{10,12}$/.test(props.destAccount)) {
-        return 'شماره حساب مقصد باید ۱۰ تا ۱۲ رقم باشد.'
+      if (props.sourceSheba === props.destIban) {
+        return 'شبای مبدأ و مقصد نمی‌توانند یکسان باشند.'
       }
+    } else {
       if (!/^IR[0-9]{24}$/.test(props.destinationSheba)) {
         return 'شبای مقصد باید با IR شروع شود و ۲۴ رقم داشته باشد.'
       }
-      if (props.sourceAccount === props.destAccount) {
-        return 'حساب مبدأ و مقصد نمی‌توانند یکسان باشند.'
+      if (props.sourceSheba === props.destinationSheba) {
+        return 'شبای مبدأ و مقصد نمی‌توانند یکسان باشند.'
       }
     }
     return ''
@@ -266,19 +259,7 @@ export default function NewTransferPage(props: NewTransferPageProps) {
               </div>
 
               <div className="form-grid">
-                <div className="field">
-                  <label htmlFor="w-src-account">شماره حساب مبدأ</label>
-                  <input
-                    id="w-src-account"
-                    className="input input-ltr"
-                    value={props.sourceAccount}
-                    onChange={(event) => props.setSourceAccount(event.target.value)}
-                    inputMode="numeric"
-                    placeholder="۱۰ تا ۱۲ رقم"
-                  />
-                </div>
-
-                <div className="field">
+                <div className="field field-full">
                   <div className="field-label-row">
                     <label htmlFor="w-src-sheba">شبای مبدأ</label>
                     <span className={`field-meta ${srcShebaInfo.valid ? 'valid' : ''}`}>
@@ -314,36 +295,22 @@ export default function NewTransferPage(props: NewTransferPageProps) {
                     <span className="field-hint">برای انتقال بین‌بانکی وارد کردن شبای ۲۶ کاراکتری کافی است.</span>
                   </div>
                 ) : (
-                  <>
-                    <div className="field">
-                      <label htmlFor="w-dest-account">شماره حساب مقصد</label>
-                      <input
-                        id="w-dest-account"
-                        className="input input-ltr"
-                        value={props.destAccount}
-                        onChange={(event) => props.setDestAccount(event.target.value)}
-                        inputMode="numeric"
-                        placeholder="۱۰ تا ۱۲ رقم"
-                      />
+                  <div className="field field-full">
+                    <div className="field-label-row">
+                      <label htmlFor="w-dest-sheba">شبای مقصد</label>
+                      <span className={`field-meta ${dstShebaInfo.valid ? 'valid' : ''}`}>
+                        {dstShebaInfo.count.toLocaleString('fa-IR')} / ۲۴
+                      </span>
                     </div>
-
-                    <div className="field">
-                      <div className="field-label-row">
-                        <label htmlFor="w-dest-sheba">شبای مقصد</label>
-                        <span className={`field-meta ${dstShebaInfo.valid ? 'valid' : ''}`}>
-                          {dstShebaInfo.count.toLocaleString('fa-IR')} / ۲۴
-                        </span>
-                      </div>
-                      <input
-                        id="w-dest-sheba"
-                        className="input input-ltr"
-                        value={props.destinationSheba}
-                        onChange={(event) => props.setDestinationSheba(event.target.value.toUpperCase())}
-                        maxLength={26}
-                        placeholder="IR + 24 رقم"
-                      />
-                    </div>
-                  </>
+                    <input
+                      id="w-dest-sheba"
+                      className="input input-ltr"
+                      value={props.destinationSheba}
+                      onChange={(event) => props.setDestinationSheba(event.target.value.toUpperCase())}
+                      maxLength={26}
+                      placeholder="IR + 24 رقم"
+                    />
+                  </div>
                 )}
               </div>
 
@@ -473,19 +440,9 @@ export default function NewTransferPage(props: NewTransferPageProps) {
                   <dd>{props.isExternal ? 'خارجی (شبا)' : 'داخلی (حساب به حساب)'}</dd>
                 </div>
                 <div className="dl-row">
-                  <dt>حساب مبدأ</dt>
-                  <dd className="mono">{props.sourceAccount}</dd>
-                </div>
-                <div className="dl-row">
                   <dt>شبای مبدأ</dt>
                   <dd className="mono">{formatShebaGrouped(props.sourceSheba)}</dd>
                 </div>
-                {!props.isExternal && (
-                  <div className="dl-row">
-                    <dt>حساب مقصد</dt>
-                    <dd className="mono">{props.destAccount}</dd>
-                  </div>
-                )}
                 <div className="dl-row">
                   <dt>شبای مقصد</dt>
                   <dd className="mono">

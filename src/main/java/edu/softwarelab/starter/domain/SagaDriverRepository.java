@@ -26,7 +26,8 @@ public class SagaDriverRepository {
                    is_internal, description, idempotency_key, correlation_id,
                    risk_decision, risk_score, external_reference,
                    request_hash, created_at, updated_at, version,
-                   owner_id, risk_decision_id, review_reason, review_deadline_at, failure_reason
+                   owner_id, risk_decision_id, review_reason, review_deadline_at, failure_reason,
+                   source_sheba, destination_sheba
               FROM transfers
             """;
 
@@ -84,7 +85,9 @@ public class SagaDriverRepository {
                 rs.getObject("risk_decision_id", UUID.class),
                 rs.getString("review_reason"),
                 toOffsetDateTime(rs, "review_deadline_at"),
-                rs.getString("failure_reason"));
+                rs.getString("failure_reason"),
+                rs.getString("source_sheba"),
+                rs.getString("destination_sheba"));
     }
 
     private static OffsetDateTime toOffsetDateTime(ResultSet rs, String column) throws SQLException {

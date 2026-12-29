@@ -165,9 +165,7 @@ export default function App() {
 
   const [customerToken, setCustomerToken] = useState('')
 
-  const [sourceAccount, setSourceAccount] = useState('001200456789')
   const [sourceSheba, setSourceSheba] = useState('IR120990000000000000000001')
-  const [destAccount, setDestAccount] = useState('001200987654')
   const [destinationSheba, setDestinationSheba] = useState('IR330990000000000000000002')
   const [destIban, setDestIban] = useState('')
   const [amount, setAmount] = useState('2500000')
@@ -250,29 +248,25 @@ export default function App() {
     if (!customerToken.trim()) {
       throw new Error('توکن معتبر مشتری S1 الزامی است.')
     }
-    if (!/^[0-9]{10,12}$/.test(sourceAccount)) {
-      throw new Error('شماره حساب مبدأ باید ۱۰ تا ۱۲ رقم باشد.')
-    }
     if (!/^IR[0-9]{24}$/.test(sourceSheba)) {
       throw new Error('شبای مبدأ باید با IR شروع شود و ۲۴ رقم داشته باشد.')
     }
     if (isExternal && !/^IR[0-9]{24}$/.test(destIban)) {
       throw new Error('شبای مقصد باید با IR شروع شود و ۲۴ رقم داشته باشد.')
     }
+    if (isExternal && sourceSheba === destIban) {
+      throw new Error('شبای مبدأ و مقصد نمی‌توانند یکسان باشند.')
+    }
     if (!isExternal) {
-      if (!/^[0-9]{10,12}$/.test(destAccount)) {
-        throw new Error('شماره حساب مقصد باید ۱۰ تا ۱۲ رقم باشد.')
-      }
       if (!/^IR[0-9]{24}$/.test(destinationSheba)) {
         throw new Error('شبای مقصد باید با IR شروع شود و ۲۴ رقم داشته باشد.')
       }
-      if (sourceAccount === destAccount) {
-        throw new Error('حساب مبدأ و مقصد نمی‌توانند یکسان باشند.')
+      if (sourceSheba === destinationSheba) {
+        throw new Error('شبای مبدأ و مقصد نمی‌توانند یکسان باشند.')
       }
     }
 
     const body: Record<string, unknown> = {
-      source_account_number: sourceAccount,
       source_sheba: sourceSheba,
       amount: parsedAmount,
       currency: 'IRR',
@@ -285,7 +279,6 @@ export default function App() {
     if (isExternal) {
       body.dest_iban = destIban.toUpperCase()
     } else {
-      body.dest_account_number = destAccount
       body.destination_sheba = destinationSheba.toUpperCase()
     }
 
@@ -716,12 +709,8 @@ export default function App() {
               onCustomerTokenChange={setCustomerToken}
               currencyUnit={currencyUnit}
               onToggleCurrency={toggleCurrency}
-              sourceAccount={sourceAccount}
-              setSourceAccount={setSourceAccount}
               sourceSheba={sourceSheba}
               setSourceSheba={setSourceSheba}
-              destAccount={destAccount}
-              setDestAccount={setDestAccount}
               destinationSheba={destinationSheba}
               setDestinationSheba={setDestinationSheba}
               destIban={destIban}

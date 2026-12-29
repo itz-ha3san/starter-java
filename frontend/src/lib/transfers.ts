@@ -1,7 +1,7 @@
 export type Transfer = {
   id: string
-  source_account_number?: string
-  dest_account_number?: string | null
+  source_sheba?: string
+  destination_sheba?: string | null
   dest_iban?: string | null
   amount: number
   currency: string
@@ -161,8 +161,8 @@ export function formatShebaGrouped(value: string): string {
 export const DEMO_TRANSFERS: Transfer[] = [
   {
     id: '0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a01',
-    source_account_number: '001200456789',
-    dest_account_number: '001200987654',
+    source_sheba: 'IR120990000000000000000001',
+    destination_sheba: 'IR330990000000000000000002',
     amount: 25000000,
     currency: 'IRR',
     status: 'SETTLED',
@@ -174,7 +174,7 @@ export const DEMO_TRANSFERS: Transfer[] = [
   },
   {
     id: '0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a02',
-    source_account_number: '001200456789',
+    source_sheba: 'IR120990000000000000000001',
     dest_iban: 'IR430120000000000000000001',
     amount: 185000000,
     currency: 'IRR',
@@ -187,7 +187,7 @@ export const DEMO_TRANSFERS: Transfer[] = [
   },
   {
     id: '0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a03',
-    source_account_number: '001200456789',
+    source_sheba: 'IR120990000000000000000001',
     dest_iban: 'IR620170000000000000000009',
     amount: 42000000,
     currency: 'IRR',
@@ -200,8 +200,8 @@ export const DEMO_TRANSFERS: Transfer[] = [
   },
   {
     id: '0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a04',
-    source_account_number: '001200456789',
-    dest_account_number: '001200555111',
+    source_sheba: 'IR120990000000000000000001',
+    destination_sheba: 'IR550990000000000000000003',
     amount: 12000000,
     currency: 'IRR',
     status: 'HOLD_FAILED',
@@ -213,7 +213,7 @@ export const DEMO_TRANSFERS: Transfer[] = [
   },
   {
     id: '0192f5a0-7c1e-7d3a-9b2f-3c4d5e6f7a05',
-    source_account_number: '001200456789',
+    source_sheba: 'IR120990000000000000000001',
     dest_iban: 'IR180560000000000000000044',
     amount: 8750000,
     currency: 'IRR',

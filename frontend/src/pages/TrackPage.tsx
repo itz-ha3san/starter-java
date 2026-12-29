@@ -183,22 +183,16 @@ export default function TrackPage({
                   <dt>وضعیت فعلی</dt>
                   <dd>{getStatusLabel(transfer.status)}</dd>
                 </div>
-                {transfer.source_account_number && (
+                {transfer.source_sheba && (
                   <div className="dl-row">
-                    <dt>حساب مبدأ</dt>
-                    <dd className="mono">{transfer.source_account_number}</dd>
+                    <dt>شبای مبدأ</dt>
+                    <dd className="mono">{formatShebaGrouped(transfer.source_sheba)}</dd>
                   </div>
                 )}
-                {transfer.dest_account_number && (
-                  <div className="dl-row">
-                    <dt>حساب مقصد</dt>
-                    <dd className="mono">{transfer.dest_account_number}</dd>
-                  </div>
-                )}
-                {transfer.dest_iban && (
+                {(transfer.destination_sheba || transfer.dest_iban) && (
                   <div className="dl-row">
                     <dt>شبای مقصد</dt>
-                    <dd className="mono">{formatShebaGrouped(transfer.dest_iban)}</dd>
+                    <dd className="mono">{formatShebaGrouped(transfer.destination_sheba ?? transfer.dest_iban ?? '')}</dd>
                   </div>
                 )}
                 {transfer.created_at && (
