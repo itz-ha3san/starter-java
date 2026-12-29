@@ -70,7 +70,6 @@ class DownstreamIndependenceStartupTest {
 
         registry.add("S1_BASE_URL", () -> "https://s1.unavailable.invalid");
         registry.add("S1_ALLOW_INSECURE_HTTP", () -> "false");
-        registry.add("S1_OWNER_JWKS_URI", () -> "");
         registry.add("S1_RECHECK_ENABLED", () -> "false");
 
         registry.add("S4_RSK_BASE_URL", () -> "https://risk.unavailable.invalid");

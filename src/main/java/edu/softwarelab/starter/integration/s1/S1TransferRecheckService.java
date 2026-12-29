@@ -31,23 +31,17 @@ public class S1TransferRecheckService {
 
     private final S1TransferRecheckClient client;
     private final boolean enabled;
-    private final boolean ownerAuthenticationEnabled;
 
     @Autowired
     public S1TransferRecheckService(
             S1TransferRecheckClient client,
-            @Value("${s1.recheck.enabled:false}") boolean enabled,
-            @Value("${s3.auth.enabled:false}") boolean ownerAuthenticationEnabled) {
+            @Value("${s1.recheck.enabled:false}") boolean enabled) {
         this.client = client;
         this.enabled = enabled;
-        this.ownerAuthenticationEnabled = ownerAuthenticationEnabled;
     }
 
     public RevalidationResult revalidate(Transfer transfer, String correlationId) {
         if (!enabled) {
-            // Preserve local development only. Production Owner authentication
-            // may never silently skip the second S1 authorization boundary.
-            if (ownerAuthenticationEnabled) throw new ConfigurationException();
             return RevalidationResult.skipped();
         }
         if (transfer == null || transfer.ownerId() == null) {

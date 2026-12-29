@@ -21,8 +21,6 @@ public final class ProductionDependencyConfigurationValidator {
     public ProductionDependencyConfigurationValidator(
             @Value("${s1.base-url:}") String s1BaseUrl,
             @Value("${s1.allow-insecure-http:false}") boolean s1AllowInsecureHttp,
-            @Value("${s1.owner-jwt.jwks-uri:}") String s1OwnerJwksUri,
-            @Value("${s3.auth.enabled:false}") boolean ownerJwtAuthenticationEnabled,
             @Value("${s2.transport:REST}") String s2Transport,
             @Value("${spring.kafka.bootstrap-servers:}") String kafkaBootstrapServers,
             @Value("${s2.rest.base-url:}") String s2RestBaseUrl,
@@ -40,7 +38,7 @@ public final class ProductionDependencyConfigurationValidator {
             @Value("${s5.webhook.current-secret:}") String s5WebhookCurrentSecret,
             @Value("${s5.webhook.previous-secret:}") String s5WebhookPreviousSecret,
             @Value("${s3.neighbor.status-bearer-token:}") String neighborStatusBearerToken) {
-        validate(s1BaseUrl, s1AllowInsecureHttp, s1OwnerJwksUri, ownerJwtAuthenticationEnabled,
+        validate(s1BaseUrl, s1AllowInsecureHttp,
                 s2Transport, kafkaBootstrapServers, s2RestBaseUrl, s2RestServiceToken,
                 s2RestClearingAccountId, s4BaseUrl, s4AllowInsecureHttp, s4Username, s4Password, s4CallbackJwksUri,
                 s4CallbackJwtVerifier != null && s4CallbackJwtVerifier.isConfigured(),
@@ -58,8 +56,6 @@ public final class ProductionDependencyConfigurationValidator {
     static void validate(
             String s1BaseUrl,
             boolean s1AllowInsecureHttp,
-            String s1OwnerJwksUri,
-            boolean ownerJwtAuthenticationEnabled,
             String s2Transport,
             String kafkaBootstrapServers,
             String s2RestBaseUrl,
@@ -81,11 +77,6 @@ public final class ProductionDependencyConfigurationValidator {
         }
 
         requireHttps(s1BaseUrl, "S1_BASE_URL");
-        if (ownerJwtAuthenticationEnabled) {
-            requireHttps(s1OwnerJwksUri, "S1_OWNER_JWKS_URI");
-        } else if (s1OwnerJwksUri != null && !s1OwnerJwksUri.isBlank()) {
-            requireHttps(s1OwnerJwksUri, "S1_OWNER_JWKS_URI");
-        }
 
         requireHttps(s4BaseUrl, "S4_RSK_BASE_URL");
         requireNonBlank(s4Username, "S4_RSK_USERNAME");

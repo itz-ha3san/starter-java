@@ -18,7 +18,6 @@ import org.springframework.http.HttpStatus;
 
 class NeighborTransferStatusControllerTest {
     private static final UUID TRANSFER_ID = UUID.randomUUID();
-    private static final String S5_SECRET = "test-s5-webhook-service-token-0123456789";
     private static final String NEIGHBOR_SECRET = "test-neighbor-service-token-0123456789";
     private static final String AUTHORIZATION = "Bearer " + NEIGHBOR_SECRET;
 
@@ -29,7 +28,7 @@ class NeighborTransferStatusControllerTest {
     void setUp() {
         transfers = mock(TransferRepository.class);
         controller = new NeighborTransferStatusController(
-                transfers, new ServiceTokenValidator(S5_SECRET, NEIGHBOR_SECRET));
+                transfers, new ServiceTokenValidator(NEIGHBOR_SECRET));
     }
 
     @Test

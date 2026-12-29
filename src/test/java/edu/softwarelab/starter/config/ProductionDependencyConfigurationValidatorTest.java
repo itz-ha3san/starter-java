@@ -8,11 +8,10 @@ import org.junit.jupiter.api.Test;
 
 class ProductionDependencyConfigurationValidatorTest {
     private static final String S1_HTTPS = "https://s1.lab.local";
-    private static final String S1_JWKS_HTTPS = "https://s1.lab.local/.well-known/jwks.json";
     private static final String S2_REST_HTTPS = "https://ledger.lab.local";
     private static final String S4_HTTPS = "https://risk.lab.local";
     private static final String CALLBACK_JWKS_HTTPS =
-            "https://risk.lab.local/.well-known/jwks-s3-callback.json";
+            "https://risk.lab.local/.well-known/jwks.json";
     private static final String S5_TOKEN = "s5-webhook-service-token-for-tests-012345";
     private static final String NEIGHBOR_TOKEN = "neighbor-status-service-token-tests-123456";
     private static final String S2_TOKEN = "s2-rest-service-token-for-tests-012345678";
@@ -20,19 +19,19 @@ class ProductionDependencyConfigurationValidatorTest {
             "11111111-2222-4333-8444-555555555555";
 
     private static void validate(
-            String s1, boolean s1Http, String s1Jwks, boolean ownerAuth,
+            String s1, boolean s1Http,
             String transport, String kafka, String s2, String s2Token,
             String s4, boolean s4Http, String s4User, String s4Password, String callbackJwks,
             String s5Token, String neighborToken) {
         ProductionDependencyConfigurationValidator.validate(
-                s1, s1Http, s1Jwks, ownerAuth, transport, kafka, s2, s2Token,
+                s1, s1Http, transport, kafka, s2, s2Token,
                 S2_CLEARING_ACCOUNT_ID, s4, s4Http, s4User, s4Password,
                 callbackJwks, true, s5Token, neighborToken);
     }
 
     @Test
     void acceptsCompleteProductionConfigurationWithKafkaSagaTransport() {
-        assertDoesNotThrow(() -> validate(S1_HTTPS, false, "", false,
+        assertDoesNotThrow(() -> validate(S1_HTTPS, false,
                 "KAFKA", "kafka.internal:9092", "", "",
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
@@ -40,7 +39,7 @@ class ProductionDependencyConfigurationValidatorTest {
 
     @Test
     void acceptsRestSagaTransportOnlyWithHttpsAndItsServiceToken() {
-        assertDoesNotThrow(() -> validate(S1_HTTPS, false, "", false,
+        assertDoesNotThrow(() -> validate(S1_HTTPS, false,
                 "REST", "", S2_REST_HTTPS, S2_TOKEN,
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
@@ -48,23 +47,23 @@ class ProductionDependencyConfigurationValidatorTest {
 
     @Test
     void requiresCoreS1AndS4DependenciesAndCallbackKeys() {
-        assertThrows(IllegalStateException.class, () -> validate("", false, "", false,
+        assertThrows(IllegalStateException.class, () -> validate("", false,
                 "KAFKA", "kafka.internal:9092", "", "",
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
-        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
+        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false,
                 "KAFKA", "kafka.internal:9092", "", "",
                 "", false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
-        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
+        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false,
                 "KAFKA", "kafka.internal:9092", "", "",
                 S4_HTTPS, false, "", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
-        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
+        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false,
                 "KAFKA", "kafka.internal:9092", "", "",
                 S4_HTTPS, false, "s3-payment", "",
                 CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
-        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
+        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false,
                 "KAFKA", "kafka.internal:9092", "", "",
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 "", S5_TOKEN, NEIGHBOR_TOKEN));
@@ -73,41 +72,27 @@ class ProductionDependencyConfigurationValidatorTest {
     @Test
     void rejectsIncompleteS4CallbackJwtVerifierEvenWhenTheJwksUrlIsValid() {
         assertThrows(IllegalStateException.class, () -> ProductionDependencyConfigurationValidator.validate(
-                S1_HTTPS, false, "", false,
+                S1_HTTPS, false,
                 "KAFKA", "kafka.internal:9092", "", "", "",
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, false, S5_TOKEN, NEIGHBOR_TOKEN));
     }
 
     @Test
-    void requiresOwnerJwksOnlyWhenTheOwnerJwtFeatureIsEnabled() {
-        assertDoesNotThrow(() -> validate(S1_HTTPS, false, "", false,
-                "KAFKA", "kafka.internal:9092", "", "",
-                S4_HTTPS, false, "s3-payment", "strong-s4-password",
-                CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
-        IllegalStateException error = assertThrows(IllegalStateException.class,
-                () -> validate(S1_HTTPS, false, "", true,
-                        "KAFKA", "kafka.internal:9092", "", "",
-                        S4_HTTPS, false, "s3-payment", "strong-s4-password",
-                        CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
-        assertTrue(error.getMessage().contains("S1_OWNER_JWKS_URI"));
-    }
-
-    @Test
     void productionKafkaBootstrapMustNotResolveToTheApplicationContainerItself() {
-        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
+        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false,
                 "KAFKA", "localhost:9092", "", "",
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
-        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
+        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false,
                 "KAFKA", "127.0.0.1:9092", "", "",
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
-        assertDoesNotThrow(() -> validate(S1_HTTPS, false, "", false,
+        assertDoesNotThrow(() -> validate(S1_HTTPS, false,
                 "KAFKA", "kafka-1.internal:9092,kafka-2.internal:9092", "", "",
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
-        assertDoesNotThrow(() -> validate(S1_HTTPS, false, "", false,
+        assertDoesNotThrow(() -> validate(S1_HTTPS, false,
                 "KAFKA", "[2001:db8::10]:9092", "", "",
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
@@ -122,7 +107,7 @@ class ProductionDependencyConfigurationValidatorTest {
                 "kafka.internal:65536",
                 "[::]:9092")) {
             assertThrows(IllegalStateException.class,
-                    () -> validate(S1_HTTPS, false, "", false,
+                    () -> validate(S1_HTTPS, false,
                             "KAFKA", endpoint, "", "",
                             S4_HTTPS, false, "s3-payment", "strong-s4-password",
                             CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN),
@@ -149,19 +134,19 @@ class ProductionDependencyConfigurationValidatorTest {
 
     @Test
     void requiresTheSelectedS2TransportConfiguration() {
-        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
+        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false,
                 "KAFKA", "", "", "",
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
-        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
+        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false,
                 "REST", "", "", S2_TOKEN,
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
-        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
+        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false,
                 "REST", "", S2_REST_HTTPS, "",
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
-        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
+        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false,
                 "AMQP", "kafka.internal:9092", "", "",
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
@@ -171,7 +156,7 @@ class ProductionDependencyConfigurationValidatorTest {
     void restSagaRequiresTheAuthoritativeClearingAccountUuid() {
         IllegalStateException missing = assertThrows(IllegalStateException.class,
                 () -> ProductionDependencyConfigurationValidator.validate(
-                        S1_HTTPS, false, "", false,
+                        S1_HTTPS, false,
                         "REST", "", S2_REST_HTTPS, S2_TOKEN, "",
                         S4_HTTPS, false, "s3-payment", "strong-s4-password",
                         CALLBACK_JWKS_HTTPS, true, S5_TOKEN, NEIGHBOR_TOKEN));
@@ -179,13 +164,13 @@ class ProductionDependencyConfigurationValidatorTest {
 
         assertThrows(IllegalStateException.class,
                 () -> ProductionDependencyConfigurationValidator.validate(
-                        S1_HTTPS, false, "", false,
+                        S1_HTTPS, false,
                         "REST", "", S2_REST_HTTPS, S2_TOKEN, "not-a-uuid",
                         S4_HTTPS, false, "s3-payment", "strong-s4-password",
                         CALLBACK_JWKS_HTTPS, true, S5_TOKEN, NEIGHBOR_TOKEN));
 
         assertDoesNotThrow(() -> ProductionDependencyConfigurationValidator.validate(
-                S1_HTTPS, false, "", false,
+                S1_HTTPS, false,
                 "REST", "", S2_REST_HTTPS, S2_TOKEN, S2_CLEARING_ACCOUNT_ID,
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, true, S5_TOKEN, NEIGHBOR_TOKEN));
@@ -193,11 +178,11 @@ class ProductionDependencyConfigurationValidatorTest {
 
     @Test
     void rejectsMissingOrWeakInternalEndpointSecrets() {
-        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
+        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false,
                 "KAFKA", "kafka.internal:9092", "", "",
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, "", NEIGHBOR_TOKEN));
-        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
+        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false,
                 "KAFKA", "kafka.internal:9092", "", "",
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, S5_TOKEN, "short"));
@@ -205,7 +190,7 @@ class ProductionDependencyConfigurationValidatorTest {
 
     @Test
     void rejectsReusingOneSecretAcrossInternalEndpoints() {
-        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false, "", false,
+        assertThrows(IllegalStateException.class, () -> validate(S1_HTTPS, false,
                 "KAFKA", "kafka.internal:9092", "", "",
                 S4_HTTPS, false, "s3-payment", "strong-s4-password",
                 CALLBACK_JWKS_HTTPS, S5_TOKEN, S5_TOKEN));
@@ -223,17 +208,17 @@ class ProductionDependencyConfigurationValidatorTest {
         };
         for (String url : localHttpsUrls) {
             IllegalStateException error = assertThrows(IllegalStateException.class,
-                    () -> validate(url, false, "", false,
+                    () -> validate(url, false,
                             "KAFKA", "kafka.internal:9092", "", "",
                             S4_HTTPS, false, "s3-payment", "strong-s4-password",
                             CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
             assertTrue(error.getMessage().contains("S1_BASE_URL"), url);
         }
         IllegalStateException jwks = assertThrows(IllegalStateException.class,
-                () -> validate(S1_HTTPS, false, "", false,
+                () -> validate(S1_HTTPS, false,
                         "KAFKA", "kafka.internal:9092", "", "",
                         S4_HTTPS, false, "s3-payment", "strong-s4-password",
-                        "https://127.0.0.1/.well-known/jwks-s3-callback.json",
+                        "https://127.0.0.1/.well-known/jwks.json",
                         S5_TOKEN, NEIGHBOR_TOKEN));
         assertTrue(jwks.getMessage().contains("S4_CALLBACK_JWKS_URI"));
     }
@@ -241,26 +226,26 @@ class ProductionDependencyConfigurationValidatorTest {
     @Test
     void rejectsHttpProviderEndpointsAndDevelopmentOverrides() {
         IllegalStateException s1 = assertThrows(IllegalStateException.class,
-                () -> validate("http://account:8081", false, "", false,
+                () -> validate("http://account:8081", false,
                         "KAFKA", "kafka.internal:9092", "", "",
                         S4_HTTPS, false, "s3-payment", "strong-s4-password",
                         CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
         assertTrue(s1.getMessage().contains("S1_BASE_URL"));
 
         IllegalStateException s2 = assertThrows(IllegalStateException.class,
-                () -> validate(S1_HTTPS, false, "", false,
+                () -> validate(S1_HTTPS, false,
                         "REST", "", "http://ledger:8082", S2_TOKEN,
                         S4_HTTPS, false, "s3-payment", "strong-s4-password",
                         CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
         assertTrue(s2.getMessage().contains("S2_REST_BASE_URL"));
 
         assertThrows(IllegalStateException.class,
-                () -> validate(S1_HTTPS, true, "", false,
+                () -> validate(S1_HTTPS, true,
                         "KAFKA", "kafka.internal:9092", "", "",
                         S4_HTTPS, false, "s3-payment", "strong-s4-password",
                         CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
         assertThrows(IllegalStateException.class,
-                () -> validate(S1_HTTPS, false, "", false,
+                () -> validate(S1_HTTPS, false,
                         "KAFKA", "kafka.internal:9092", "", "",
                         S4_HTTPS, true, "s3-payment", "strong-s4-password",
                         CALLBACK_JWKS_HTTPS, S5_TOKEN, NEIGHBOR_TOKEN));
