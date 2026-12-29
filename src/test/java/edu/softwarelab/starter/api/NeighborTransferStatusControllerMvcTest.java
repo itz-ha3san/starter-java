@@ -41,7 +41,6 @@ import edu.softwarelab.starter.security.ServiceTokenValidator;
 @AutoConfigureMockMvc(addFilters = false)
 @Import({GlobalExceptionHandler.class, ServiceTokenValidator.class})
 @TestPropertySource(properties = {
-        "s5.webhook.bearer-token=test-s5-webhook-service-token-012345",
         "s3.neighbor.status-bearer-token=neighbor-status-service-token-tests-123456"
 })
 class NeighborTransferStatusControllerMvcTest {

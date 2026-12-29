@@ -24,7 +24,7 @@ class S1TransferRecheckServiceTest {
     @BeforeEach
     void setUp() {
         client = mock(S1TransferRecheckClient.class);
-        service = new S1TransferRecheckService(client, true, true);
+        service = new S1TransferRecheckService(client, true);
     }
 
     @Test
@@ -106,17 +106,8 @@ class S1TransferRecheckServiceTest {
     }
 
     @Test
-    void doesNotAllowDisabledRevalidationWhenOwnerAuthenticationIsEnabled() {
-        S1TransferRecheckService disabled = new S1TransferRecheckService(client, false, true);
-
-        assertThrows(S1TransferRecheckService.ConfigurationException.class,
-                () -> disabled.revalidate(internalTransfer(), "correlation"));
-        verifyNoInteractions(client);
-    }
-
-    @Test
-    void preservesLocalDevelopmentWhenBothOwnerAuthAndRevalidationAreDisabled() {
-        S1TransferRecheckService local = new S1TransferRecheckService(client, false, false);
+    void preservesLocalDevelopmentWhenRevalidationIsDisabled() {
+        S1TransferRecheckService local = new S1TransferRecheckService(client, false);
 
         var result = local.revalidate(internalTransfer(), "correlation");
 

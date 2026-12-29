@@ -29,7 +29,6 @@ import edu.softwarelab.starter.integration.s1.S1TransferRecheckService;
 import edu.softwarelab.starter.integration.s1.S1TransferAccountCheckService;
 import edu.softwarelab.starter.service.TransferService.IdempotencyKeyReusedException;
 import edu.softwarelab.starter.service.S4ManualRiskDecisionService;
-import edu.softwarelab.starter.security.OwnerResolver;
 import edu.softwarelab.starter.security.S1CustomerIdentityResolver;
 
 /** Maps application and upstream exceptions to the public Problem Details contract. */
@@ -122,28 +121,6 @@ public class GlobalExceptionHandler {
             S1CustomerIdentityResolver.AuthenticationException ignored) {
         return problem(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Authentication required",
                 "A valid S1 customer access token is required");
-    }
-
-    @ExceptionHandler(OwnerResolver.AuthenticationException.class)
-    public ResponseEntity<ProblemDetail> handleOwnerAuthentication(OwnerResolver.AuthenticationException ignored) {
-        return problem(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Authentication required",
-                "A valid owner Bearer token is required");
-    }
-
-    @ExceptionHandler(OwnerResolver.ConfigurationException.class)
-    public ResponseEntity<ProblemDetail> handleOwnerAuthenticationConfiguration(
-            OwnerResolver.ConfigurationException ex) {
-        log.error("Owner authentication is enabled without a valid S1 JWKS/issuer configuration");
-        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Authentication unavailable",
-                "Owner authentication is not configured");
-    }
-
-    @ExceptionHandler(edu.softwarelab.starter.integration.s1.S1JwksClient.JwksUnavailableException.class)
-    public ResponseEntity<ProblemDetail> handleS1JwksUnavailable(
-            edu.softwarelab.starter.integration.s1.S1JwksClient.JwksUnavailableException ex) {
-        log.error("S1 public signing keys could not be retrieved; owner authentication fails closed");
-        return problem(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Authentication unavailable",
-                "The trusted identity provider is temporarily unavailable");
     }
 
     @ExceptionHandler(S1TransferAccountCheckService.OwnerIdentityMismatchException.class)

@@ -599,7 +599,7 @@ class TransferPostgresIntegrationTest extends TestcontainersSupport {
                 "only the initial S4 risk-assessment request may be queued before approval");
 
         S1TransferRecheckService localRecheckService = new S1TransferRecheckService(
-                org.mockito.Mockito.mock(S1TransferRecheckClient.class), false, false);
+                org.mockito.Mockito.mock(S1TransferRecheckClient.class), false);
         S4ManualRiskDecisionTransactionService decisionTransactionService =
                 new S4ManualRiskDecisionTransactionService(transferRepository, mapper);
         S4ManualRiskDecisionService callbackService = new S4ManualRiskDecisionService(

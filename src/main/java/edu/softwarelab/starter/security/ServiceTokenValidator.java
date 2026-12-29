@@ -2,7 +2,6 @@ package edu.softwarelab.starter.security;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -17,43 +16,26 @@ public final class ServiceTokenValidator {
     private static final String BEARER_PREFIX = "Bearer ";
     private static final int MAX_AUTHORIZATION_LENGTH = 8192;
 
-    private final byte[] s5WebhookToken;
     private final byte[] neighborStatusToken;
     private final byte[] s6ServiceToken;
 
-    public ServiceTokenValidator(String s5WebhookToken, String neighborStatusToken) {
-        this(s5WebhookToken, neighborStatusToken, "");
+    public ServiceTokenValidator(String neighborStatusToken) {
+        this(neighborStatusToken, "");
     }
 
     @Autowired
     public ServiceTokenValidator(
-            @Value("${s5.webhook.bearer-token:}") String s5WebhookToken,
             @Value("${s3.neighbor.status-bearer-token:}") String neighborStatusToken,
             @Value("${s3.s6.service-bearer-token:}") String s6ServiceToken) {
-        this.s5WebhookToken = encodeConfiguredToken(s5WebhookToken, "S5_WEBHOOK_BEARER_TOKEN");
         this.neighborStatusToken = encodeConfiguredToken(
                 neighborStatusToken, "S3_NEIGHBOR_STATUS_BEARER_TOKEN");
         this.s6ServiceToken = encodeConfiguredToken(
                 s6ServiceToken, "S6_TO_S3_SERVICE_TOKEN");
-        if (this.s5WebhookToken != null && this.neighborStatusToken != null
-                && MessageDigest.isEqual(this.s5WebhookToken, this.neighborStatusToken)) {
-            throw new IllegalStateException(
-                    "S5_WEBHOOK_BEARER_TOKEN and S3_NEIGHBOR_STATUS_BEARER_TOKEN must be different secrets");
-        }
         if (this.s6ServiceToken != null && this.neighborStatusToken != null
                 && MessageDigest.isEqual(this.s6ServiceToken, this.neighborStatusToken)) {
             throw new IllegalStateException(
                     "S6_TO_S3_SERVICE_TOKEN and S3_NEIGHBOR_STATUS_BEARER_TOKEN must be different secrets");
         }
-        if (this.s6ServiceToken != null && this.s5WebhookToken != null
-                && MessageDigest.isEqual(this.s6ServiceToken, this.s5WebhookToken)) {
-            throw new IllegalStateException(
-                    "S6_TO_S3_SERVICE_TOKEN and S5_WEBHOOK_BEARER_TOKEN must be different secrets");
-        }
-    }
-
-    public void requireS5WebhookToken(String authorization) {
-        requireConfiguredBearer(authorization, s5WebhookToken, "S5 webhook");
     }
 
     public void requireNeighborStatusToken(String authorization) {

@@ -29,7 +29,7 @@ import org.springframework.web.client.RestClientResponseException;
  *
  * <p>S4 requires its own active service account in the {@code payment_service}
  * group. This credential is deliberately separate from customer JWTs and S3's
- * OwnerResolver secret. Access tokens are short-lived (five minutes); refresh
+ * separate service secret. Access tokens are short-lived (five minutes); refresh
  * tokens rotate on every use and are replaced atomically in memory.
  */
 @Component
