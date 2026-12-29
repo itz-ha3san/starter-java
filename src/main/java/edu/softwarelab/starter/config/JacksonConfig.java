@@ -7,8 +7,7 @@ import org.springframework.context.annotation.Configuration;
 
 /**
  * Explicit Jackson 2 mapper for components that use com.fasterxml.jackson APIs.
- * Spring Boot 4 does not automatically provide the legacy Jackson 2 mapper
- * expected by S4ResultConsumer.
+ * Spring Boot 4 does not automatically provide the legacy Jackson 2 mapper.
  */
 @Configuration
 public class JacksonConfig {
