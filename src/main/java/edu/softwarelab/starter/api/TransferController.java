@@ -291,6 +291,23 @@ public class TransferController {
         return ResponseEntity.ok(TransferDto.from(transfer));
     }
 
+    @PostMapping("/transfers/{id}/cancel")
+    public ResponseEntity<TransferDto> cancelTransfer(
+            @PathVariable UUID id,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @Valid @RequestBody(required = false) CancelTransferRequestDto body
+    ) {
+        UUID ownerId = identityResolver.authenticate(authorization, null).userId();
+        Transfer cancelled = transferService.cancelTransfer(
+                id, ownerId, body == null ? null : body.reason());
+        return ResponseEntity.ok(TransferDto.from(cancelled));
+    }
+
+    public record CancelTransferRequestDto(
+            @JsonProperty("reason")
+            @Size(max = 500, message = "reason must be at most 500 characters")
+            String reason) {}
+
     @GetMapping("/transfers/{id}/events")
     public ResponseEntity<EventPageDto> getTransferEvents(
             @PathVariable UUID id,

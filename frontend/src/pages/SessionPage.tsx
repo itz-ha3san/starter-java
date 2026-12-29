@@ -34,7 +34,44 @@ export default function SessionPage({
   onSetCurrencyUnit,
 }: SessionPageProps) {
   const [showToken, setShowToken] = useState(false)
+  const [nationalCode, setNationalCode] = useState('')
+  const [password, setPassword] = useState('')
+  const [loginBusy, setLoginBusy] = useState(false)
+  const [loginError, setLoginError] = useState<string | null>(null)
+  const [loginSuccess, setLoginSuccess] = useState<string | null>(null)
   const hasToken = Boolean(customerToken.trim())
+
+  async function handleS1Login() {
+    if (!nationalCode.trim() || !password) {
+      setLoginError('کد ملی و رمز عبور الزامی است.')
+      return
+    }
+    setLoginBusy(true)
+    setLoginError(null)
+    setLoginSuccess(null)
+    try {
+      const response = await fetch('/api/v1/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ national_code: nationalCode.trim(), password }),
+      })
+      const payload = (await response.json().catch(() => null)) as {
+        access_token?: string
+        detail?: string
+      } | null
+      if (!response.ok || !payload?.access_token) {
+        setLoginError(payload?.detail ?? `ورود با S1 ناموفق بود (کد ${response.status}).`)
+        return
+      }
+      onCustomerTokenChange(payload.access_token)
+      setPassword('')
+      setLoginSuccess('ورود با موفقیت انجام شد و توکن فقط در حافظه همین تب فعال شد.')
+    } catch {
+      setLoginError('ارتباط با سرویس احراز هویت برقرار نشد.')
+    } finally {
+      setLoginBusy(false)
+    }
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
@@ -59,6 +96,55 @@ export default function SessionPage({
           </div>
 
           <div className="panel-body form-stack">
+            <div className="field">
+              <label htmlFor="s1-national-code">کد ملی (ورود مستقیم با S1)</label>
+              <input
+                id="s1-national-code"
+                type="text"
+                autoComplete="username"
+                className="input"
+                value={nationalCode}
+                disabled={tokenLocked || loginBusy}
+                onChange={(event) => setNationalCode(event.target.value)}
+                placeholder="مثال: 0012345678"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="s1-password">رمز عبور</label>
+              <input
+                id="s1-password"
+                type="password"
+                autoComplete="current-password"
+                className="input"
+                value={password}
+                disabled={tokenLocked || loginBusy}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder="رمز عبور حساب S1"
+              />
+            </div>
+            <div>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={tokenLocked || loginBusy}
+                onClick={() => void handleS1Login()}
+              >
+                {loginBusy ? 'در حال ورود...' : 'ورود با S1'}
+              </button>
+            </div>
+            {loginError && (
+              <div className="alert alert-error" role="alert">
+                {loginError}
+              </div>
+            )}
+            {loginSuccess && (
+              <div className="alert" role="status">
+                {loginSuccess}
+              </div>
+            )}
+
+            <hr style={{ opacity: 0.15, width: '100%' }} />
+
             <div className="field">
               <label htmlFor="session-token">Bearer Access Token</label>
               <div className="input-with-btn">
