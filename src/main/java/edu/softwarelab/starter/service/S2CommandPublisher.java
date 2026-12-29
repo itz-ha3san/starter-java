@@ -52,19 +52,22 @@ public class S2CommandPublisher {
 
     @Transactional
     public UUID publishHoldFunds(Transfer transfer) {
-        requireAccountNumber(transfer.sourceAccountNumber(), "source");
+        String source = transfer.sourceSheba() != null ? transfer.sourceSheba() : transfer.sourceAccountNumber();
+        requireAccountIdentifier(source, "source");
         return publish(transfer, "s2-hold", HOLD_TOPIC, "HoldFunds.v3", new S2CommandData.HoldFunds(
-                transfer.sourceAccountNumber(), transfer.amount(), transfer.currency()));
+                source, transfer.amount(), transfer.currency()));
     }
 
     @Transactional
     public UUID publishExecuteInternalTransfer(Transfer transfer) {
         if (!transfer.isInternal()) throw new IllegalArgumentException("S2 internal transfer requires an internal transfer");
-        requireAccountNumber(transfer.sourceAccountNumber(), "source");
-        requireAccountNumber(transfer.destAccountNumber(), "destination");
+        String source = transfer.sourceSheba() != null ? transfer.sourceSheba() : transfer.sourceAccountNumber();
+        String dest = transfer.destinationSheba() != null ? transfer.destinationSheba() : transfer.destAccountNumber();
+        requireAccountIdentifier(source, "source");
+        requireAccountIdentifier(dest, "destination");
         return publish(transfer, "s2-internal-transfer", INTERNAL_TRANSFER_TOPIC,
                 "ExecuteInternalTransfer.v3", new S2CommandData.ExecuteInternalTransfer(
-                        transfer.sourceAccountNumber(), transfer.destAccountNumber(),
+                        source, dest,
                         transfer.amount(), transfer.currency()));
     }
 
@@ -123,9 +126,11 @@ public class S2CommandPublisher {
                 .getBytes(StandardCharsets.UTF_8));
     }
 
-    private static void requireAccountNumber(String accountNumber, String role) {
-        if (accountNumber == null || !accountNumber.matches("^[0-9]{10,12}$")) {
-            throw new IllegalArgumentException("S2 " + role + " account number must contain 10 to 12 digits");
+    private static void requireAccountIdentifier(String identifier, String role) {
+        if (identifier == null || (!identifier.matches("^[0-9]{10,12}$")
+                && !identifier.matches("^IR[0-9]{24}$"))) {
+            throw new IllegalArgumentException(
+                    "S2 " + role + " account identifier must be 10-12 digits or an Iranian IBAN");
         }
     }
 }

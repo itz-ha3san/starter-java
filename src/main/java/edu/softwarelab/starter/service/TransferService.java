@@ -128,7 +128,8 @@ public class TransferService {
         }
 
         public boolean isInternal() {
-            return destAccountNumber != null && !destAccountNumber.isBlank();
+            return (destinationSheba != null && !destinationSheba.isBlank())
+                    || (destAccountNumber != null && !destAccountNumber.isBlank());
         }
     }
 
@@ -321,7 +322,9 @@ public class TransferService {
                 null,
                 null,
                 null,
-                null
+                null,
+                req.sourceSheba(),
+                isInternal ? req.destinationSheba() : null
         );
 
         Transfer saved = persistCreatedTransfer(transfer, correlation);
@@ -392,8 +395,8 @@ public class TransferService {
         eventPayload.put("amount", saved.amount());
         eventPayload.put("currency", saved.currency());
         eventPayload.put("is_internal", saved.isInternal());
-        eventPayload.put("source_account_number", saved.sourceAccountNumber());
-        eventPayload.put("dest_account_number", saved.destAccountNumber());
+        eventPayload.put("source_sheba", saved.sourceSheba());
+        eventPayload.put("destination_sheba", saved.destinationSheba());
         eventPayload.put("dest_iban", saved.destIban());
         recordEvent(saved.id(), TransferEventType.CREATED, eventPayload);
         return saved;
@@ -656,25 +659,49 @@ public class TransferService {
         if (req == null) {
             throw new IllegalArgumentException("Request body is required");
         }
-        if (req.sourceAccountNumber() == null
-                || !req.sourceAccountNumber().matches("^[0-9]{10,12}$")) {
-            throw new IllegalArgumentException(
-                    "source_account_number must contain 10-12 ASCII digits");
-        }
         if (req.amount() <= 0) {
             throw new IllegalArgumentException("amount must be a positive signed 64-bit integer");
         }
         if (!"IRR".equals(req.currency())) {
             throw new IllegalArgumentException("currency is required and must be IRR");
         }
-
-        if (req.destAccountNumber() != null && req.destAccountNumber().isBlank()) {
-            throw new IllegalArgumentException("dest_account_number must not be blank");
-        }
         if (req.destIban() != null && req.destIban().isBlank()) {
             throw new IllegalArgumentException("dest_iban must not be blank");
         }
 
+        // Canonical Sheba-only validation (HTTP API path).
+        if (req.sourceSheba() != null || req.destinationSheba() != null) {
+            if (req.sourceSheba() == null || !req.sourceSheba().matches("^IR[0-9]{24}$")) {
+                throw new IllegalArgumentException("source_sheba must be IR followed by 24 ASCII digits");
+            }
+            if (req.destinationSheba() != null && req.destinationSheba().isBlank()) {
+                throw new IllegalArgumentException("destination_sheba must not be blank");
+            }
+            boolean hasInternalSheba = req.destinationSheba() != null;
+            boolean hasExternalIban = req.destIban() != null;
+            if (hasInternalSheba == hasExternalIban) {
+                throw new IllegalArgumentException(
+                        "exactly one of destination_sheba or dest_iban must be provided");
+            }
+            if (hasInternalSheba && !req.destinationSheba().matches("^IR[0-9]{24}$")) {
+                throw new IllegalArgumentException(
+                        "destination_sheba must be IR followed by 24 ASCII digits");
+            }
+            if (hasExternalIban && !req.destIban().matches("^IR[0-9]{24}$")) {
+                throw new IllegalArgumentException("dest_iban must be IR followed by 24 ASCII digits");
+            }
+            return;
+        }
+
+        // Legacy internal callers (account-number-only unit tests).
+        if (req.sourceAccountNumber() == null
+                || !req.sourceAccountNumber().matches("^[0-9]{10,12}$")) {
+            throw new IllegalArgumentException(
+                    "source_account_number must contain 10-12 ASCII digits");
+        }
+        if (req.destAccountNumber() != null && req.destAccountNumber().isBlank()) {
+            throw new IllegalArgumentException("dest_account_number must not be blank");
+        }
         boolean hasInternalDestination = req.destAccountNumber() != null;
         boolean hasExternalDestination = req.destIban() != null;
         if (hasInternalDestination == hasExternalDestination) {

@@ -84,15 +84,6 @@ public class TransferController {
      * ----------------------------------------------------------------- */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record CreateTransferRequestDto(
-            @JsonProperty("source_account_number")
-            @NotBlank(message = "source_account_number is required")
-            @Pattern(regexp = "^[0-9]{10,12}$", message = "source_account_number must be 10-12 digits")
-            String sourceAccountNumber,
-
-            @JsonProperty("dest_account_number")
-            @Pattern(regexp = "^[0-9]{10,12}$", message = "dest_account_number must be 10-12 digits")
-            String destAccountNumber,
-
             @JsonProperty("dest_iban")
             @Pattern(regexp = "^IR[0-9]{24}$", message = "dest_iban must be a valid Iranian IBAN")
             String destIban,
@@ -128,29 +119,25 @@ public class TransferController {
          * these checks so callers outside HTTP cannot bypass the policy.
          */
         @JsonIgnore
-        @AssertTrue(message = "exactly one destination is required and an internal transfer cannot target its source")
+        @AssertTrue(message = "exactly one destination Sheba is required and source/destination Sheba must differ")
         public boolean isDestinationCombinationValid() {
-            boolean hasInternalDestination = destAccountNumber != null && !destAccountNumber.isBlank();
+            boolean hasInternalDestination = destinationSheba != null && !destinationSheba.isBlank();
             boolean hasExternalDestination = destIban != null && !destIban.isBlank();
             if (hasInternalDestination == hasExternalDestination) {
                 return false;
             }
             if (sourceSheba == null || !sourceSheba.matches("^IR[0-9]{24}$")) return false;
             if (hasInternalDestination) {
-                return sourceAccountNumber != null
-                        && !sourceAccountNumber.equals(destAccountNumber)
-                        && destinationSheba != null
-                        && destinationSheba.matches("^IR[0-9]{24}$");
+                return destinationSheba.matches("^IR[0-9]{24}$")
+                        && !sourceSheba.equals(destinationSheba);
             }
-            // For an external transfer, dest_iban is also the destination
-            // Sheba passed to S1; a separate destination_sheba is not accepted.
-            return destinationSheba == null;
+            return destIban.matches("^IR[0-9]{24}$") && !sourceSheba.equals(destIban);
         }
 
         public TransferService.CreateTransferRequest toServiceRequest() {
             return new TransferService.CreateTransferRequest(
-                    sourceAccountNumber,
-                    destAccountNumber,
+                    null,
+                    null,
                     destIban,
                     amount == null ? 0L : amount.longValueExact(),
                     currency,
@@ -167,8 +154,8 @@ public class TransferController {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record TransferDto(
             @JsonProperty("id") UUID id,
-            @JsonProperty("source_account_number") String sourceAccountNumber,
-            @JsonProperty("dest_account_number") String destAccountNumber,
+            @JsonProperty("source_sheba") String sourceSheba,
+            @JsonProperty("destination_sheba") String destinationSheba,
             @JsonProperty("dest_iban") String destIban,
             @JsonProperty("source_account_id") UUID sourceAccountId,
             @JsonProperty("dest_account_id") UUID destAccountId,
@@ -188,8 +175,8 @@ public class TransferController {
         public static TransferDto from(Transfer t) {
             return new TransferDto(
                     t.id(),
-                    t.sourceAccountNumber(),
-                    t.destAccountNumber(),
+                    t.sourceSheba(),
+                    t.destinationSheba(),
                     t.destIban(),
                     t.sourceAccountId(),
                     t.destAccountId(),

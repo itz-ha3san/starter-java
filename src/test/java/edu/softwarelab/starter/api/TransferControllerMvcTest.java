@@ -109,8 +109,6 @@ class TransferControllerMvcTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("""
                                     {
-                                      "source_account_number": "1234567890",
-                                      "dest_account_number": "0987654321",
                                       "source_sheba": "IR120990000000000000000001",
                                       "destination_sheba": "IR330990000000000000000002",
                                       "amount": 250000,
@@ -154,8 +152,8 @@ class TransferControllerMvcTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
-                                  "source_account_number": "1234567890",
-                                  "dest_account_number": "0987654321",
+                                  "source_account_number": "999999999999",
+                                  "dest_account_number": "888888888888",
                                   "source_sheba": "IR120990000000000000000001",
                                   "destination_sheba": "IR330990000000000000000002",
                                   "amount": 250000,
@@ -167,15 +165,17 @@ class TransferControllerMvcTest {
                 .andExpect(header().string("Location", containsString("/api/v1/transfers/" + TRANSFER_ID)))
                 .andExpect(header().string("X-Correlation-ID", CORRELATION_ID.toString()))
                 .andExpect(jsonPath("$.id").value(TRANSFER_ID.toString()))
-                .andExpect(jsonPath("$.source_account_number").value("1234567890"))
-                .andExpect(jsonPath("$.dest_account_number").value("0987654321"))
+                .andExpect(jsonPath("$.source_sheba").value("IR120990000000000000000001"))
+                .andExpect(jsonPath("$.destination_sheba").value("IR330990000000000000000002"))
+                .andExpect(jsonPath("$.source_account_number").doesNotExist())
+                .andExpect(jsonPath("$.dest_account_number").doesNotExist())
                 .andExpect(jsonPath("$.amount").value(250000))
                 .andExpect(jsonPath("$.currency").value("IRR"))
                 .andExpect(jsonPath("$.status").value("RISK_CHECKING"));
 
         verify(transferService).createTransfer(
                 new TransferService.CreateTransferRequest(
-                        "1234567890", "0987654321", null, 250000L, "IRR", "test transfer",
+                        null, null, null, 250000L, "IRR", "test transfer",
                         "IR120990000000000000000001", "IR330990000000000000000002"),
                 "idem-001",
                 CORRELATION_ID,
@@ -213,7 +213,7 @@ class TransferControllerMvcTest {
 
         verify(transferService).createTransfer(
                 new TransferService.CreateTransferRequest(
-                        "1234567890", "0987654321", null, 250000L, "IRR", "mass assignment attempt",
+                        null, null, null, 250000L, "IRR", "mass assignment attempt",
                         "IR120990000000000000000001", "IR330990000000000000000002"),
                 "idem-mass-assignment",
                 CORRELATION_ID,
@@ -366,7 +366,8 @@ class TransferControllerMvcTest {
                         .header("Authorization", "Bearer owner-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(TRANSFER_ID.toString()))
-                .andExpect(jsonPath("$.source_account_number").value("1234567890"))
+                .andExpect(jsonPath("$.source_sheba").value("IR120990000000000000000001"))
+                .andExpect(jsonPath("$.destination_sheba").value("IR330990000000000000000002"))
                 .andExpect(jsonPath("$.is_internal").value(true));
     }
 
@@ -499,19 +500,19 @@ class TransferControllerMvcTest {
                 {"source_account_number":"1234567890","dest_account_number":"0987654321",
                  "dest_iban":"IR123456789012345678901234","amount":1,"currency":"IRR"}
                 """,
-                // Same source and destination account.
+                // Same source and destination Sheba.
                 """
-                {"source_account_number":"1234567890","dest_account_number":"1234567890",
+                {"source_sheba":"IR120990000000000000000001","destination_sheba":"IR120990000000000000000001",
                  "amount":1,"currency":"IRR"}
                 """,
-                // Invalid internal destination format.
+                // Invalid internal destination Sheba format.
                 """
-                {"source_account_number":"1234567890","dest_account_number":"09876A4321",
+                {"source_sheba":"IR120990000000000000000001","destination_sheba":"IR12AB",
                  "amount":1,"currency":"IRR"}
                 """,
                 // Invalid Iranian IBAN structure (not IR + 24 ASCII digits).
                 """
-                {"source_account_number":"1234567890","dest_iban":"IR1234",
+                {"source_sheba":"IR120990000000000000000001","dest_iban":"IR1234",
                  "amount":1,"currency":"IRR"}
                 """
         );
@@ -548,8 +549,8 @@ class TransferControllerMvcTest {
         OffsetDateTime now = OffsetDateTime.parse("2026-11-08T10:15:30Z");
         return new Transfer(
                 TRANSFER_ID,
-                "1234567890",
-                "0987654321",
+                null,
+                null,
                 null,
                 null,
                 null,
@@ -566,6 +567,13 @@ class TransferControllerMvcTest {
                 null,
                 now,
                 now,
-                1L);
+                1L,
+                null,
+                null,
+                null,
+                null,
+                null,
+                "IR120990000000000000000001",
+                "IR330990000000000000000002");
     }
 }

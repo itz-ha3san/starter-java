@@ -42,7 +42,8 @@ public class TransferRepository {
                    is_internal, description, idempotency_key, correlation_id,
                    risk_decision, risk_score, external_reference,
                    request_hash, created_at, updated_at, version,
-                   owner_id, risk_decision_id, review_reason, review_deadline_at, failure_reason
+                   owner_id, risk_decision_id, review_reason, review_deadline_at, failure_reason,
+                   source_sheba, destination_sheba
               FROM transfers
              WHERE id = ?
             """;
@@ -54,7 +55,8 @@ public class TransferRepository {
                    is_internal, description, idempotency_key, correlation_id,
                    risk_decision, risk_score, external_reference,
                    request_hash, created_at, updated_at, version,
-                   owner_id, risk_decision_id, review_reason, review_deadline_at, failure_reason
+                   owner_id, risk_decision_id, review_reason, review_deadline_at, failure_reason,
+                   source_sheba, destination_sheba
               FROM transfers
              WHERE idempotency_key = ?
             """;
@@ -66,8 +68,9 @@ public class TransferRepository {
                 source_account_id, dest_account_id, amount, currency, status,
                 is_internal, description, idempotency_key, correlation_id,
                 risk_decision, risk_score, external_reference, request_hash, created_at, updated_at,
-                owner_id, risk_decision_id, review_reason, review_deadline_at, failure_reason
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                owner_id, risk_decision_id, review_reason, review_deadline_at, failure_reason,
+                source_sheba, destination_sheba
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (idempotency_key) DO NOTHING
             """;
 
@@ -197,7 +200,8 @@ public class TransferRepository {
                        is_internal, description, idempotency_key, correlation_id,
                        risk_decision, risk_score, external_reference,
                        request_hash, created_at, updated_at, version,
-                       owner_id, risk_decision_id, review_reason, review_deadline_at, failure_reason
+                       owner_id, risk_decision_id, review_reason, review_deadline_at, failure_reason,
+                   source_sheba, destination_sheba
                   FROM transfers
                  WHERE 1=1
                 """);
@@ -269,7 +273,8 @@ public class TransferRepository {
                        t.is_internal, t.description, t.idempotency_key, t.correlation_id,
                        t.risk_decision, t.risk_score, t.external_reference,
                        t.request_hash, t.created_at, t.updated_at, t.version,
-                       t.owner_id, t.risk_decision_id, t.review_reason, t.review_deadline_at, t.failure_reason
+                       t.owner_id, t.risk_decision_id, t.review_reason, t.review_deadline_at, t.failure_reason,
+                       t.source_sheba, t.destination_sheba
                   FROM transfers t
                  WHERE t.status = 'RISK_CHECKING'
                    AND t.risk_decision_id IS NULL
@@ -306,7 +311,8 @@ public class TransferRepository {
                        t.is_internal, t.description, t.idempotency_key, t.correlation_id,
                        t.risk_decision, t.risk_score, t.external_reference,
                        t.request_hash, t.created_at, t.updated_at, t.version,
-                       t.owner_id, t.risk_decision_id, t.review_reason, t.review_deadline_at, t.failure_reason
+                       t.owner_id, t.risk_decision_id, t.review_reason, t.review_deadline_at, t.failure_reason,
+                       t.source_sheba, t.destination_sheba
                   FROM transfers t
                  WHERE t.status = 'RISK_MANUAL_REVIEW'
                    AND t.review_deadline_at IS NOT NULL
@@ -393,7 +399,9 @@ public class TransferRepository {
                 t.riskDecisionId(),
                 t.reviewReason(),
                 t.reviewDeadlineAt(),
-                t.failureReason()
+                t.failureReason(),
+                t.sourceSheba(),
+                t.destinationSheba()
         );
         return findByIdempotencyKey(t.idempotencyKey()).orElseThrow(
                 () -> new IllegalStateException("Transfer insert completed but row could not be reloaded"));
@@ -701,7 +709,9 @@ public class TransferRepository {
                 rs.getObject("risk_decision_id", UUID.class),
                 rs.getString("review_reason"),
                 toOffsetDateTime(rs, "review_deadline_at"),
-                rs.getString("failure_reason")
+                rs.getString("failure_reason"),
+                rs.getString("source_sheba"),
+                rs.getString("destination_sheba")
         );
     }
 

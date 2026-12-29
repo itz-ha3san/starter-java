@@ -128,11 +128,8 @@ export interface components {
         /** @description LabBank internal account number. */
         AccountNumber: string;
         CreateTransferRequest: {
-            source_account_number: components["schemas"]["AccountNumber"];
             /** @description Customer-owned source Sheba, checked by S1. */
             source_sheba: components["schemas"]["IranianIBAN"];
-            /** @description Required for internal transfers. */
-            dest_account_number?: components["schemas"]["AccountNumber"];
             /** @description Required for internal transfers and checked by S1. */
             destination_sheba?: components["schemas"]["IranianIBAN"];
             /** @description Required for external transfers. S1 checks source ownership and permits an external destination. */
@@ -144,13 +141,11 @@ export interface components {
             description?: string;
         } & (
             | {
-                dest_account_number: components["schemas"]["AccountNumber"];
                 destination_sheba: components["schemas"]["IranianIBAN"];
                 dest_iban?: never;
             }
             | {
                 dest_iban: components["schemas"]["IranianIBAN"];
-                dest_account_number?: never;
                 destination_sheba?: never;
             }
         );
@@ -169,6 +164,8 @@ export interface components {
             source_account_id?: string | null;
             /** Format: uuid */
             dest_account_id?: string | null;
+            source_sheba?: components["schemas"]["IranianIBAN"];
+            destination_sheba?: components["schemas"]["IranianIBAN"];
             dest_iban?: components["schemas"]["IranianIBAN"];
             /** Format: int64 */
             amount: number;

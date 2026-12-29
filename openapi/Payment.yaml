@@ -206,8 +206,6 @@ paths:
               internal:
                 summary: Internal transfer between two LabBank accounts
                 value:
-                  source_account_number: '001200456789'
-                  dest_account_number: '001200987654'
                   source_sheba: IR120990000000000000000001
                   destination_sheba: IR330990000000000000000002
                   amount: 2500000
@@ -216,7 +214,6 @@ paths:
               external:
                 summary: External transfer to another bank via IBAN
                 value:
-                  source_account_number: '001200456789'
                   source_sheba: IR120990000000000000000001
                   dest_iban: IR430120000000000000000001
                   amount: 2500000
@@ -580,22 +577,21 @@ components:
       description: LabBank internal account number.
     CreateTransferRequest:
       type: object
-      additionalProperties: false
+      additionalProperties: true
+      description: >-
+        Canonical transfer request uses Sheba/IBAN identifiers exclusively.
+        Legacy source_account_number and dest_account_number fields are ignored
+        if sent by older clients and are never stored or returned.
       properties:
-        source_account_number:
-          $ref: '#/components/schemas/AccountNumber'
         source_sheba:
           $ref: '#/components/schemas/IranianIBAN'
           description: Customer-owned source Sheba; sent to S1 with the customer's Bearer token.
         destination_sheba:
           $ref: '#/components/schemas/IranianIBAN'
-          description: Required only for an internal transfer; for an external transfer S3 uses dest_iban for the S1 destination check.
-        dest_account_number:
-          $ref: '#/components/schemas/AccountNumber'
-          description: Required for internal transfers. Mutually exclusive with dest_iban.
+          description: Required only for an internal transfer; mutually exclusive with dest_iban.
         dest_iban:
           $ref: '#/components/schemas/IranianIBAN'
-          description: Required for external transfers. Mutually exclusive with dest_account_number.
+          description: Required for external transfers; mutually exclusive with destination_sheba.
         amount:
           type: integer
           format: int64
@@ -608,12 +604,11 @@ components:
           type: string
           maxLength: 256
       required:
-        - source_account_number
         - source_sheba
         - amount
         - currency
       oneOf:
-        - required: [dest_account_number, destination_sheba]
+        - required: [destination_sheba]
         - required: [dest_iban]
     TransferStatus:
       type: string
@@ -662,6 +657,10 @@ components:
             - string
             - 'null'
           format: uuid
+        source_sheba:
+          $ref: '#/components/schemas/IranianIBAN'
+        destination_sheba:
+          $ref: '#/components/schemas/IranianIBAN'
         dest_iban:
           $ref: '#/components/schemas/IranianIBAN'
         amount:
