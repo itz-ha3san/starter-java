@@ -42,6 +42,7 @@ import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.security.S1CustomerIdentityResolver;
+import edu.softwarelab.starter.security.ServiceTokenValidator;
 import edu.softwarelab.starter.service.TransferHistoryFilter;
 import edu.softwarelab.starter.service.TransferHistoryPage;
 import edu.softwarelab.starter.service.TransferHistoryPagination;
@@ -68,10 +69,14 @@ public class TransferController {
 
     private final TransferService transferService;
     private final S1CustomerIdentityResolver identityResolver;
+    private final ServiceTokenValidator serviceTokenValidator;
 
-    public TransferController(TransferService transferService, S1CustomerIdentityResolver identityResolver) {
+    public TransferController(TransferService transferService,
+                              S1CustomerIdentityResolver identityResolver,
+                              ServiceTokenValidator serviceTokenValidator) {
         this.transferService = transferService;
         this.identityResolver = identityResolver;
+        this.serviceTokenValidator = serviceTokenValidator;
     }
 
     /* -----------------------------------------------------------------
@@ -274,6 +279,13 @@ public class TransferController {
             @RequestParam(value = "cursor", required = false) String cursor,
             @RequestParam(value = "limit", required = false) Integer limit
     ) {
+        if (serviceTokenValidator.matchesS6ServiceToken(authorization)) {
+            TransferHistoryPagination.resolveLimit(limit);
+            TransferHistoryFilter filter = TransferHistoryFilter.fromQueryParameters(from, to, statuses);
+            TransferHistoryPage<Transfer> page =
+                    transferService.getTransferHistoryForService(filter, cursor, limit);
+            return ResponseEntity.ok(TransferHistoryPageDto.from(page));
+        }
         UUID ownerId = identityResolver.authenticate(authorization, null).userId();
         TransferHistoryPagination.resolveLimit(limit);
         TransferHistoryFilter filter = TransferHistoryFilter.fromQueryParameters(from, to, statuses);
