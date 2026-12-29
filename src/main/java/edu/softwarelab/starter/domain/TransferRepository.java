@@ -1,5 +1,6 @@
 package edu.softwarelab.starter.domain;
 
+import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -361,6 +362,23 @@ public class TransferRepository {
                 """,
                 idempotencyKey, transferId, responseJson
         );
+    }
+
+    /**
+     * Sums outgoing transfer amounts created on or after {@code sinceInclusive}
+     * for one S1 source account UUID, excluding rejected, failed, and reversed rows.
+     */
+    public BigDecimal sumOutgoingAmountSince(UUID sourceAccountId, OffsetDateTime sinceInclusive) {
+        if (sourceAccountId == null) throw new IllegalArgumentException("sourceAccountId is required");
+        if (sinceInclusive == null) throw new IllegalArgumentException("sinceInclusive is required");
+        BigDecimal total = jdbc.queryForObject("""
+                SELECT COALESCE(SUM(amount), 0)
+                  FROM transfers
+                 WHERE source_account_id = ?
+                   AND created_at >= ?
+                   AND status NOT IN ('RISK_REJECTED', 'HOLD_FAILED', 'FAILED', 'REVERSED')
+                """, BigDecimal.class, sourceAccountId, sinceInclusive);
+        return total == null ? BigDecimal.ZERO : total;
     }
 
     public boolean existsByIdempotencyKey(String idempotencyKey) {

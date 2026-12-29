@@ -353,4 +353,47 @@ class TransferServiceIdempotencyTest {
         verify(outboxRepository, times(1)).enqueue(
                 any(UUID.class), any(UUID.class), anyString(), anyString(), anyString());
     }
+
+    @Test
+    void rejectsTransferExceedingRemainingDailyCumulativeLimit() {
+        UUID owner = UUID.randomUUID();
+        UUID sourceAccountId = UUID.randomUUID();
+        when(s1TransferAccountCheckService.check(
+                anyString(), anyString(), anyString(), anyLong(), anyString(), eq(owner)))
+                .thenReturn(new S1TransferAccountCheckService.CheckedAccounts(
+                        sourceAccountId, UUID.randomUUID(), 50_000_000L, "IRR"));
+        when(transferRepository.sumOutgoingAmountSince(eq(sourceAccountId), any(OffsetDateTime.class)))
+                .thenReturn(java.math.BigDecimal.valueOf(30_000_000L));
+
+        var request = new TransferService.CreateTransferRequest(
+                null, null, null, 25_000_000L, "IRR", "daily cap exceeded",
+                "IR120990000000000000000001", "IR330990000000000000000002");
+
+        assertThrows(S1TransferAccountCheckService.TransferNotAllowedException.class,
+                () -> service.createTransfer(request, "idem-daily-exceed", UUID.randomUUID(), "customer-token", owner));
+        verify(transferRepository, never()).save(any(Transfer.class));
+        verify(outboxRepository, never()).enqueue(
+                any(UUID.class), any(UUID.class), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void allowsTransferMatchingExactRemainingDailyCumulativeLimit() {
+        UUID owner = UUID.randomUUID();
+        UUID sourceAccountId = UUID.randomUUID();
+        when(s1TransferAccountCheckService.check(
+                anyString(), anyString(), anyString(), anyLong(), anyString(), eq(owner)))
+                .thenReturn(new S1TransferAccountCheckService.CheckedAccounts(
+                        sourceAccountId, UUID.randomUUID(), 50_000_000L, "IRR"));
+        when(transferRepository.sumOutgoingAmountSince(eq(sourceAccountId), any(OffsetDateTime.class)))
+                .thenReturn(java.math.BigDecimal.valueOf(25_000_000L));
+
+        var request = new TransferService.CreateTransferRequest(
+                null, null, null, 25_000_000L, "IRR", "daily cap exact",
+                "IR120990000000000000000001", "IR330990000000000000000002");
+
+        Transfer saved = service.createTransfer(
+                request, "idem-daily-exact", UUID.randomUUID(), "customer-token", owner);
+
+        assertEquals(25_000_000L, saved.amount());
+    }
 }

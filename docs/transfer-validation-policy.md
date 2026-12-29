@@ -51,7 +51,7 @@ The correlation ID above is an example only; runtime responses must use the actu
 
 ## 4. Neighbor-service responsibility boundaries
 
-- S1 is authoritative for account ownership, account status, customer authorization/identity, and transfer limits. A business rejection from S1 is not an input-validation error.
+- S1 is authoritative for account ownership, account status, customer authorization/identity, and the configured daily transfer limit (`source.limit`). S3 sums today's outgoing non-failed/non-rejected/non-reversed transfers (UTC day window) for `source.account_id` and rejects transfers exceeding `source.limit` with `403 FORBIDDEN`. Coordinate with S4 so two services do not apply conflicting daily caps.
 - S1 transport failures and invalid upstream responses are dependency failures, not `VALIDATION_ERROR`.
 - MOD-97 IBAN checksum validation and bank-code classification are not finalized by this task. Implement them only against the provider-approved S5 contract in the external-transfer work (KAN-12).
 - S3 must not interpret a Kafka/HTTP acceptance from S5 as proof of final settlement.

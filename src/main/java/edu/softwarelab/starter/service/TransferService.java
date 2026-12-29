@@ -1,10 +1,12 @@
 package edu.softwarelab.starter.service;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -267,6 +269,21 @@ public class TransferService {
         Optional<Transfer> existing = transferRepository.findByIdempotencyKey(idempotencyKey);
         if (existing.isPresent()) {
             return replayResponse(existing.get(), idempotencyKey, req, requestHash, ownerId);
+        }
+
+        if (checkedAccounts != null && checkedAccounts.sourceAccountId() != null) {
+            OffsetDateTime startOfDayUtc = OffsetDateTime.now(ZoneOffset.UTC)
+                    .toLocalDate()
+                    .atStartOfDay()
+                    .atOffset(ZoneOffset.UTC);
+            BigDecimal spentToday = transferRepository.sumOutgoingAmountSince(
+                    checkedAccounts.sourceAccountId(), startOfDayUtc);
+            BigDecimal totalToday = (spentToday == null ? BigDecimal.ZERO : spentToday)
+                    .add(BigDecimal.valueOf(req.amount()));
+            if (totalToday.compareTo(BigDecimal.valueOf(checkedAccounts.sourceTransferLimit())) > 0) {
+                throw new S1TransferAccountCheckService.TransferNotAllowedException(
+                        "Transfer amount exceeds remaining daily limit for source account");
+            }
         }
 
         // 2. Build the new transfer.

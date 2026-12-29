@@ -2,7 +2,7 @@
 
 ## Scope and ownership
 
-This document records the two S3 critical sections selected for Session 10. The S1 daily-limit invariant remains owned by S1 under the existing service boundaries; S3 must not duplicate that business rule. S3's corresponding persistence-level invariant is the Saga step ledger.
+This document records the two S3 critical sections selected for Session 10. Per S1 team clarification, `source.limit` returned by `POST /api/v1/accounts/transfer-check` is the account's **daily cumulative** transfer cap: S1 owns the configured cap value while S3 sums today's outgoing transfers (UTC day window, excluding `RISK_REJECTED`, `HOLD_FAILED`, `FAILED`, and `REVERSED`) and rejects requests whose cumulative total exceeds `source.limit`. Keep S4 aligned so two different daily limits are not enforced simultaneously. S3's persistence-level critical section remains the Saga step ledger.
 
 ## Critical section 1: creating a Saga step
 
