@@ -240,7 +240,7 @@ class TransferServiceIdempotencyTest {
     void missingOwnerIdentityFromS1PreventsExternalTransferPersistenceAndRiskDispatch() {
         UUID owner = UUID.randomUUID();
         var request = new TransferService.CreateTransferRequest(
-                "001200456789", null, "IR330990000000000000000002", 2_500_000L, "IRR",
+                "001200456789", null, "IR430120000000000000000002", 2_500_000L, "IRR",
                 "missing owner identity must fail closed",
                 "IR120990000000000000000001", null);
         when(s1TransferAccountCheckService.checkExternal(
@@ -254,6 +254,22 @@ class TransferServiceIdempotencyTest {
 
         verify(s1TransferAccountCheckService).checkExternal(
                 anyString(), anyString(), anyString(), anyLong(), anyString(), eq(owner));
+        verify(transferRepository, never()).save(any(Transfer.class));
+        verifyNoInteractions(outboxRepository);
+    }
+
+    @Test
+    void rejectsExternalTransferTargetingInternalLabBankIban() {
+        UUID owner = UUID.randomUUID();
+        var request = new TransferService.CreateTransferRequest(
+                "001200456789", null, "IR330990000000000000000002", 2_500_000L, "IRR",
+                "internal bank code on external route",
+                "IR120990000000000000000001", null);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.createTransfer(request, "idem-internal-iban-external", UUID.randomUUID(),
+                        "customer-token", owner));
+
         verify(transferRepository, never()).save(any(Transfer.class));
         verifyNoInteractions(outboxRepository);
     }

@@ -44,6 +44,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import edu.softwarelab.starter.domain.Transfer;
 import edu.softwarelab.starter.domain.TransferStatus;
 import edu.softwarelab.starter.security.S1CustomerIdentityResolver;
+import edu.softwarelab.starter.security.ServiceTokenValidator;
 import edu.softwarelab.starter.service.TransferHistoryFilter;
 import edu.softwarelab.starter.service.TransferHistoryPage;
 import edu.softwarelab.starter.service.TransferService;
@@ -61,6 +62,9 @@ class TransferControllerMvcTest {
 
     @MockitoBean
     private S1CustomerIdentityResolver identityResolver;
+
+    @MockitoBean
+    private ServiceTokenValidator serviceTokenValidator;
 
     @MockitoBean
     private S4CallbackJwtVerifier callbackJwtVerifier;
@@ -400,6 +404,22 @@ class TransferControllerMvcTest {
                 .andExpect(jsonPath("$.next_cursor").value("cursor-2"));
 
         verify(transferService).getTransferEvents(TRANSFER_ID, "cursor-1", 10, OWNER_ID);
+    }
+
+    @Test
+    void listTransfersAcceptsDedicatedS6ServiceTokenWithoutCallingS1() throws Exception {
+        when(serviceTokenValidator.matchesS6ServiceToken("Bearer s6-reconciliation-token")).thenReturn(true);
+        when(transferService.getTransferHistoryForService(any(TransferHistoryFilter.class), isNull(), eq(10)))
+                .thenReturn(new TransferHistoryPage<>(List.of(), null));
+
+        mockMvc.perform(get("/api/v1/transfers")
+                        .header("Authorization", "Bearer s6-reconciliation-token")
+                        .param("limit", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isArray());
+
+        verify(transferService).getTransferHistoryForService(any(TransferHistoryFilter.class), isNull(), eq(10));
+        verify(identityResolver, never()).authenticate(any(), any());
     }
 
     @Test

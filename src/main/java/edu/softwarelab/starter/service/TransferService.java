@@ -220,6 +220,14 @@ public class TransferService {
         if (destinationSheba == null || !destinationSheba.matches("^IR[0-9]{24}$")) {
             throw new IllegalArgumentException("destination_sheba must be IR followed by 24 ASCII digits");
         }
+        if (req.sourceSheba().equals(destinationSheba)) {
+            throw new IllegalArgumentException("Source and destination Sheba must differ");
+        }
+        if (req.isExternal() && "099".equals(destinationSheba.substring(4, 7))) {
+            throw new IllegalArgumentException(
+                    "External transfer cannot target an internal LabBank IBAN (bank code 099); "
+                            + "submit an internal transfer instead");
+        }
         S1TransferAccountCheckService.CheckedAccounts checked = req.isExternal()
                 ? s1TransferAccountCheckService.checkExternal(
                         req.sourceSheba(), destinationSheba, customerBearerToken,
@@ -265,6 +273,25 @@ public class TransferService {
         if (!isInternal && !req.isExternal()) {
             throw new IllegalArgumentException(
                     "Either dest_account_number (internal) or dest_iban (external) must be provided");
+        }
+        if (req.sourceSheba() != null && req.destinationSheba() != null
+                && req.sourceSheba().equals(req.destinationSheba())) {
+            throw new IllegalArgumentException("Source and destination Sheba must differ");
+        }
+        if (!isInternal && req.destIban() != null) {
+            if (req.sourceSheba() != null && req.sourceSheba().equals(req.destIban())) {
+                throw new IllegalArgumentException("Source and destination Sheba must differ");
+            }
+            if (req.destIban().length() == 26 && "099".equals(req.destIban().substring(4, 7))) {
+                throw new IllegalArgumentException(
+                        "External transfer cannot target an internal LabBank IBAN (bank code 099); "
+                                + "submit an internal transfer instead");
+            }
+            if (checkedAccounts != null && checkedAccounts.destinationAccountId() != null) {
+                throw new IllegalArgumentException(
+                        "External transfer resolved to an internal LabBank account; "
+                                + "submit an internal transfer instead");
+            }
         }
 
         UUID transferId = UUID.randomUUID();
@@ -536,6 +563,28 @@ public class TransferService {
         TransferHistoryCursor cursor = encodedCursor == null
                 ? null : TransferHistoryCursor.decode(encodedCursor, fingerprint);
         List<Transfer> rows = transferRepository.findHistory(ownerId, filter, cursor, pageSize + 1);
+        return TransferHistoryPagination.fromFetchedRows(
+                rows, pageSize,
+                transfer -> new TransferHistoryCursor(
+                        transfer.createdAt(), transfer.id(), fingerprint).encode());
+    }
+
+    /**
+     * Read-only transfer history for authenticated S6 reconciliation reads.
+     * Callers must verify S6_TO_S3_SERVICE_TOKEN before invoking this method.
+     */
+    public TransferHistoryPage<Transfer> getTransferHistoryForService(
+            TransferHistoryFilter filter,
+            String encodedCursor,
+            Integer requestedLimit) {
+        if (filter == null) {
+            throw new IllegalArgumentException("Transfer history filter is required");
+        }
+        int pageSize = TransferHistoryPagination.resolveLimit(requestedLimit);
+        String fingerprint = TransferHistoryCursor.fingerprint("service:s6", filter);
+        TransferHistoryCursor cursor = encodedCursor == null
+                ? null : TransferHistoryCursor.decode(encodedCursor, fingerprint);
+        List<Transfer> rows = transferRepository.findHistoryForService(filter, cursor, pageSize + 1);
         return TransferHistoryPagination.fromFetchedRows(
                 rows, pageSize,
                 transfer -> new TransferHistoryCursor(

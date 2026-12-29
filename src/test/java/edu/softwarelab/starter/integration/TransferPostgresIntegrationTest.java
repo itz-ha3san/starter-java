@@ -96,11 +96,10 @@ class TransferPostgresIntegrationTest extends TestcontainersSupport {
 
         jdbc = new JdbcTemplate(testDataSource);
 
-        // Verify that the complete V1/V2 migration chain ran before clearing
-        // demo rows. This detects broken seed migrations without letting demo
-        // fixtures contaminate assertions about test-created transfers.
-        assertTrue(count("transfers") > 0, "V2 should seed transfer fixtures");
-        assertTrue(count("transfer_events") > 0, "V2 should seed transfer event fixtures");
+        // Verify that V15 removes V2's historical demo rows so fresh and staging
+        // databases start without synthetic transfers while preserving V2's checksum.
+        assertEquals(0, count("transfers"), "V15 should remove V2 demo transfer fixtures");
+        assertEquals(0, count("transfer_events"), "V15 should remove V2 demo transfer event fixtures");
 
         // Seed data is intentionally retained for running applications, but
         // each integration test needs a deterministic empty starting point.
