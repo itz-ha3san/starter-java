@@ -3,8 +3,6 @@ package edu.softwarelab.starter.config;
 import java.io.IOException;
 import java.util.UUID;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -33,8 +31,6 @@ import jakarta.servlet.http.HttpServletResponse;
 @Component
 public class CorrelationIdFilter extends OncePerRequestFilter {
 
-    private static final Logger log = LoggerFactory.getLogger(CorrelationIdFilter.class);
-
     public static final String HEADER_NAME = "X-Correlation-ID";
     public static final String MDC_KEY = "correlation_id";
 
@@ -46,16 +42,6 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
         String correlationId = request.getHeader(HEADER_NAME);
         if (correlationId == null || correlationId.isBlank()) {
             correlationId = UUID.randomUUID().toString();
-        } else {
-            correlationId = correlationId.trim();
-            // Normalize: if it's not a valid UUID, fall back to a fresh one so
-            // downstream code can safely parse the value.
-            try {
-                UUID.fromString(correlationId);
-            } catch (IllegalArgumentException ex) {
-                log.debug("Malformed X-Correlation-ID header; generating fresh id");
-                correlationId = UUID.randomUUID().toString();
-            }
         }
 
         try {
