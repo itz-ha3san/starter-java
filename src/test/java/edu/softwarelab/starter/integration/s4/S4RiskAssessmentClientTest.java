@@ -252,6 +252,60 @@ class S4RiskAssessmentClientTest {
     }
 
     @Test
+    void sendsServiceKeyHeaderOnPostAndGetAssessmentsWhenConfigured() {
+        String key = "s4-test-service-key-not-real";
+        S4RiskAssessmentClient keyedClient = new S4RiskAssessmentClient(
+                RestClient.builder(), s4.baseUrl(), "s3-payment", "test-password",
+                500, 2_000, 3, false, key);
+        stubToken("access-keyed", "refresh-keyed");
+        s4.stubFor(post(urlEqualTo("/api/v1/risk-assessments"))
+                .withHeader("X-Service-Key", equalTo(key))
+                .withHeader("Authorization", equalTo("Bearer access-keyed"))
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(initialDecision("APPROVE"))));
+        s4.stubFor(get(urlEqualTo("/api/v1/risk-assessments/" + DECISION_ID))
+                .withHeader("X-Service-Key", equalTo(key))
+                .withHeader("Authorization", equalTo("Bearer access-keyed"))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(initialDecision("APPROVE"))));
+
+        assertEquals("APPROVE", keyedClient.assess(internalRequest(), IDEMPOTENCY_KEY, CORRELATION_ID).decision());
+        assertEquals("APPROVE", keyedClient.getAssessment(DECISION_ID, CORRELATION_ID).decision());
+
+        s4.verify(1, postRequestedFor(urlEqualTo("/api/v1/auth/token/"))
+                .withoutHeader("X-Service-Key"));
+        s4.verify(1, postRequestedFor(urlEqualTo("/api/v1/risk-assessments"))
+                .withHeader("X-Service-Key", equalTo(key)));
+        s4.verify(1, getRequestedFor(urlEqualTo("/api/v1/risk-assessments/" + DECISION_ID))
+                .withHeader("X-Service-Key", equalTo(key)));
+    }
+
+    @Test
+    void omitsServiceKeyHeaderWhenUnconfigured() {
+        stubToken("access-nokey", "refresh-nokey");
+        s4.stubFor(post(urlEqualTo("/api/v1/risk-assessments"))
+                .withHeader("X-Service-Key", absent())
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(initialDecision("APPROVE"))));
+        s4.stubFor(get(urlEqualTo("/api/v1/risk-assessments/" + DECISION_ID))
+                .withHeader("X-Service-Key", absent())
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(initialDecision("APPROVE"))));
+
+        assertEquals("APPROVE", client.assess(internalRequest(), IDEMPOTENCY_KEY, CORRELATION_ID).decision());
+        assertEquals("APPROVE", client.getAssessment(DECISION_ID, CORRELATION_ID).decision());
+
+        s4.verify(1, postRequestedFor(urlEqualTo("/api/v1/risk-assessments"))
+                .withoutHeader("X-Service-Key"));
+        s4.verify(1, getRequestedFor(urlEqualTo("/api/v1/risk-assessments/" + DECISION_ID))
+                .withoutHeader("X-Service-Key"));
+    }
+
+    @Test
     void assessmentGetNeverFollowsRedirectWithTheServiceBearerToken() {
         WireMockServer redirectTarget = new WireMockServer(0);
         redirectTarget.start();
