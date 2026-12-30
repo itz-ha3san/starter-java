@@ -26,8 +26,11 @@ ENV KAFKA_OPTS="-XX:-UseBASE64Intrinsics"
 
 FROM public.ecr.aws/docker/library/eclipse-temurin:17-jre AS runtime
 WORKDIR /app
+ADD https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/download/v2.34.0/opentelemetry-javaagent.jar /otel/agent.jar
+RUN chmod 0444 /otel/agent.jar
 # نام jar با finalName در pom.xml هماهنگ است (s3-payment-service)
 COPY --from=build /src/target/s3-payment-service.jar ./app.jar
+ENV JAVA_TOOL_OPTIONS="-javaagent:/otel/agent.jar"
 ENV SERVER_ADDRESS=0.0.0.0
 USER 10001:10001
 # پورت پیش‌فرض S3 طبق GEN-15
