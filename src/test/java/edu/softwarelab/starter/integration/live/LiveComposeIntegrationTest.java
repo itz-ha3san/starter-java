@@ -47,7 +47,7 @@ class LiveComposeIntegrationTest {
         assertFalse(transfer.path("status").asText().isBlank());
 
         HttpResponse<String> eventsResponse = send(HttpRequest.newBuilder()
-                .uri(uri(S3_BASE_URL, "/api/v1/transfers/" + TRANSFER_ID + "/events"))
+                .uri(uri(S3_BASE_URL, "/api/v1/transfers/" + transferId + "/events"))
                 .timeout(Duration.ofSeconds(10)).header("Authorization", "Bearer " + token).GET().build());
         assertEquals(200, eventsResponse.statusCode(), "S3 must expose event history to the owner");
         JsonNode events = json.readTree(eventsResponse.body()).path("data");
@@ -59,7 +59,7 @@ class LiveComposeIntegrationTest {
     @Test
     void s3RejectsTransferLookupWithoutAuthentication() throws Exception {
         HttpResponse<String> response = send(HttpRequest.newBuilder()
-                .uri(uri(S3_BASE_URL, "/api/v1/transfers/" + TRANSFER_ID))
+                .uri(uri(S3_BASE_URL, "/api/v1/transfers/" + required("TRANSFER_ID")))
                 .timeout(Duration.ofSeconds(10)).GET().build());
         assertEquals(401, response.statusCode(), "S3 must reject unauthenticated transfer lookup");
     }
