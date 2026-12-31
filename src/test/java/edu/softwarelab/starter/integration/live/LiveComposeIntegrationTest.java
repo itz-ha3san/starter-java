@@ -2,19 +2,22 @@ package edu.softwarelab.starter.integration.live;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.UUID;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
-/** Read-only checks against an already running LabBank Compose stack. */
+/** Live integration checks against an already running LabBank Compose stack. */
 @EnabledIfEnvironmentVariable(named = "LABBANK_LIVE_TESTS", matches = "true")
 class LiveComposeIntegrationTest {
     private static final String S1_BASE_URL = env("S1_BASE_URL", "http://localhost:8081");
@@ -35,13 +38,31 @@ class LiveComposeIntegrationTest {
     }
 
     @Test
-    void s3ReturnsExistingTransferAndItsEventHistory() throws Exception {
+    void s3CreatesTransferAndExposesItAndItsEventHistory() throws Exception {
         String token = login().path("access_token").asText();
-        String transferId = required("TRANSFER_ID");
+        String idempotencyKey = UUID.randomUUID().toString();
+        String body = json.writeValueAsString(createTransferRequest());
+
+        HttpResponse<String> createResponse = send(HttpRequest.newBuilder()
+                .uri(uri(S3_BASE_URL, "/api/v1/transfers"))
+                .timeout(Duration.ofSeconds(15))
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + token)
+                .header("Idempotency-Key", idempotencyKey)
+                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build());
+
+        assertTrue(createResponse.statusCode() == 200 || createResponse.statusCode() == 201
+                        || createResponse.statusCode() == 202,
+                () -> "S3 create transfer failed: HTTP " + createResponse.statusCode() + " " + createResponse.body());
+
+        JsonNode created = json.readTree(createResponse.body());
+        String transferId = created.path("id").asText();
+        assertFalse(transferId.isBlank(), "S3 create response must contain the new transfer id");
+
         HttpResponse<String> transferResponse = send(HttpRequest.newBuilder()
                 .uri(uri(S3_BASE_URL, "/api/v1/transfers/" + transferId))
                 .timeout(Duration.ofSeconds(10)).header("Authorization", "Bearer " + token).GET().build());
-        assertEquals(200, transferResponse.statusCode(), "S3 must return the existing transfer to its owner");
+        assertEquals(200, transferResponse.statusCode(), "S3 must return the newly created transfer");
         JsonNode transfer = json.readTree(transferResponse.body());
         assertEquals(transferId, transfer.path("id").asText());
         assertFalse(transfer.path("status").asText().isBlank());
@@ -49,19 +70,31 @@ class LiveComposeIntegrationTest {
         HttpResponse<String> eventsResponse = send(HttpRequest.newBuilder()
                 .uri(uri(S3_BASE_URL, "/api/v1/transfers/" + transferId + "/events"))
                 .timeout(Duration.ofSeconds(10)).header("Authorization", "Bearer " + token).GET().build());
-        assertEquals(200, eventsResponse.statusCode(), "S3 must expose event history to the owner");
+        assertEquals(200, eventsResponse.statusCode(), "S3 must expose event history for the new transfer");
         JsonNode events = json.readTree(eventsResponse.body()).path("data");
         assertTrue(events.isArray(), "Event response must contain a data array");
-        assertFalse(events.isEmpty(), "Existing transfer must have at least its CREATED event");
-        assertTrue(containsEvent(events, "CREATED"), "Event history must contain CREATED");
+        assertTrue(containsEvent(events, "CREATED"), "New transfer event history must contain CREATED");
     }
 
     @Test
     void s3RejectsTransferLookupWithoutAuthentication() throws Exception {
+        String unknownTransferId = UUID.randomUUID().toString();
         HttpResponse<String> response = send(HttpRequest.newBuilder()
-                .uri(uri(S3_BASE_URL, "/api/v1/transfers/" + required("TRANSFER_ID")))
+                .uri(uri(S3_BASE_URL, "/api/v1/transfers/" + unknownTransferId))
                 .timeout(Duration.ofSeconds(10)).GET().build());
-        assertEquals(401, response.statusCode(), "S3 must reject unauthenticated transfer lookup");
+        assertEquals(401, response.statusCode(), "S3 must reject an unauthenticated transfer lookup");
+    }
+
+    private ObjectNode createTransferRequest() {
+        ObjectNode body = json.createObjectNode();
+        body.put("source_account_number", required("SOURCE_ACCOUNT_NUMBER"));
+        body.put("source_sheba", required("SOURCE_SHEBA"));
+        body.put("dest_account_number", required("DEST_ACCOUNT_NUMBER"));
+        body.put("destination_sheba", required("DEST_SHEBA"));
+        body.put("amount", new BigDecimal(required("AMOUNT")));
+        body.put("currency", "IRR");
+        body.put("description", "live integration test");
+        return body;
     }
 
     private JsonNode login() throws Exception {
