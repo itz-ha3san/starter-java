@@ -17,7 +17,11 @@ set +a
 
 : "${SEED_NATIONAL_CODE:?SEED_NATIONAL_CODE is required in smoke.env}"
 : "${SEED_PASSWORD:?SEED_PASSWORD is required in smoke.env}"
-: "${TRANSFER_ID:?Set TRANSFER_ID to an existing transfer owned by the seed customer}"
+: "${SOURCE_ACCOUNT_NUMBER:?SOURCE_ACCOUNT_NUMBER is required in smoke.env}"
+: "${SOURCE_SHEBA:?SOURCE_SHEBA is required in smoke.env}"
+: "${DEST_ACCOUNT_NUMBER:?DEST_ACCOUNT_NUMBER is required in smoke.env}"
+: "${DEST_SHEBA:?DEST_SHEBA is required in smoke.env}"
+: "${AMOUNT:?AMOUNT is required in smoke.env}"
 
 export LABBANK_LIVE_TESTS=true
 export S1_BASE_URL="${S1_BASE_URL:-http://localhost:8081}"
