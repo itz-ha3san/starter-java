@@ -111,31 +111,41 @@ class LiveComposeIntegrationTest {
     }
 
     private JsonNode login() throws Exception {
-        String body = json.writeValueAsString(new LoginRequest(
-                required("SEED_NATIONAL_CODE"), required("SEED_PASSWORD")));
+        ObjectNode loginBody = json.createObjectNode();
+        loginBody.put("national_code", required("SEED_NATIONAL_CODE"));
+        loginBody.put("password", required("SEED_PASSWORD"));
+        String body = json.writeValueAsString(loginBody);
+
         HttpResponse<String> response = send(HttpRequest.newBuilder()
                 .uri(uri(S1_BASE_URL, "/api/v1/auth/login"))
                 .timeout(Duration.ofSeconds(10)).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build());
-        assertEquals(200, response.statusCode(), "S1 login failed; check seed credentials and readiness");
+
+        assertEquals(200, response.statusCode(),
+                "S1 login failed: HTTP " + response.statusCode() + " - " + response.body());
         return json.readTree(response.body());
     }
 
     private HttpResponse<String> send(HttpRequest request) throws Exception {
         return http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     }
+
     private static URI uri(String base, String path) { return URI.create(base.replaceAll("/+$", "") + path); }
+
     private static boolean containsEvent(JsonNode events, String expected) {
-        for (JsonNode event : events) if (expected.equals(event.path("event_type").asText())) return true;
+        for (JsonNode event : events)
+            if (expected.equals(event.path("eventType").asText()))
+                return true;
         return false;
     }
+
     private static String env(String name, String fallback) {
         String value = System.getenv(name); return value == null || value.isBlank() ? fallback : value.trim();
     }
+
     private static String required(String name) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) throw new IllegalStateException("Missing live-test environment variable: " + name);
         return value.trim();
     }
-    private record LoginRequest(String national_code, String password) { }
 }
