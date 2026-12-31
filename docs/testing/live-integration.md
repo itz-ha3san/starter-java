@@ -1,43 +1,51 @@
 # Live Compose integration tests
 
-These are opt-in, read-only tests against an already running LabBank stack.
-They do not create, update, cancel, or otherwise mutate payment data.
+These opt-in tests run against an already running LabBank Compose stack.
+Unlike read-only health checks, the payment flow test **creates a real transfer**
+using the seed customer's source account and the configured destination account.
+Use dedicated test accounts and a safe test amount. Each run creates a new
+transfer with a fresh Idempotency-Key; the test does not delete it.
 
 ## Requirements
 
 - S1 and S3 are reachable at their local HTTP ports.
-- The local smoke.env file contains SEED_NATIONAL_CODE and SEED_PASSWORD.
-- TRANSFER_ID identifies an existing transfer owned by that seed customer.
+- The local `../labbank-platform/smoke.env` file contains:
+  - `SEED_NATIONAL_CODE` and `SEED_PASSWORD`
+  - `SOURCE_ACCOUNT_NUMBER` and `SOURCE_SHEBA`
+  - `DEST_ACCOUNT_NUMBER` and `DEST_SHEBA`
+  - `AMOUNT`
 - Java 17+ and Maven are available.
+- The source account belongs to the seed customer and the configured accounts
+  are valid in the running local environment.
+
+Do not commit `smoke.env`; it contains local credentials and test configuration.
 
 ## Run
 
-From the S3 repository root, in PowerShell:
+Start the LabBank Compose stack, then run this from the S3 repository root in
+Git Bash:
 
-    $env:TRANSFER_ID = "existing-transfer-uuid"
-    mvn -B -Dtest=LiveComposeIntegrationTest test
+    ./scripts/live-integration-tests.sh
 
-Or from Git Bash:
-
-    TRANSFER_ID="existing-transfer-uuid" ./scripts/live-integration-tests.sh
-
-The script reads ../labbank-platform/smoke.env by default. Set SMOKE_ENV_FILE
-to an absolute path if the repositories are not siblings.
+The script reads `../labbank-platform/smoke.env` by default. If the repositories
+are not siblings, set `SMOKE_ENV_FILE` to the local file path before running.
 
 ## Coverage
 
-- S1 customer login and authenticated /auth/me.
-- S3 authenticated read of an existing transfer.
-- S3 authenticated read of transfer event history, including CREATED.
+- S1 customer login and authenticated `/api/v1/auth/me`.
+- S3 creates a transfer using `POST /api/v1/transfers` and a unique
+  `Idempotency-Key`.
+- S3 returns the newly created transfer from `GET /api/v1/transfers/{id}`.
+- S3 exposes the new transfer's event history, including `CREATED`.
 - S3 rejects an unauthenticated transfer lookup with HTTP 401.
 
-The tests do not claim to validate the full S1-S6 saga. Separate scenario tests
-are needed for mutation flows and downstream settlement/reconciliation.
+The test verifies creation and immediate read-back. It does not wait for the
+asynchronous S1-S6 saga to reach a final settlement status.
 
 ## Frontend tests
 
 The frontend Vitest suite covers the S3 liveness/readiness indicator. Run
-these commands from frontend/:
+these commands from `frontend/`:
 
     npm test
     npm run lint
