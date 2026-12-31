@@ -73,7 +73,20 @@ class LiveComposeIntegrationTest {
         assertEquals(200, eventsResponse.statusCode(), "S3 must expose event history for the new transfer");
         JsonNode events = json.readTree(eventsResponse.body()).path("data");
         assertTrue(events.isArray(), "Event response must contain a data array");
-        assertTrue(containsEvent(events, "CREATED"), "New transfer event history must contain CREATED");
+
+        // Event publication can be asynchronous; briefly poll the history before asserting.
+        for (int attempt = 0; attempt < 10 && !containsEvent(events, "CREATED"); attempt++) {
+            Thread.sleep(300);
+            HttpResponse<String> retry = send(HttpRequest.newBuilder()
+                    .uri(uri(S3_BASE_URL, "/api/v1/transfers/" + transferId + "/events"))
+                    .timeout(Duration.ofSeconds(10)).header("Authorization", "Bearer " + token).GET().build());
+            assertEquals(200, retry.statusCode(), "S3 event-history retry must succeed");
+            events = json.readTree(retry.body()).path("data");
+            assertTrue(events.isArray(), "Event response must contain a data array");
+        }
+        assertTrue(containsEvent(events, "CREATED"),
+                () -> "New transfer event history did not contain CREATED for transfer " + transferId
+                        + ". Last event-history response: " + events.toPrettyString());
     }
 
     @Test
