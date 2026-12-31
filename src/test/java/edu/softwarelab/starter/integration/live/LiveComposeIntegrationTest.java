@@ -29,13 +29,10 @@ class LiveComposeIntegrationTest extends LiveIntegrationTestSupport {
                         .build()
         );
 
-        assertEquals(200, me.statusCode(),
-                "S1 must accept the freshly issued access token"
-        );
+        assertEquals(200, me.statusCode(), "S1 must accept the freshly issued access token");
 
         assertFalse(json.readTree(me.body()).path("id").asText().isBlank(),
-                "S1 /auth/me must return the authenticated customer's id"
-        );
+                "S1 /auth/me must return the authenticated customer's id");
     }
 
     @Test

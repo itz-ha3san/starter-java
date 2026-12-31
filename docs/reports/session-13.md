@@ -25,6 +25,8 @@
 {"time":"2026-12-30T22:12:59.507+0000","level":"ERROR","service":"s3-payment-service","trace_id":"ed3f8e18850d934db6a9074e6ee92593","correlation_id":"check-3","logger":"edu.softwarelab.starter.api.GlobalExceptionHandler","msg":"Unhandled exception type=NoResourceFoundException correlation_id=null"}
 ```
 
+چیزی که از این Trace فهمیدیم: OpenTelemetry Java Agent توانست درخواست ورودی S3 را ردیابی کند و trace_id را در کنار correlation_id متناظر در لاگ ثبت کند؛ بنابراین امکان ارتباط دادن Trace و لاگ همان درخواست فراهم شد.
+
 ## ۴. باگی که با Agent درست شد
 
 - Pull Request: [KAN-115 — PR #155](https://github.com/itz-ha3san/starter-java/pull/155)
