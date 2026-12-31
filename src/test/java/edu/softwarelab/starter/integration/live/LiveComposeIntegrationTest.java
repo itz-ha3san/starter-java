@@ -85,7 +85,7 @@ class LiveComposeIntegrationTest {
             assertTrue(events.isArray(), "Event response must contain a data array");
         }
         assertTrue(containsEvent(events, "CREATED"),
-                () -> "New transfer event history did not contain CREATED for transfer " + transferId
+                "New transfer event history did not contain CREATED for transfer " + transferId
                         + ". Last event-history response: " + events.toPrettyString());
     }
 
