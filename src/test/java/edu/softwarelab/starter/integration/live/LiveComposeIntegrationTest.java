@@ -19,9 +19,6 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 class LiveComposeIntegrationTest {
     private static final String S1_BASE_URL = env("S1_BASE_URL", "http://localhost:8081");
     private static final String S3_BASE_URL = env("S3_BASE_URL", "http://localhost:8083");
-    private static final String NATIONAL_CODE = required("SEED_NATIONAL_CODE");
-    private static final String PASSWORD = required("SEED_PASSWORD");
-    private static final String TRANSFER_ID = required("TRANSFER_ID");
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final ObjectMapper json = new ObjectMapper();
 
@@ -40,12 +37,13 @@ class LiveComposeIntegrationTest {
     @Test
     void s3ReturnsExistingTransferAndItsEventHistory() throws Exception {
         String token = login().path("access_token").asText();
+        String transferId = required("TRANSFER_ID");
         HttpResponse<String> transferResponse = send(HttpRequest.newBuilder()
-                .uri(uri(S3_BASE_URL, "/api/v1/transfers/" + TRANSFER_ID))
+                .uri(uri(S3_BASE_URL, "/api/v1/transfers/" + transferId))
                 .timeout(Duration.ofSeconds(10)).header("Authorization", "Bearer " + token).GET().build());
         assertEquals(200, transferResponse.statusCode(), "S3 must return the existing transfer to its owner");
         JsonNode transfer = json.readTree(transferResponse.body());
-        assertEquals(TRANSFER_ID, transfer.path("id").asText());
+        assertEquals(transferId, transfer.path("id").asText());
         assertFalse(transfer.path("status").asText().isBlank());
 
         HttpResponse<String> eventsResponse = send(HttpRequest.newBuilder()
@@ -67,7 +65,8 @@ class LiveComposeIntegrationTest {
     }
 
     private JsonNode login() throws Exception {
-        String body = json.writeValueAsString(new LoginRequest(NATIONAL_CODE, PASSWORD));
+        String body = json.writeValueAsString(new LoginRequest(
+                required("SEED_NATIONAL_CODE"), required("SEED_PASSWORD")));
         HttpResponse<String> response = send(HttpRequest.newBuilder()
                 .uri(uri(S1_BASE_URL, "/api/v1/auth/login"))
                 .timeout(Duration.ofSeconds(10)).header("Content-Type", "application/json")
