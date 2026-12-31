@@ -6,12 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.http.HttpResponse;
-import java.util.Locale;
 import java.util.UUID;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
+@EnabledIfEnvironmentVariable(named = "LABBANK_LIVE_TESTS", matches = "true")
 class LiveTransferRiskAssessmentE2ETest extends LiveIntegrationTestSupport {
     private static final int MAX_ATTEMPTS = 60;
     private static final long POLL_INTERVAL_MS = 500;
