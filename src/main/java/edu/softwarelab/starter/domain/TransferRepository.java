@@ -365,6 +365,22 @@ public class TransferRepository {
     }
 
     /**
+     * Acquires a transaction-scoped PostgreSQL advisory lock keyed by the S1 source
+     * account UUID so concurrent transfer creations for the same account serialize
+     * their daily cumulative limit check and insert under {@code READ COMMITTED}.
+     *
+     * <p>Must be called inside an active database transaction; PostgreSQL releases
+     * the lock automatically on commit or rollback.
+     */
+    public void lockDailyLimitForSourceAccount(UUID sourceAccountId) {
+        if (sourceAccountId == null) throw new IllegalArgumentException("sourceAccountId is required");
+        jdbc.query(
+                "SELECT pg_advisory_xact_lock(hashtextextended('s3-daily-limit:' || ?, 0))",
+                (org.springframework.jdbc.core.ResultSetExtractor<Void>) rs -> null,
+                sourceAccountId.toString());
+    }
+
+    /**
      * Sums outgoing transfer amounts created on or after {@code sinceInclusive}
      * for one S1 source account UUID, excluding rejected, failed, and reversed rows.
      */

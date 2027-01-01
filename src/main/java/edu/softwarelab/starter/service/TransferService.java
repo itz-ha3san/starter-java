@@ -272,6 +272,9 @@ public class TransferService {
         }
 
         if (checkedAccounts != null && checkedAccounts.sourceAccountId() != null) {
+            // Serialize concurrent creations for the same source account inside the write
+            // transaction so the daily SUM check and transfer INSERT cannot race under READ COMMITTED.
+            transferRepository.lockDailyLimitForSourceAccount(checkedAccounts.sourceAccountId());
             OffsetDateTime startOfDayUtc = OffsetDateTime.now(ZoneOffset.UTC)
                     .toLocalDate()
                     .atStartOfDay()

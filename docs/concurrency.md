@@ -2,7 +2,7 @@
 
 ## Scope and ownership
 
-This document records the two S3 critical sections selected for Session 10. Per S1 team clarification, `source.limit` returned by `POST /api/v1/accounts/transfer-check` is the account's **daily cumulative** transfer cap: S1 owns the configured cap value while S3 sums today's outgoing transfers (UTC day window, excluding `RISK_REJECTED`, `HOLD_FAILED`, `FAILED`, and `REVERSED`) and rejects requests whose cumulative total exceeds `source.limit`. Keep S4 aligned so two different daily limits are not enforced simultaneously. S3's persistence-level critical section remains the Saga step ledger.
+This document records the two S3 critical sections selected for Session 10. Per S1 team clarification, `source.limit` returned by `POST /api/v1/accounts/transfer-check` is the account's **daily cumulative** transfer cap: S1 owns the configured cap value while S3 sums today's outgoing transfers (UTC day window, excluding `RISK_REJECTED`, `HOLD_FAILED`, `FAILED`, and `REVERSED`) and rejects requests whose cumulative total exceeds `source.limit`. Before summing and inserting inside the write transaction, S3 acquires a transaction-scoped PostgreSQL advisory lock keyed by `source_account_id` (`pg_advisory_xact_lock(hashtextextended('s3-daily-limit:' || source_account_id, 0))`) so concurrent requests with distinct idempotency keys serialize and cannot overshoot the daily cap under `READ COMMITTED`. Keep S4 aligned so `max_daily_amount` operates only as an independent risk threshold returning `REVIEW`. S3's persistence-level critical section remains the Saga step ledger.
 
 ## Critical section 1: creating a Saga step
 
