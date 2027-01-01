@@ -949,6 +949,83 @@ class TransferPostgresIntegrationTest extends TestcontainersSupport {
     }
 
     @Test
+    void concurrentDailyLimitChecksSerializePerSourceAccount() throws Exception {
+        UUID sourceAccountId = UUID.randomUUID();
+        UUID destAccountId = UUID.randomUUID();
+        UUID ownerId = UUID.randomUUID();
+        long dailyLimit = 50_000_000L;
+        long requestAmount = 30_000_000L;
+        OffsetDateTime startOfDayUtc = OffsetDateTime.now(ZoneOffset.UTC)
+                .toLocalDate()
+                .atStartOfDay()
+                .atOffset(ZoneOffset.UTC);
+
+        // Seed an excluded row to confirm RISK_REJECTED/FAILED/HOLD_FAILED/REVERSED
+        // do not consume the account's daily limit.
+        TransferRepository setupRepo = new TransferRepository(jdbc);
+        setupRepo.save(new Transfer(
+                UUID.randomUUID(), null, null, null, sourceAccountId, destAccountId,
+                40_000_000L, "IRR", TransferStatus.RISK_REJECTED, true, "excluded rejected",
+                "daily-lock-excluded-" + UUID.randomUUID(), UUID.randomUUID(), "f".repeat(64),
+                "REJECT", null, null, OffsetDateTime.now(ZoneOffset.UTC),
+                OffsetDateTime.now(ZoneOffset.UTC), 0L, ownerId, null, null, null, null,
+                "IR120990000000000000000001", "IR330990000000000000000002"));
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch go = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<Boolean>> futures = List.of("daily-lock-1", "daily-lock-2").stream()
+                    .map(key -> pool.submit(() -> {
+                        DriverManagerDataSource workerDs = new DriverManagerDataSource(
+                                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+                        Properties props = new Properties();
+                        props.setProperty("currentSchema", schema);
+                        workerDs.setConnectionProperties(props);
+                        TransferRepository repo = new TransferRepository(new JdbcTemplate(workerDs));
+                        TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(workerDs));
+                        ready.countDown();
+                        assertTrue(go.await(10, TimeUnit.SECONDS));
+                        return Boolean.TRUE.equals(tx.execute(status -> {
+                            repo.lockDailyLimitForSourceAccount(sourceAccountId);
+                            java.math.BigDecimal spent = repo.sumOutgoingAmountSince(sourceAccountId, startOfDayUtc);
+                            if (spent.add(java.math.BigDecimal.valueOf(requestAmount))
+                                    .compareTo(java.math.BigDecimal.valueOf(dailyLimit)) > 0) {
+                                return false;
+                            }
+                            OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+                            repo.save(new Transfer(
+                                    UUID.randomUUID(), null, null, null, sourceAccountId, destAccountId,
+                                    requestAmount, "IRR", TransferStatus.PENDING, true, "concurrent daily cap",
+                                    key + "-" + UUID.randomUUID(), UUID.randomUUID(), "e".repeat(64),
+                                    null, null, null, now, now, 0L, ownerId, null, null, null, null,
+                                    "IR120990000000000000000001", "IR330990000000000000000002"));
+                            return true;
+                        }));
+                    }))
+                    .toList();
+
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            go.countDown();
+            long accepted = 0;
+            for (Future<Boolean> future : futures) {
+                if (Boolean.TRUE.equals(future.get(15, TimeUnit.SECONDS))) {
+                    accepted++;
+                }
+            }
+            assertEquals(1, accepted,
+                    "exactly one of two concurrent 30M requests should pass a 50M daily limit");
+            assertEquals(0, java.math.BigDecimal.valueOf(requestAmount)
+                    .compareTo(setupRepo.sumOutgoingAmountSince(sourceAccountId, startOfDayUtc)));
+            assertEquals(1, jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM transfers WHERE source_account_id = ? AND status = 'PENDING'",
+                    Integer.class, sourceAccountId));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void rollsBackTransferEventsAndOutboxWhenFailureOccursAfterOutboxInsert() {
         TransferService service = context.getBean("failureService", TransferService.class);
 

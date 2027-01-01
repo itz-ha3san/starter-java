@@ -212,6 +212,7 @@ class TransferServiceIdempotencyTest {
                 anyString(), anyString(), anyString(), anyLong(), anyString(), eq(owner));
         verify(outboxRepository, times(1)).enqueue(
                 any(UUID.class), any(UUID.class), anyString(), anyString(), anyString());
+        verify(transferRepository, times(1)).lockDailyLimitForSourceAccount(any(UUID.class));
     }
 
 
@@ -352,6 +353,7 @@ class TransferServiceIdempotencyTest {
 
         verify(outboxRepository, times(1)).enqueue(
                 any(UUID.class), any(UUID.class), anyString(), anyString(), anyString());
+        verify(transferRepository, never()).lockDailyLimitForSourceAccount(any(UUID.class));
     }
 
     @Test
@@ -371,6 +373,9 @@ class TransferServiceIdempotencyTest {
 
         assertThrows(S1TransferAccountCheckService.TransferNotAllowedException.class,
                 () -> service.createTransfer(request, "idem-daily-exceed", UUID.randomUUID(), "customer-token", owner));
+        InOrder order = org.mockito.Mockito.inOrder(transferRepository);
+        order.verify(transferRepository).lockDailyLimitForSourceAccount(sourceAccountId);
+        order.verify(transferRepository).sumOutgoingAmountSince(eq(sourceAccountId), any(OffsetDateTime.class));
         verify(transferRepository, never()).save(any(Transfer.class));
         verify(outboxRepository, never()).enqueue(
                 any(UUID.class), any(UUID.class), anyString(), anyString(), anyString());
@@ -395,5 +400,9 @@ class TransferServiceIdempotencyTest {
                 request, "idem-daily-exact", UUID.randomUUID(), "customer-token", owner);
 
         assertEquals(25_000_000L, saved.amount());
+        InOrder order = org.mockito.Mockito.inOrder(transferRepository);
+        order.verify(transferRepository).lockDailyLimitForSourceAccount(sourceAccountId);
+        order.verify(transferRepository).sumOutgoingAmountSince(eq(sourceAccountId), any(OffsetDateTime.class));
+        order.verify(transferRepository).save(any(Transfer.class));
     }
 }
