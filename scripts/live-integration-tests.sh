@@ -28,4 +28,5 @@ export S1_BASE_URL="${S1_BASE_URL:-http://localhost:8081}"
 export S3_BASE_URL="${S3_BASE_URL:-http://localhost:8083}"
 
 cd "$ROOT_DIR"
-mvn -B -Dtest="LiveComposeIntegrationTest,LiveIdempotencyIntegrationTest,LiveTransferRiskAssessmentE2ETest,LiveS2HoldIntegrationTest" test
+mvn -B -Dtest="LiveS2HoldIntegrationTest" test
+mvn -B -Dtest="LiveComposeIntegrationTest,LiveIdempotencyIntegrationTest,LiveTransferRiskAssessmentE2ETest" test
